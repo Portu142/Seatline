@@ -61,12 +61,23 @@ public static partial class DatabaseInitializer
 
         if (seed.DemoCatalog)
         {
-            var result = await DemoCatalogSeeder.SeedAsync(
-                sp.GetRequiredService<AppDbContext>(),
-                clock,
-                sp.GetRequiredService<IOptions<ScreeningOptions>>().Value,
-                ct);
-            LogSeededCatalog(logger, result.MoviesCreated, result.ScreeningsCreated);
+            // Demo data must never block startup: a constraint violation here (e.g. another instance seeding
+            // the same week at the same moment) is logged and the API starts anyway.
+            var db = sp.GetRequiredService<AppDbContext>();
+            try
+            {
+                var result = await DemoCatalogSeeder.SeedAsync(
+                    db,
+                    clock,
+                    sp.GetRequiredService<IOptions<ScreeningOptions>>().Value,
+                    ct);
+                LogSeededCatalog(logger, result.MoviesCreated, result.ScreeningsCreated);
+            }
+            catch (DbUpdateException e)
+            {
+                db.ChangeTracker.Clear();
+                LogDemoCatalogSkipped(logger, e);
+            }
         }
     }
 
@@ -113,6 +124,10 @@ public static partial class DatabaseInitializer
     [LoggerMessage(Level = LogLevel.Information,
         Message = "Seeded demo catalog: {Movies} movies and {Screenings} screenings created")]
     private static partial void LogSeededCatalog(ILogger logger, int movies, int screenings);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Demo catalog seeding failed and was skipped; the API starts without the new demo screenings")]
+    private static partial void LogDemoCatalogSkipped(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo user {Email} with role {Role}")]
     private static partial void LogSeededUser(ILogger logger, string email, string role);

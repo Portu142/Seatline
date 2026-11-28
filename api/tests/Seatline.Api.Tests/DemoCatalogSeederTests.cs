@@ -144,6 +144,49 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
     }
 
     [Fact]
+    public async Task Skips_slots_that_overlap_an_existing_screening_on_the_next_day()
+    {
+        // An admin screening at 00:30 Madrid on 2026-12-02 overlaps the 23:15 slot of 2026-12-01 (which ends
+        // after midnight). Seeding must skip that slot instead of hitting the exclusion constraint.
+        var movie = new Movie
+        {
+            Title = "Admin Late Show",
+            Synopsis = "Scheduled by hand.",
+            DurationMinutes = 100,
+            AgeRating = "12",
+            CreatedAt = DateTimeOffset.Parse("2026-11-30T08:00:00Z"),
+        };
+        _db.Movies.Add(movie);
+        await _db.SaveChangesAsync(Ct);
+        var lateStart = DateTimeOffset.Parse("2026-12-01T23:30:00Z"); // 00:30 Madrid on 2026-12-02
+        _db.Screenings.Add(new Screening
+        {
+            MovieId = movie.Id,
+            AuditoriumId = HallLayout.AuditoriumId,
+            StartsAt = lateStart,
+            EndsAt = lateStart.AddMinutes(movie.DurationMinutes + Options.CleaningMinutes),
+            Price = 8.50m,
+            Status = ScreeningStatus.Scheduled,
+            CreatedAt = movie.CreatedAt,
+        });
+        await _db.SaveChangesAsync(Ct);
+        _db.ChangeTracker.Clear();
+
+        await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2026-12-01T08:00:00Z"), Options, Ct);
+
+        var starts = await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct);
+        var firstDay = starts
+            .Where(s => LocalDay(s) == new DateOnly(2026, 12, 1))
+            .Select(s => TimeZoneInfo.ConvertTime(s, Madrid).TimeOfDay)
+            .Order()
+            .ToList();
+        Assert.Equal([new TimeSpan(16, 0, 0), new TimeSpan(18, 30, 0), new TimeSpan(21, 0, 0)], firstDay);
+
+        // Later days are still seeded in full.
+        Assert.Equal(4, starts.Count(s => LocalDay(s) == new DateOnly(2026, 12, 3)));
+    }
+
+    [Fact]
     public async Task Demo_movies_are_fictional_and_valid()
     {
         await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2026-12-01T08:00:00Z"), Options, Ct);

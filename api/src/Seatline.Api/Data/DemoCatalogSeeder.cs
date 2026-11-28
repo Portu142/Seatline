@@ -8,7 +8,9 @@ public readonly record struct DemoCatalogResult(int MoviesCreated, int Screening
 
 /// <summary>
 /// Seeds fictional movies (only into an empty catalog) and keeps a rolling week of screenings topped up,
-/// so a freshly deployed demo always has upcoming screenings. Safe to run on every start.
+/// so a freshly deployed demo always has upcoming screenings. Safe to run on every start: slots that would overlap
+/// an existing Scheduled screening are skipped (and <see cref="DatabaseInitializer"/> never lets a failure here
+/// block startup).
 /// </summary>
 public static class DemoCatalogSeeder
 {
@@ -87,6 +89,20 @@ public static class DemoCatalogSeeder
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
         var screeningsCreated = 0;
 
+        // Every Scheduled screening that could touch the seeded week (including ones an admin created by hand,
+        // e.g. at 00:30 just after a seeded day). A slot that overlaps any of them is skipped, so the exclusion
+        // constraint never fires here. Same half-open predicate as the admin create pre-check.
+        var weekStart = ToUtc(today, TimeSpan.Zero, zone);
+        var weekEnd = ToUtc(today.AddDays(DaysAhead + 1), TimeSpan.Zero, zone);
+        var busy = await db.Screenings.AsNoTracking()
+            .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
+                && s.Status == ScreeningStatus.Scheduled
+                && s.StartsAt < weekEnd
+                && s.EndsAt > weekStart)
+            .Select(s => new { s.StartsAt, s.EndsAt })
+            .ToListAsync(ct);
+        var taken = busy.Select(s => (s.StartsAt, s.EndsAt)).ToList();
+
         for (var offset = 0; offset < DaysAhead; offset++)
         {
             var day = today.AddDays(offset);
@@ -101,18 +117,23 @@ public static class DemoCatalogSeeder
             }
 
             var price = day.DayOfWeek == DayOfWeek.Wednesday ? WednesdayPrice : Price;
-            DateTimeOffset? previousEnd = null;
 
             for (var slot = 0; slot < Slots.Length; slot++)
             {
                 var startsAt = ToUtc(day, Slots[slot], zone);
-                if (startsAt <= now || startsAt < previousEnd)
+                if (startsAt <= now)
                 {
                     continue;
                 }
 
                 var movie = catalog[(day.DayNumber * Slots.Length + slot) % catalog.Count];
                 var endsAt = startsAt.AddMinutes(movie.DurationMinutes + options.CleaningMinutes);
+                if (taken.Any(t => t.StartsAt < endsAt && t.EndsAt > startsAt))
+                {
+                    continue;
+                }
+
+                taken.Add((startsAt, endsAt));
                 db.Screenings.Add(new Screening
                 {
                     MovieId = movie.Id,
@@ -123,7 +144,6 @@ public static class DemoCatalogSeeder
                     Status = ScreeningStatus.Scheduled,
                     CreatedAt = now,
                 });
-                previousEnd = endsAt;
                 screeningsCreated++;
             }
         }
