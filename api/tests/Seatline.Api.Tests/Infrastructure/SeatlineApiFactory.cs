@@ -19,9 +19,13 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
 
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:17-alpine")
         .WithDatabase("seatline_tests")
+        .WithCommand("-c", "max_connections=300") // the concurrency tests open many pooled connections
         .Build();
 
     private long _slot;
+
+    /// <summary>Connection string of the shared container (database "seatline_tests").</summary>
+    public string ConnectionString => _postgres.GetConnectionString();
 
     public async ValueTask InitializeAsync() => await _postgres.StartAsync();
 
