@@ -29,8 +29,7 @@ interface ScreeningFormProps {
   onDone: () => void
 }
 
-const inputClass =
-  'mt-1 block w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-white placeholder:text-ink-400 focus:border-gold-400 focus:outline-none'
+const inputClass = 'field'
 
 export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
   const queryClient = useQueryClient()
@@ -92,7 +91,7 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
 
   const fieldError = (name: keyof ScreeningFormValues) =>
     errors[name] && (
-      <p id={id(`${name}-error`)} className="mt-1 text-sm text-velvet-400">
+      <p id={id(`${name}-error`)} className="mt-1 text-sm text-alert">
         {errors[name].message}
       </p>
     )
@@ -100,20 +99,20 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
 
   if (movies.isPending || auditoriums.isPending) {
     return (
-      <p role="status" className="text-ink-400">
+      <p role="status" className="text-ink-soft">
         Loading…
       </p>
     )
   }
   if (movies.isError || auditoriums.isError || !auditorium) {
     return (
-      <p role="alert" className="text-velvet-400">
+      <p role="alert" className="text-alert">
         {movies.error?.message ?? auditoriums.error?.message ?? 'No auditorium is configured.'}
       </p>
     )
   }
   if (movies.data.length === 0) {
-    return <p className="text-ink-400">Add a movie first, then schedule it here.</p>
+    return <p className="text-ink-soft">Add a movie first, then schedule it here.</p>
   }
 
   return (
@@ -190,35 +189,24 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
         {fieldError('price')}
       </div>
 
-      <p className="text-sm text-ink-400">
+      <p className="text-sm text-ink-soft">
         {auditorium.name}
         {endLabel
-          ? ` · ends ${endLabel} (film plus ${CLEANING_GAP_MINUTES} min cleaning)`
-          : ' · end time appears once you pick a movie and start time'}
+          ? `. Ends at ${endLabel}, including ${CLEANING_GAP_MINUTES} minutes of cleaning.`
+          : '. The end time appears once you pick a movie and a start time.'}
       </p>
 
       {serverError && (
-        <p
-          role="alert"
-          className="rounded-lg border border-velvet-600/50 bg-velvet-600/10 px-3 py-2 text-sm text-velvet-400"
-        >
+        <p role="alert" className="alert">
           {serverError}
         </p>
       )}
 
       <div className="flex justify-end gap-3 pt-2">
-        <button
-          type="button"
-          onClick={onDone}
-          className="rounded-lg border border-ink-700 px-4 py-2 text-sm font-medium hover:border-gold-400"
-        >
+        <button type="button" onClick={onDone} className="btn-secondary">
           Cancel
         </button>
-        <button
-          type="submit"
-          disabled={create.isPending}
-          className="rounded-lg bg-velvet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-velvet-600 disabled:opacity-60"
-        >
+        <button type="submit" disabled={create.isPending} className="btn-primary">
           {create.isPending ? 'Saving…' : 'Add screening'}
         </button>
       </div>

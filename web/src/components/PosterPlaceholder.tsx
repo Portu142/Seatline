@@ -13,11 +13,12 @@ function initials(title: string): string {
     .toUpperCase()
 }
 
+/** Stand-in poster for movies without an image: a mint ticket stub with the title's initials. */
 export function PosterPlaceholder({ title, className = 'h-16 w-11' }: PosterPlaceholderProps) {
   return (
     <div
       aria-hidden="true"
-      className={`flex items-center justify-center rounded-md bg-gradient-to-br from-velvet-600 to-ink-800 text-sm font-bold text-gold-400 ${className}`}
+      className={`flex items-center justify-center rounded-sm bg-stub font-display text-xl text-[#1c2754] ${className}`}
     >
       {initials(title)}
     </div>

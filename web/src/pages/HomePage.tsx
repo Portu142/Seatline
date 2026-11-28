@@ -2,69 +2,47 @@ import { Link } from 'react-router'
 import { useAuth } from '../auth/useAuth'
 import { SeatGridPreview } from '../components/SeatGridPreview'
 
-const features = [
+const legend = [
+  { label: 'Free', swatch: 'border-ink-soft' },
+  { label: 'Your seats', swatch: 'border-ticket bg-ticket' },
   {
-    title: 'No double bookings',
-    body: 'Every seat of every show is a unique row in PostgreSQL. Two people clicking the same seat in the same millisecond: exactly one wins.',
+    label: 'Someone is choosing',
+    swatch: 'border-ink-soft bg-[repeating-linear-gradient(135deg,var(--ink-soft)_0_1.5px,transparent_1.5px_4px)]',
   },
-  {
-    title: 'Live seat map',
-    body: '200 seats in 10 rows. Seats held by others turn grey on every screen instantly, and holds expire after 10 minutes.',
-  },
-  {
-    title: 'Tickets you cannot fake',
-    body: 'Each QR code carries an HMAC signature. Door staff scan it once; a copy or a forgery is rejected.',
-  },
+  { label: 'Sold', swatch: 'border-sold bg-sold' },
 ]
 
 export function HomePage() {
   const { user } = useAuth()
 
   return (
-    <div className="py-16">
-      <section className="flex flex-col items-center text-center">
-        <p className="text-sm font-semibold tracking-widest text-gold-400 uppercase">Cinema tickets, done right</p>
-        <h1 className="mt-3 text-5xl font-extrabold tracking-tight text-white sm:text-6xl">Seatline</h1>
-        <p className="mt-4 max-w-xl text-lg text-ink-400">
-          Pick your seat on a live map of the hall, pay in seconds and walk in with a tamper-proof QR ticket.
+    <div className="py-12 sm:py-16">
+      <section aria-labelledby="hero-title" className="max-w-3xl">
+        <h1 id="hero-title" className="font-display text-[clamp(3.25rem,9vw,7rem)]">
+          200 seats. One of them is yours.
+        </h1>
+        <p className="mt-6 max-w-xl text-lg text-ink-soft">
+          Pick your seat on a live map of Hall 1, pay in seconds and walk in with a QR ticket that can&apos;t be copied.
         </p>
-        <div className="mt-8 flex gap-3">
-          {user ? (
-            <Link
-              to="/account"
-              className="rounded-lg bg-velvet-500 px-5 py-2.5 font-semibold text-white hover:bg-velvet-600"
-            >
-              Go to my account
-            </Link>
-          ) : (
-            <Link
-              to="/login"
-              className="rounded-lg bg-velvet-500 px-5 py-2.5 font-semibold text-white hover:bg-velvet-600"
-            >
-              Try the demo
-            </Link>
-          )}
-        </div>
-        <div className="mt-14 w-full rounded-2xl border border-ink-800 bg-ink-900 p-6 sm:p-10">
-          <div className="flex justify-center">
-            <SeatGridPreview />
-          </div>
-          <p className="mt-4 text-xs text-ink-400">Interactive seat selection is coming in the next release.</p>
-        </div>
+        <Link to={user ? '/account' : '/login'} className="btn-primary mt-8 inline-block px-6 py-3 text-base">
+          {user ? 'Go to my account' : 'Try the demo'}
+        </Link>
       </section>
 
-      <section aria-labelledby="why" className="mt-16">
-        <h2 id="why" className="sr-only">
-          Why Seatline
-        </h2>
-        <ul className="grid gap-4 sm:grid-cols-3">
-          {features.map((f) => (
-            <li key={f.title} className="rounded-xl border border-ink-800 bg-ink-900 p-5">
-              <h3 className="font-semibold text-white">{f.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-ink-400">{f.body}</p>
+      <section aria-label="Hall 1" className="mx-auto mt-16 max-w-3xl">
+        <SeatGridPreview />
+        <ul className="mt-6 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-ink-soft" aria-label="Key">
+          {legend.map((item) => (
+            <li key={item.label} className="flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className={`block h-[15px] w-4 rounded-t-[7px] rounded-b-[3px] border-[1.5px] ${item.swatch}`}
+              />
+              {item.label}
             </li>
           ))}
         </ul>
+        <p className="mt-4 text-center text-sm text-ink-soft">Choosing seats on this map opens in the next release.</p>
       </section>
     </div>
   )

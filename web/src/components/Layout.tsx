@@ -1,10 +1,11 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { useAuth } from '../auth/useAuth'
 import { Logo } from './Logo'
+import { ThemeToggle } from './ThemeToggle'
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
-  `rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-    isActive ? 'bg-ink-800 text-white' : 'text-ink-400 hover:text-white'
+  `relative py-1 text-sm font-medium whitespace-nowrap transition-colors after:absolute after:inset-x-0 after:-bottom-0.5 after:h-0.5 after:origin-left after:bg-ink after:transition-transform after:duration-300 after:ease-out ${
+    isActive ? 'text-ink after:scale-x-100' : 'text-ink-soft after:scale-x-0 hover:text-ink'
   }`
 
 export function Layout() {
@@ -13,14 +14,17 @@ export function Layout() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10 focus:bg-paper focus:px-3 focus:py-2"
+      >
         Skip to content
       </a>
-      <header className="border-b border-ink-800">
-        <nav aria-label="Main" className="mx-auto flex max-w-5xl items-center gap-2 px-4 py-3">
-          <Link to="/" className="mr-auto flex items-center gap-2 text-lg font-bold tracking-tight text-white">
-            <Logo className="size-7" />
-            Seatline
+      <header className="border-b border-rule">
+        <nav aria-label="Main" className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3 sm:gap-5 sm:px-6">
+          <Link to="/" aria-label="Seatline home" className="mr-auto flex items-center gap-2 text-ink">
+            <Logo className="h-[26px] w-auto" />
+            <span className="hidden font-display text-[1.6rem] sm:inline">Seatline</span>
           </Link>
           {user ? (
             <>
@@ -35,7 +39,7 @@ export function Layout() {
               <button
                 type="button"
                 onClick={() => void logout().then(() => navigate('/'))}
-                className="rounded-md px-3 py-2 text-sm font-medium text-ink-400 hover:text-white"
+                className="py-1 text-sm font-medium whitespace-nowrap text-ink-soft transition-colors hover:text-ink"
               >
                 Sign out
               </button>
@@ -45,15 +49,16 @@ export function Layout() {
               Sign in
             </NavLink>
           )}
+          <ThemeToggle />
         </nav>
       </header>
 
-      <main id="main" className="mx-auto w-full max-w-5xl flex-1 px-4">
+      <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6">
         <Outlet />
       </main>
 
-      <footer className="border-t border-ink-800 py-6 text-center text-xs text-ink-400">
-        Seatline is a portfolio project. Payments run in Stripe test mode, so no real money moves.
+      <footer className="border-t border-rule py-6 text-sm text-ink-soft">
+        <p className="mx-auto max-w-6xl px-4 sm:px-6">Payments run in Stripe test mode, so no real money moves.</p>
       </footer>
     </div>
   )

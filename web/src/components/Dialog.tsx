@@ -44,18 +44,18 @@ export function Dialog({ open, onClose, title, children }: DialogProps) {
         pressedOnBackdrop.current = false
         if (startedOnBackdrop && event.target === ref.current) onClose()
       }}
-      className="m-auto w-full max-w-lg rounded-xl border border-ink-700 bg-ink-900 p-0 text-ink-200 backdrop:bg-black/70"
+      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-md border border-rule bg-paper p-0 text-ink shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45)]"
     >
       <div className="p-6">
         <div className="flex items-start justify-between gap-4">
-          <h2 id={titleId} className="text-xl font-bold text-white">
+          <h2 id={titleId} className="font-display text-3xl">
             {title}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="rounded-md px-2 py-1 text-ink-400 hover:text-white"
+            className="rounded px-2 py-1 text-ink-soft transition-colors hover:text-ink"
           >
             <span aria-hidden="true">✕</span>
           </button>

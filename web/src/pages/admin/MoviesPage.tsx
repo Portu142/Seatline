@@ -27,51 +27,44 @@ export function MoviesPage() {
     remove.mutate(movie.id)
   }
 
-  const actionClass = 'rounded-md px-2 py-1 text-sm font-medium hover:text-white'
+  const actionClass = 'rounded-md px-2 py-1 text-sm font-medium hover:text-ink'
 
   return (
     <section aria-labelledby="movies-heading">
       <div className="flex items-center justify-between">
-        <h2 id="movies-heading" className="text-xl font-bold text-white">
+        <h2 id="movies-heading" className="font-display text-4xl">
           Movies
         </h2>
-        <button
-          type="button"
-          onClick={() => setEditing({ kind: 'new' })}
-          className="rounded-lg bg-velvet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-velvet-600"
-        >
+        <button type="button" onClick={() => setEditing({ kind: 'new' })} className="btn-primary">
           Add movie
         </button>
       </div>
 
       {deleteError && (
-        <p
-          role="alert"
-          className="mt-4 rounded-lg border border-velvet-600/50 bg-velvet-600/10 px-3 py-2 text-sm text-velvet-400"
-        >
+        <p role="alert" className="mt-4 alert">
           {deleteError}
         </p>
       )}
 
       {movies.isPending && (
-        <p role="status" className="mt-6 text-ink-400">
+        <p role="status" className="mt-6 text-ink-soft">
           Loading movies…
         </p>
       )}
       {movies.isError && (
-        <p role="alert" className="mt-6 text-velvet-400">
+        <p role="alert" className="mt-6 text-alert">
           {movies.error.message}
         </p>
       )}
       {movies.data && movies.data.length === 0 && (
-        <p className="mt-6 text-ink-400">No movies yet. Add the first one.</p>
+        <p className="mt-6 text-ink-soft">No movies yet. Add the first one.</p>
       )}
       {movies.data && movies.data.length > 0 && (
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">Movies in the catalogue</caption>
-            <thead className="text-ink-400">
-              <tr className="border-b border-ink-800">
+            <thead className="text-ink-soft">
+              <tr className="border-b border-rule">
                 <th scope="col" className="py-2 pr-3 font-medium">
                   <span className="sr-only">Poster</span>
                 </th>
@@ -91,7 +84,7 @@ export function MoviesPage() {
             </thead>
             <tbody>
               {movies.data.map((movie) => (
-                <tr key={movie.id} className="border-b border-ink-800">
+                <tr key={movie.id} className="border-b border-rule">
                   <td className="py-2 pr-3">
                     {movie.posterUrl ? (
                       <img src={movie.posterUrl} alt="" className="h-16 w-11 rounded-md object-cover" />
@@ -99,7 +92,7 @@ export function MoviesPage() {
                       <PosterPlaceholder title={movie.title} />
                     )}
                   </td>
-                  <td className="py-2 pr-3 font-medium text-white">{movie.title}</td>
+                  <td className="py-2 pr-3 font-medium text-ink">{movie.title}</td>
                   <td className="py-2 pr-3">{movie.durationMinutes} min</td>
                   <td className="py-2 pr-3">{movie.ageRating}</td>
                   <td className="py-2 text-right whitespace-nowrap">
@@ -107,7 +100,7 @@ export function MoviesPage() {
                       type="button"
                       onClick={() => setEditing({ kind: 'edit', movie })}
                       aria-label={`Edit ${movie.title}`}
-                      className={`${actionClass} text-ink-200`}
+                      className={`${actionClass} text-ink`}
                     >
                       Edit
                     </button>
@@ -116,7 +109,7 @@ export function MoviesPage() {
                       onClick={() => onDelete(movie)}
                       disabled={remove.isPending}
                       aria-label={`Delete ${movie.title}`}
-                      className={`${actionClass} text-velvet-400 disabled:opacity-60`}
+                      className={`${actionClass} text-alert disabled:opacity-60`}
                     >
                       Delete
                     </button>
