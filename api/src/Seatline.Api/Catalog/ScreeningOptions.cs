@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Microsoft.Extensions.Options;
 
 namespace Seatline.Api.Catalog;
 
@@ -12,4 +13,21 @@ public sealed class ScreeningOptions
 
     [Required]
     public string TimeZone { get; init; } = "Europe/Madrid";
+}
+
+/// <summary>Fails fast at startup when the configured time zone does not exist on this host.</summary>
+public sealed class ScreeningOptionsValidator : IValidateOptions<ScreeningOptions>
+{
+    public ValidateOptionsResult Validate(string? name, ScreeningOptions options)
+    {
+        try
+        {
+            TimeZoneInfo.FindSystemTimeZoneById(options.TimeZone);
+            return ValidateOptionsResult.Success;
+        }
+        catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException)
+        {
+            return ValidateOptionsResult.Fail($"Screenings:TimeZone '{options.TimeZone}' is not a valid time zone id.");
+        }
+    }
 }

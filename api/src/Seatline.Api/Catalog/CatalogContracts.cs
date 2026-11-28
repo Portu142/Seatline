@@ -16,3 +16,31 @@ public sealed record SeatDto(Guid Id, string Row, int Number, string Kind);
 
 public sealed record AuditoriumDto(
     Guid Id, string Name, int Rows, int SeatsPerRow, IReadOnlyList<SeatDto> Seats);
+
+public sealed record ScreeningDto(
+    Guid Id,
+    Guid MovieId,
+    string MovieTitle,
+    Guid AuditoriumId,
+    DateTimeOffset StartsAt,
+    DateTimeOffset EndsAt,
+    decimal Price,
+    string Status);
+
+public sealed record AdminScreeningDto(
+    Guid Id,
+    Guid MovieId,
+    string MovieTitle,
+    Guid AuditoriumId,
+    DateTimeOffset StartsAt,
+    DateTimeOffset EndsAt,
+    decimal Price,
+    string Status,
+    int HeldSeats,
+    int SoldSeats);
+
+public sealed record CreateScreeningRequest(
+    Guid MovieId,
+    Guid AuditoriumId,
+    DateTimeOffset StartsAt,
+    [Range(typeof(decimal), "0.50", "50.00")] decimal Price);

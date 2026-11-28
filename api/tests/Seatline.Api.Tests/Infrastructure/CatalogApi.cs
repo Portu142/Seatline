@@ -15,4 +15,15 @@ public static class CatalogApi
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<MovieDto>(TestContext.Current.CancellationToken))!;
     }
+
+    public static async Task<ScreeningDto> CreateScreeningAsync(
+        HttpClient admin, Guid movieId, DateTimeOffset startsAt, decimal price = 8.50m)
+    {
+        var response = await admin.PostAsJsonAsync(
+            "/api/admin/screenings",
+            new CreateScreeningRequest(movieId, HallLayout.AuditoriumId, startsAt, price),
+            TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<ScreeningDto>(TestContext.Current.CancellationToken))!;
+    }
 }

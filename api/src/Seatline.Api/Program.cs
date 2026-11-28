@@ -78,6 +78,7 @@ services.AddOptions<HoldOptions>()
     .BindConfiguration(HoldOptions.SectionName)
     .ValidateDataAnnotations()
     .ValidateOnStart();
+services.AddSingleton<IValidateOptions<ScreeningOptions>, ScreeningOptionsValidator>();
 services.AddOptions<ScreeningOptions>()
     .BindConfiguration(ScreeningOptions.SectionName)
     .ValidateDataAnnotations()

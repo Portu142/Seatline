@@ -1,0 +1,45 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Catalog;
+using Seatline.Api.Data;
+
+namespace Seatline.Api.Controllers;
+
+/// <summary>Public screening schedule.</summary>
+[ApiController]
+[AllowAnonymous]
+[Route("api/screenings")]
+public sealed class ScreeningsController(AppDbContext db, TimeProvider clock) : ControllerBase
+{
+    /// <summary>Scheduled screenings starting in [from, to). Defaults to now through the next 7 days.</summary>
+    [HttpGet]
+    [ProducesResponseType<ScreeningDto[]>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<ScreeningDto>>> List(
+        DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
+    {
+        var start = (from ?? clock.GetUtcNow()).ToUniversalTime();
+        var end = (to ?? start.AddDays(7)).ToUniversalTime();
+        return await db.Screenings.AsNoTracking()
+            .Where(s => s.Status == ScreeningStatus.Scheduled && s.StartsAt >= start && s.StartsAt < end)
+            .OrderBy(s => s.StartsAt)
+            .Select(s => new ScreeningDto(
+                s.Id, s.MovieId, s.Movie.Title, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
+            .ToListAsync(ct);
+    }
+
+    [HttpGet("{id:guid}")]
+    [ProducesResponseType<ScreeningDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ScreeningDto>> Get(Guid id, CancellationToken ct)
+    {
+        var screening = await db.Screenings.AsNoTracking()
+            .Where(s => s.Id == id)
+            .Select(s => new ScreeningDto(
+                s.Id, s.MovieId, s.Movie.Title, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
+            .FirstOrDefaultAsync(ct);
+        return screening is null
+            ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.")
+            : screening;
+    }
+}
