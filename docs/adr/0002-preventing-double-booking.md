@@ -24,16 +24,25 @@ Flow of `HoldAsync` (one transaction per attempt):
    (user, screening), then one per seat, sorted ascending. A fixed order means lock waits can never form a cycle, so
    concurrent hold changes queue up instead of deadlocking. The locks are only about ordering; they are not what
    makes the booking safe.
-2. Delete every *expired* hold that touches a requested seat, as a whole (deleting only some rows of a hold would let
+2. Lock the screening row `FOR SHARE` and re-check that it is still `Scheduled` and not started (otherwise `409`).
+   Holds never block each other on a share lock; it only makes a hold and a cancellation take turns.
+3. Delete every *expired* hold that touches a requested seat, as a whole (deleting only some rows of a hold would let
    a racing confirmation sell the rest of it). Expired rows would otherwise keep occupying the unique index.
-3. Delete the caller's previous hold on this screening (a new selection replaces the old one).
-4. Insert the new rows and commit. On `23505`, roll back everything, so the caller keeps their previous hold.
-5. As a safety net, deadlock (`40P01`) and serialization (`40001`) errors retry the whole attempt up to 3 times.
+4. Delete the caller's previous hold on this screening (a new selection replaces the old one).
+5. Insert the new rows and commit. On `23505`, roll back everything, so the caller keeps their previous hold.
+6. As a safety net, deadlock (`40P01`) and serialization (`40001`) errors are retried, up to 3 attempts in total.
    A retry is a fresh all-or-nothing transaction checked by the same index, so it can never double-book.
 
-`ConfirmHoldAsync` turns a whole, unexpired hold into `Sold` in one `UPDATE`; if any row is missing or expired it
-sells nothing. It is **not exposed as an endpoint**: nobody can mark seats as sold without paying. Block 3's payment
-webhook will call it.
+The full lock order is: advisory locks (owner, then seats) → screening row (`FOR SHARE`) → reservation rows.
+
+Cancelling a screening (`POST /api/admin/screenings/{id}/cancel`) first locks the screening row `FOR UPDATE`, then
+deletes its `Held` rows and refuses with `409` if anything is `Sold`. Because a hold re-checks the status under the
+share lock, a hold racing a cancel either commits first (and the cancel deletes it) or waits and is refused: no
+`Held` row survives on a cancelled screening. Cancel takes no advisory locks, so it cannot form a cycle with holds.
+
+`ConfirmHoldAsync` turns a whole, unexpired hold into `Sold` in one `UPDATE`, and only while its screening is still
+`Scheduled`; if any row is missing or expired, or the screening was cancelled, it sells nothing. It is **not exposed
+as an endpoint**: nobody can mark seats as sold without paying. Block 3's payment webhook will call it.
 
 `ExpiredHoldsSweeper` (a `BackgroundService`, every 60 s) deletes expired `Held` rows. It is housekeeping:
 reads and `HoldAsync` already ignore expired rows, so correctness never depends on it running.
@@ -68,6 +77,8 @@ All run against real PostgreSQL (Testcontainers) over HTTP:
   one row in the table. **300 buyers** each try 1 to 4 random seats and confirm their holds: at most 200 seats sold,
   no seat twice, every sold seat belongs to exactly one hold.
 - `HoldTests`: limits (0, 9, duplicates, foreign seats), cancelled and started screenings, replacing and releasing a
-  hold, expired holds becoming holdable again, seat map states, sweeper behaviour, and racing seat changes
-  (the deadlock-prone case the lock order exists for).
+  hold, expired holds becoming holdable again, seat map states, racing seat changes (the deadlock-prone case the
+  lock order exists for), holds racing a cancellation (none survive it), and a hold left on a cancelled screening
+  that cannot be confirmed.
+- `SweeperTests`: the sweeper deletes expired holds and leaves live holds and sold seats alone.
 - `ScreeningTests`: concurrent overlapping creations: exactly one succeeds (exclusion constraint).

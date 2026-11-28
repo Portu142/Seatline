@@ -44,6 +44,8 @@ sequenceDiagram
 - Holds are **all-or-nothing** (1 to 8 seats) in a single transaction and last **10 minutes**. Expired holds are
   ignored by every read and cleared on demand; a sweeper also deletes them every 60 s (housekeeping, not correctness).
 - Advisory locks taken in a **fixed order** only make contenders queue instead of deadlocking.
+- Cancelling a screening locks its row first; holds re-check the status under a share lock, so no hold survives a
+  cancellation, and a hold on a cancelled screening can never be confirmed as sold.
 - Two screenings can never overlap in the hall: a PostgreSQL **exclusion constraint** (`btree_gist`) enforces it.
 - Proven by tests on real PostgreSQL: **50 users racing for one seat produce exactly one winner**, and **300 buyers
   for 200 seats never sell more than 200 seats or the same seat twice**.
@@ -152,7 +154,7 @@ docker-compose.yml   Local stack: API + PostgreSQL + web + Mailpit
 ## Roadmap
 
 - [x] **1. Foundation**: monorepo, Docker Compose, CI, accounts with roles
-- [x] **2. Core** (done 28/11/2026): movies, hall, screenings, seat holds, concurrency tests, admin pages
+- [x] **2. Core** (done 28/11/2026, CI runs on first push): movies, hall, screenings, seat holds, concurrency tests, admin pages
 - [ ] **3. Checkout**: programme, real-time seat map (SignalR), Stripe test payments with idempotent webhooks
 - [ ] **4. Tickets**: signed QR codes, "My tickets", email and PDF
 - [ ] **5. Door & box office**: mobile ticket scanning, occupancy dashboard
