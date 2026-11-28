@@ -1,9 +1,7 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.IdentityModel.JsonWebTokens;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
 
@@ -122,8 +120,7 @@ public sealed class AuthController(
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Me()
     {
-        var userId = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
-        var user = userId is null ? null : await userManager.FindByIdAsync(userId);
+        var user = User.TryGetUserId(out var userId) ? await userManager.FindByIdAsync(userId.ToString()) : null;
         if (user is null)
         {
             return Unauthorized();

@@ -1,0 +1,78 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Seatline.Api.Auth;
+using Seatline.Api.Reservations;
+
+namespace Seatline.Api.Controllers;
+
+/// <summary>Seat maps and seat holds.</summary>
+[ApiController]
+[Route("api")]
+public sealed class HoldsController(SeatReservationService reservations) : ControllerBase
+{
+    /// <summary>Every seat of the screening: available, held or sold. Signed-in users see which holds are theirs.</summary>
+    [HttpGet("screenings/{id:guid}/seats")]
+    [AllowAnonymous]
+    [ProducesResponseType<SeatMapDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<SeatMapDto>> SeatMap(Guid id, CancellationToken ct)
+    {
+        Guid? userId = User.TryGetUserId(out var parsed) ? parsed : null;
+        var map = await reservations.GetSeatMapAsync(id, userId, ct);
+        return map is null
+            ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.")
+            : map;
+    }
+
+    /// <summary>
+    /// Holds the chosen seats for a few minutes: all of them or none. Replaces the caller's previous hold
+    /// on this screening.
+    /// </summary>
+    [HttpPost("screenings/{id:guid}/holds")]
+    [Authorize]
+    [EnableRateLimiting(HoldOptions.RateLimitPolicy)]
+    [ProducesResponseType<HoldDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Hold(Guid id, CreateHoldRequest request, CancellationToken ct)
+    {
+        var result = await reservations.HoldAsync(id, User.GetUserId(), request.SeatIds, ct);
+        return result switch
+        {
+            HoldResult.Success success => StatusCode(StatusCodes.Status201Created, success.Hold),
+            HoldResult.NotFound => Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found."),
+            HoldResult.Invalid invalid => Problem(
+                statusCode: StatusCodes.Status400BadRequest, title: "Invalid seat selection.", detail: invalid.Detail),
+            HoldResult.Closed closed => Problem(
+                statusCode: StatusCodes.Status409Conflict, title: "Screening is not on sale.", detail: closed.Detail),
+            HoldResult.Conflict conflict => SeatsTaken(conflict.Taken),
+            _ => throw new InvalidOperationException($"Unexpected hold result {result.GetType().Name}."),
+        };
+    }
+
+    /// <summary>Releases one of the caller's holds.</summary>
+    [HttpDelete("holds/{holdId:guid}")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Release(Guid holdId, CancellationToken ct) =>
+        await reservations.ReleaseAsync(holdId, User.GetUserId(), ct)
+            ? NoContent()
+            : Problem(statusCode: StatusCodes.Status404NotFound, title: "Hold not found.");
+
+    private ObjectResult SeatsTaken(IReadOnlyList<SeatRefDto> taken)
+    {
+        var detail = taken.Count switch
+        {
+            0 => "Some of these seats are no longer available.",
+            1 => $"Seat {taken[0].ToLabel()} is no longer available.",
+            _ => $"Seats {string.Join(", ", taken.Select(s => s.ToLabel()))} are no longer available.",
+        };
+        var problem = ProblemDetailsFactory.CreateProblemDetails(
+            HttpContext, StatusCodes.Status409Conflict, "Seats not available.", detail: detail);
+        problem.Extensions["takenSeatIds"] = taken.Select(s => s.Id).ToArray();
+        return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
+    }
+}

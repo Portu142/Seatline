@@ -56,6 +56,7 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseSetting("Seed:DemoCatalog", "false");
         builder.UseSetting("Seed:DemoPassword", DemoPassword);
         builder.UseSetting("RateLimiting:AuthRequestsPerMinute", "10000");
+        builder.UseSetting("RateLimiting:HoldRequestsPerMinute", "10000");
     }
 
     public async Task<AuthResponse> LoginAsync(string email, string password = DemoPassword)

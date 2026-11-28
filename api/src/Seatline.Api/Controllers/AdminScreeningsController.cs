@@ -121,6 +121,7 @@ public sealed class AdminScreeningsController(
     [HttpPost("{id:guid}/cancel")]
     [ProducesResponseType<ScreeningDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ScreeningDto>> Cancel(Guid id, CancellationToken ct)
     {
         var screening = await db.Screenings.Include(s => s.Movie).FirstOrDefaultAsync(s => s.Id == id, ct);
@@ -131,8 +132,26 @@ public sealed class AdminScreeningsController(
 
         if (screening.Status != ScreeningStatus.Cancelled)
         {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+            // Drop the holds first (only Held rows, so a sale can never be deleted here), then refuse if anything
+            // was sold. Checking after the delete also catches a confirmation that committed in between:
+            // the DELETE waits for it and then skips its now-Sold rows.
+            await db.SeatReservations
+                .Where(r => r.ScreeningId == id && r.Status == ReservationStatus.Held)
+                .ExecuteDeleteAsync(ct);
+            if (await db.SeatReservations.AnyAsync(r => r.ScreeningId == id && r.Status == ReservationStatus.Sold, ct))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    title: "Screening has sold seats.",
+                    detail: "Seats for this screening have already been sold, so it cannot be cancelled.");
+            }
+
             screening.Status = ScreeningStatus.Cancelled;
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
 
         return ToDto(screening, screening.Movie.Title);

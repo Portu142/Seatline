@@ -72,6 +72,7 @@ services.AddAuthorizationBuilder()
     .AddPolicy(AuthPolicies.Door, policy => policy.RequireRole(Roles.Validator, Roles.Admin));
 
 services.AddScoped<TokenService>();
+services.AddScoped<SeatReservationService>();
 
 // --- Cinema options ---------------------------------------------------------------------------
 services.AddOptions<HoldOptions>()
@@ -84,7 +85,7 @@ services.AddOptions<ScreeningOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
-// --- Rate limiting (login / register / refresh) -----------------------------------------------
+// --- Rate limiting (login / register / refresh per IP; holds per user) ------------------------
 services.AddRateLimiter(options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);
 services.AddOptions<RateLimiterOptions>().Configure<IConfiguration>((options, config) =>
 {
@@ -95,6 +96,18 @@ services.AddOptions<RateLimiterOptions>().Configure<IConfiguration>((options, co
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = permitsPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+            }));
+
+    var holdsPerMinute = config.GetValue("RateLimiting:HoldRequestsPerMinute", 30);
+    options.AddPolicy(HoldOptions.RateLimitPolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.User.TryGetUserId(out var userId)
+                ? $"user:{userId}"
+                : $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = holdsPerMinute,
                 Window = TimeSpan.FromMinutes(1),
             }));
 });
@@ -136,8 +149,8 @@ if (app.Configuration.GetValue("Swagger:Enabled", true))
 }
 
 app.UseCors();
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter(); // after authentication so the "holds" policy can partition by the sub claim
 app.UseAuthorization();
 
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
