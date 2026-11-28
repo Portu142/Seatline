@@ -163,7 +163,7 @@ public sealed class HoldTests(SeatlineApiFactory factory)
     {
         var screening = await NewScreeningAsync();
         var users = await TestUsers.CreateCustomersAsync(factory, 10);
-        var barrier = new TaskCompletionSource();
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         string[][] orders = [["D5", "D6", "D7", "D8"], ["D8", "D7", "D6", "D5"], ["D6", "D8", "D5", "D7"]];
 
@@ -185,9 +185,10 @@ public sealed class HoldTests(SeatlineApiFactory factory)
     [Fact]
     public async Task Racing_seat_changes_never_fail_with_a_server_error()
     {
-        // Each user moves from their seat to the next one in a ring: user i drops E(i) and takes E(i+1)
-        // while user i+1 is dropping E(i+1). Without ordered locking this is a deadlock cycle.
-        // Whether a given move wins or gets 409 depends on timing; what must never happen is a 5xx.
+        // Users sit in a ring: user i holds E(i) and asks for E(i) plus the neighbour's E(i+1), while user i+1
+        // does the same with E(i+1) and E(i+2). Each transaction deletes its own row and inserts over the
+        // neighbour's, the textbook deadlock cycle without ordered locking. Every user keeps their own seat, so
+        // every move gets 409 in practice; the test proves this lock pattern never produces a 5xx.
         var screening = await NewScreeningAsync();
         const int count = 8;
         var users = await TestUsers.CreateCustomersAsync(factory, count);
@@ -201,7 +202,7 @@ public sealed class HoldTests(SeatlineApiFactory factory)
                 await HoldOkAsync(users[i].Client, screening.Id, $"E{i + 1}");
             }
 
-            var barrier = new TaskCompletionSource();
+            var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var tasks = users.Select(async (user, i) =>
             {
                 await barrier.Task;
@@ -226,7 +227,7 @@ public sealed class HoldTests(SeatlineApiFactory factory)
     {
         var screening = await NewScreeningAsync();
         var users = await TestUsers.CreateCustomersAsync(factory, 1);
-        var barrier = new TaskCompletionSource();
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var tasks = Enumerable.Range(1, 6).Select(async n =>
         {
@@ -468,6 +469,62 @@ public sealed class HoldTests(SeatlineApiFactory factory)
         var again = await PostHoldAsync(users[0].Client, screening.Id, Hold("B3"));
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
         Assert.Contains("This screening is cancelled.", await again.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Hold_left_on_a_cancelled_screening_cannot_be_confirmed()
+    {
+        // Simulates the outcome of a hold racing a cancel: Held rows survive on a screening that is now
+        // Cancelled. Confirming must sell nothing, and new holds must still be refused.
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 2);
+        var hold = await HoldOkAsync(users[0].Client, screening.Id, "B5", "B6");
+        await factory.WithDbAsync(db => db.Screenings
+            .Where(s => s.Id == screening.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
+
+        Assert.False(await ConfirmAsync(hold.HoldId));
+
+        var sold = await factory.WithDbAsync(db => db.SeatReservations.CountAsync(
+            r => r.ScreeningId == screening.Id && r.Status == ReservationStatus.Sold, Ct));
+        Assert.Equal(0, sold);
+        var again = await PostHoldAsync(users[1].Client, screening.Id, Hold("B7"));
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        Assert.Contains("This screening is cancelled.", await again.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Holds_racing_a_cancel_never_survive_it()
+    {
+        // Every hold either commits before the cancel takes the screening row lock (and is deleted by it)
+        // or waits for the cancel and is refused. Either way no Held row outlives the cancellation.
+        for (var round = 1; round <= 5; round++)
+        {
+            var screening = await NewScreeningAsync();
+            const int count = 8;
+            var users = await TestUsers.CreateCustomersAsync(factory, count);
+            using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+            var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var holds = users.Select(async (user, i) =>
+            {
+                await barrier.Task;
+                return await PostHoldAsync(user.Client, screening.Id, Hold($"H{i + 1}"));
+            }).ToList();
+            var cancel = Task.Run(async () =>
+            {
+                await barrier.Task;
+                return await admin.PostAsync($"/api/admin/screenings/{screening.Id}/cancel", null, Ct);
+            }, Ct);
+            barrier.SetResult();
+            var responses = await Task.WhenAll(holds);
+
+            Assert.Equal(HttpStatusCode.OK, (await cancel).StatusCode);
+            Assert.All(responses, r => Assert.Contains(r.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.Conflict }));
+            var left = await factory.WithDbAsync(db =>
+                db.SeatReservations.CountAsync(r => r.ScreeningId == screening.Id, Ct));
+            Assert.Equal(0, left);
+        }
     }
 
     [Fact]

@@ -134,6 +134,28 @@ public sealed class SeatReservationService(AppDbContext db, TimeProvider clock, 
                 await AdvisoryLocks.AcquireAsync(db, key, ct);
             }
 
+            //   3. the screening row, FOR SHARE (holds never block each other on it). The status read before the
+            //      transaction may be stale: a cancel takes this row FOR UPDATE before deleting holds, so either
+            //      our rows commit first (and the cancel deletes them) or we wait for it and see Cancelled here.
+            //      Cancel takes no advisory locks, so it never waits on 1-2 while holding the row: no cycle.
+            //   4. finally the reservation rows themselves (the deletes and the insert below).
+            var current = (await db.Screenings
+                    .FromSql($"""SELECT * FROM "Screenings" WHERE "Id" = {screeningId} FOR SHARE""")
+                    .AsNoTracking()
+                    .ToListAsync(ct))
+                .SingleOrDefault();
+            if (current is null || current.Status != ScreeningStatus.Scheduled)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return new HoldResult.Closed("This screening is cancelled.");
+            }
+
+            if (current.StartsAt <= now)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return new HoldResult.Closed("This screening has already started.");
+            }
+
             if (expiredHoldIds.Count > 0)
             {
                 await db.SeatReservations
@@ -201,8 +223,14 @@ public sealed class SeatReservationService(AppDbContext db, TimeProvider clock, 
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var count = await db.SeatReservations.CountAsync(r => r.HoldId == holdId, ct);
+        // Only a still-Scheduled screening can sell seats. A cancel deletes Held rows while holding the screening
+        // row FOR UPDATE, so a confirmation racing it either sells first (and the cancel refuses with 409) or
+        // finds its rows gone or the screening Cancelled, and sells nothing.
         var updated = await db.SeatReservations
-            .Where(r => r.HoldId == holdId && r.Status == ReservationStatus.Held && r.ExpiresAt > now)
+            .Where(r => r.HoldId == holdId
+                && r.Status == ReservationStatus.Held
+                && r.ExpiresAt > now
+                && db.Screenings.Any(s => s.Id == r.ScreeningId && s.Status == ScreeningStatus.Scheduled))
             .ExecuteUpdateAsync(
                 s => s.SetProperty(r => r.Status, ReservationStatus.Sold)
                     .SetProperty(r => r.ExpiresAt, (DateTimeOffset?)null),

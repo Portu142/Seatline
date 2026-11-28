@@ -134,6 +134,20 @@ public sealed class AdminScreeningsController(
         {
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
+            // Lock the screening row before touching any seat. A hold takes this row FOR SHARE (after its advisory
+            // locks) and re-checks the status, so a hold either commits before we get the lock (and its rows are
+            // deleted below) or waits for us and then sees Cancelled. Cancel takes no advisory locks, so this
+            // ordering cannot form a cycle with holds (see SeatReservationService).
+            await db.Database.ExecuteSqlAsync(
+                $"""SELECT 1 FROM "Screenings" WHERE "Id" = {id} FOR UPDATE""", ct);
+            await db.Entry(screening).ReloadAsync(ct);
+            if (screening.Status == ScreeningStatus.Cancelled)
+            {
+                // Cancelled by a concurrent request while we waited for the lock.
+                await transaction.CommitAsync(ct);
+                return ToDto(screening, screening.Movie.Title);
+            }
+
             // Drop the holds first (only Held rows, so a sale can never be deleted here), then refuse if anything
             // was sold. Checking after the delete also catches a confirmation that committed in between:
             // the DELETE waits for it and then skips its now-Sold rows.
