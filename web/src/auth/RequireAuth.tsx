@@ -15,7 +15,7 @@ export function RequireAuth({ children, roles }: Props) {
 
   if (status === 'loading') {
     return (
-      <p role="status" className="py-24 text-center text-ink-400">
+      <p role="status" className="py-24 text-center text-ink-soft">
         Restoring your session…
       </p>
     )
@@ -27,10 +27,9 @@ export function RequireAuth({ children, roles }: Props) {
 
   if (roles && !hasRole(...roles)) {
     return (
-      <section className="mx-auto max-w-md py-24 text-center">
-        <p className="text-sm font-semibold tracking-widest text-velvet-400 uppercase">403</p>
-        <h1 className="mt-2 text-2xl font-bold text-white">This area is for staff only</h1>
-        <p className="mt-3 text-ink-400">Your account doesn&apos;t have the {roles.join(' or ')} role.</p>
+      <section className="py-24">
+        <h1 className="font-display text-6xl">This area is for staff only</h1>
+        <p className="mt-4 text-ink-soft">Your account doesn&apos;t have the {roles.join(' or ')} role.</p>
       </section>
     )
   }

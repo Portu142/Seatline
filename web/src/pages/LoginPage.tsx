@@ -16,10 +16,21 @@ type LoginForm = z.infer<typeof loginSchema>
 const DEMO_PASSWORD: string = import.meta.env.VITE_DEMO_PASSWORD ?? 'Seatline2026!'
 
 const demoAccounts = [
-  { label: 'Customer', email: 'customer@seatline.dev', hint: 'buys tickets' },
-  { label: 'Box office', email: 'admin@seatline.dev', hint: 'manages shows' },
-  { label: 'Door staff', email: 'validator@seatline.dev', hint: 'scans tickets' },
+  { label: 'Customer', email: 'customer@seatline.dev', hint: 'Buys tickets' },
+  { label: 'Box office', email: 'admin@seatline.dev', hint: 'Manages movies and screenings' },
+  { label: 'Door staff', email: 'validator@seatline.dev', hint: 'Scans tickets at the door' },
 ]
+
+/** Restart the short yellow wash that shows which fields the app just filled in. */
+function flashFilled(ids: string[]) {
+  for (const id of ids) {
+    const input = document.getElementById(id)
+    if (!input) continue
+    input.classList.remove('just-filled')
+    void input.offsetWidth
+    input.classList.add('just-filled')
+  }
+}
 
 export function LoginPage() {
   const { status, login } = useAuth()
@@ -50,17 +61,13 @@ export function LoginPage() {
   const fillDemo = (email: string) => {
     setValue('email', email, { shouldValidate: true })
     setValue('password', DEMO_PASSWORD, { shouldValidate: true })
+    flashFilled(['email', 'password'])
   }
 
-  const inputClass =
-    'mt-1 block w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-white placeholder:text-ink-400 focus:border-gold-400 focus:outline-none'
-
   return (
-    <div className="mx-auto max-w-md py-16">
-      <h1 className="text-3xl font-bold text-white">Sign in</h1>
-      <p className="mt-2 text-ink-400">Use your account or one of the demo accounts below.</p>
-
-      <form onSubmit={handleSubmit(onSubmit)} noValidate className="mt-8 space-y-5">
+    <div className="grid gap-12 py-12 md:grid-cols-[minmax(0,24rem)_minmax(0,22rem)] md:justify-between">
+      <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5">
+        <h1 className="mb-8 font-display text-6xl">Sign in</h1>
         <div>
           <label htmlFor="email" className="text-sm font-medium">
             Email
@@ -69,13 +76,13 @@ export function LoginPage() {
             id="email"
             type="email"
             autoComplete="email"
-            className={inputClass}
+            className="field"
             aria-invalid={!!errors.email}
             aria-describedby={errors.email ? 'email-error' : undefined}
             {...register('email')}
           />
           {errors.email && (
-            <p id="email-error" className="mt-1 text-sm text-velvet-400">
+            <p id="email-error" className="mt-1 text-sm text-alert">
               {errors.email.message}
             </p>
           )}
@@ -89,54 +96,52 @@ export function LoginPage() {
             id="password"
             type="password"
             autoComplete="current-password"
-            className={inputClass}
+            className="field"
             aria-invalid={!!errors.password}
             aria-describedby={errors.password ? 'password-error' : undefined}
             {...register('password')}
           />
           {errors.password && (
-            <p id="password-error" className="mt-1 text-sm text-velvet-400">
+            <p id="password-error" className="mt-1 text-sm text-alert">
               {errors.password.message}
             </p>
           )}
         </div>
 
         {serverError && (
-          <p
-            role="alert"
-            className="rounded-lg border border-velvet-600/50 bg-velvet-600/10 px-3 py-2 text-sm text-velvet-400"
-          >
+          <p role="alert" className="alert">
             {serverError}
           </p>
         )}
 
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="w-full rounded-lg bg-velvet-500 px-4 py-2.5 font-semibold text-white hover:bg-velvet-600 disabled:opacity-60"
-        >
+        <button type="submit" disabled={isSubmitting} className="btn-primary w-full">
           {isSubmitting ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
 
-      <section aria-labelledby="demo-accounts" className="mt-10 rounded-xl border border-ink-800 bg-ink-900 p-5">
-        <h2 id="demo-accounts" className="text-sm font-semibold text-white">
-          Demo accounts
+      <section aria-labelledby="demo-accounts" className="md:pt-2">
+        <h2 id="demo-accounts" className="text-lg font-semibold">
+          Try it without an account
         </h2>
-        <p className="mt-1 text-xs text-ink-400">Fills in the form. Password for all three: {DEMO_PASSWORD}</p>
-        <div className="mt-4 grid grid-cols-3 gap-2">
+        <p className="mt-1 text-sm text-ink-soft">
+          Pick a demo account and we fill in the form. Password for all three: {DEMO_PASSWORD}
+        </p>
+        <ul className="mt-5 border-t border-rule">
           {demoAccounts.map((account) => (
-            <button
-              key={account.email}
-              type="button"
-              onClick={() => fillDemo(account.email)}
-              className="rounded-lg border border-ink-700 px-2 py-2 text-left hover:border-gold-400"
-            >
-              <span className="block text-sm font-medium text-white">{account.label}</span>
-              <span className="block text-xs text-ink-400">{account.hint}</span>
-            </button>
+            <li key={account.email} className="border-b border-rule">
+              <button
+                type="button"
+                onClick={() => fillDemo(account.email)}
+                className="group flex w-full items-baseline justify-between gap-4 px-1 py-4 text-left"
+              >
+                <span className="font-display text-2xl">{account.label}</span>
+                <span className="text-sm text-ink-soft transition-[color,transform] duration-200 ease-out group-hover:-translate-x-1 group-hover:text-ink">
+                  {account.hint}
+                </span>
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
       </section>
     </div>
   )

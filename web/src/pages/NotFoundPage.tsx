@@ -2,11 +2,11 @@ import { Link } from 'react-router'
 
 export function NotFoundPage() {
   return (
-    <section className="py-24 text-center">
-      <p className="text-sm font-semibold tracking-widest text-velvet-400 uppercase">404</p>
-      <h1 className="mt-2 text-2xl font-bold text-white">This row doesn&apos;t exist</h1>
-      <Link to="/" className="mt-6 inline-block text-gold-400 underline-offset-4 hover:underline">
-        Back to the lobby
+    <section className="py-24">
+      <h1 className="font-display text-6xl sm:text-7xl">This row doesn&apos;t exist</h1>
+      <p className="mt-4 text-ink-soft">The page you asked for isn&apos;t here.</p>
+      <Link to="/" className="btn-primary mt-8 inline-block">
+        Go to the home page
       </Link>
     </section>
   )

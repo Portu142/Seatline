@@ -1,27 +1,180 @@
+@import '@fontsource-variable/archivo/wdth.css';
 @import 'tailwindcss';
 
-@theme {
-  --color-ink-950: #0a0a0f;
-  --color-ink-900: #12121a;
-  --color-ink-800: #1c1c27;
-  --color-ink-700: #2a2a38;
-  --color-ink-400: #8b8ba3;
-  --color-ink-200: #d4d4e0;
-  --color-velvet-400: #f43f5e;
-  --color-velvet-500: #e11d48;
-  --color-velvet-600: #be123c;
-  --color-gold-400: #fbbf24;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+/*
+ * Seatline identity: a printed box-office ticket.
+ * Light = ink on cool ticket stock. Dark = "lights down": the ink becomes the room and the ticket stays lit.
+ * Ticket yellow is reserved for the customer's own seats and the main action on a screen.
+ */
+:root {
+  --paper: #edf1ec;
+  --paper-2: #e1e8e2;
+  --ink: #1c2754;
+  --ink-soft: #566083;
+  --sold: #1c2754;
+  --ticket: #f3c53a;
+  --ticket-hover: #f7d460;
+  --on-ticket: #1c2754;
+  --stub: #cfe6d8;
+  --rule: rgb(28 39 84 / 0.16);
+  --alert: #b4232c;
+  --backdrop: rgb(28 39 84 / 0.45);
+  color-scheme: light;
 }
 
-html {
+[data-theme='dark'] {
+  --paper: #151c3d;
+  --paper-2: #1f2850;
+  --ink: #e8ede8;
+  --ink-soft: #9ba4c6;
+  --sold: #4b5585;
+  --stub: #c6dfd0;
+  --rule: rgb(232 237 232 / 0.13);
+  --alert: #ff8a8f;
+  --backdrop: rgb(8 11 26 / 0.65);
   color-scheme: dark;
 }
 
-body {
-  @apply min-h-screen bg-ink-950 font-sans text-ink-200 antialiased;
+@theme inline {
+  --color-paper: var(--paper);
+  --color-paper-2: var(--paper-2);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-sold: var(--sold);
+  --color-ticket: var(--ticket);
+  --color-ticket-hover: var(--ticket-hover);
+  --color-on-ticket: var(--on-ticket);
+  --color-stub: var(--stub);
+  --color-rule: var(--rule);
+  --color-alert: var(--alert);
+  --font-sans: 'Archivo Variable', ui-sans-serif, system-ui, sans-serif;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
-:focus-visible {
-  @apply outline-2 outline-offset-2 outline-gold-400;
+/* Display voice: condensed, heavy, tabular figures, like the numbers stamped on a ticket. */
+@utility font-display {
+  font-stretch: 62%;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  line-height: 0.92;
+}
+
+@layer base {
+  body {
+    @apply min-h-screen bg-paper font-sans text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply outline-3 outline-offset-2 outline-ink;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply rounded border-2 border-on-ticket bg-ticket px-4 py-2.5 text-sm font-bold text-on-ticket transition-[background-color,transform] duration-150 ease-out;
+  }
+  .btn-primary:hover:not(:disabled) {
+    @apply bg-ticket-hover;
+  }
+  .btn-primary:active:not(:disabled) {
+    @apply translate-y-px;
+  }
+  .btn-primary:disabled {
+    @apply cursor-not-allowed border-ink-soft bg-transparent text-ink-soft;
+  }
+
+  .btn-secondary {
+    @apply rounded border-[1.5px] border-ink-soft px-4 py-2 text-sm font-semibold text-ink transition-colors duration-150;
+  }
+  .btn-secondary:hover:not(:disabled) {
+    @apply border-ink;
+  }
+  .btn-secondary:disabled {
+    @apply cursor-not-allowed opacity-60;
+  }
+
+  .field {
+    @apply mt-1 block w-full rounded border-[1.5px] border-ink-soft bg-transparent px-3 py-2.5 text-ink transition-colors duration-150 placeholder:text-ink-soft;
+  }
+  .field:hover {
+    @apply border-ink;
+  }
+  .field:focus-visible {
+    @apply border-ink shadow-[0_0_0_3px_var(--ticket)] outline-none;
+  }
+  .field[aria-invalid='true'] {
+    @apply border-alert;
+  }
+  .field option {
+    @apply bg-paper text-ink;
+  }
+  /* Brief yellow wash when the app fills a field for you (demo accounts). */
+  .field.just-filled {
+    animation: just-filled 500ms var(--ease-out);
+  }
+
+  .alert {
+    @apply rounded border-l-4 border-alert bg-paper-2 px-3 py-2 text-sm text-ink;
+  }
+}
+
+@keyframes just-filled {
+  from {
+    background-color: rgb(243 197 58 / 0.35);
+  }
+}
+
+/* Native dialog: opens with a short rise, the backdrop dims like house lights. */
+dialog[open] {
+  animation: dialog-in 240ms var(--ease-out);
+}
+dialog[open]::backdrop {
+  background: var(--backdrop);
+  animation: backdrop-in 240ms ease-out;
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem) scale(0.98);
+  }
+}
+/* Home page hall: rows come up one after another from the screen backwards, once, on load. */
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* Sold-seats bars fill from the left when a day's screenings load. */
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Theme change dims the whole page slowly, like house lights. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 650ms;
+  animation-timing-function: ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
 }

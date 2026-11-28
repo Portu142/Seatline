@@ -18,8 +18,7 @@ interface MovieFormProps {
   onDone: () => void
 }
 
-const inputClass =
-  'mt-1 block w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 text-white placeholder:text-ink-400 focus:border-gold-400 focus:outline-none'
+const inputClass = 'field'
 
 export function MovieForm({ movie, onDone }: MovieFormProps) {
   const queryClient = useQueryClient()
@@ -60,7 +59,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
 
   const fieldError = (name: keyof MovieFormValues) =>
     errors[name] && (
-      <p id={id(`${name}-error`)} className="mt-1 text-sm text-velvet-400">
+      <p id={id(`${name}-error`)} className="mt-1 text-sm text-alert">
         {errors[name].message}
       </p>
     )
@@ -156,27 +155,16 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
       </div>
 
       {serverError && (
-        <p
-          role="alert"
-          className="rounded-lg border border-velvet-600/50 bg-velvet-600/10 px-3 py-2 text-sm text-velvet-400"
-        >
+        <p role="alert" className="alert">
           {serverError}
         </p>
       )}
 
       <div className="flex justify-end gap-3 pt-2">
-        <button
-          type="button"
-          onClick={onDone}
-          className="rounded-lg border border-ink-700 px-4 py-2 text-sm font-medium hover:border-gold-400"
-        >
+        <button type="button" onClick={onDone} className="btn-secondary">
           Cancel
         </button>
-        <button
-          type="submit"
-          disabled={save.isPending}
-          className="rounded-lg bg-velvet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-velvet-600 disabled:opacity-60"
-        >
+        <button type="submit" disabled={save.isPending} className="btn-primary">
           {save.isPending ? 'Saving…' : movie ? 'Save changes' : 'Add movie'}
         </button>
       </div>

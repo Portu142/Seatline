@@ -8,6 +8,9 @@ import { ScreeningForm } from './ScreeningForm'
 
 const euro = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' })
 
+/** The MVP has one hall of 10 rows × 20 seats; the sold bar is measured against it. */
+const HALL_SEATS = 200
+
 export function ScreeningsPage() {
   const queryClient = useQueryClient()
   const [days] = useState(() => nextDays(7))
@@ -41,14 +44,10 @@ export function ScreeningsPage() {
   return (
     <section aria-labelledby="screenings-heading">
       <div className="flex items-center justify-between">
-        <h2 id="screenings-heading" className="text-xl font-bold text-white">
+        <h2 id="screenings-heading" className="font-display text-4xl">
           Screenings
         </h2>
-        <button
-          type="button"
-          onClick={() => setAdding(true)}
-          className="rounded-lg bg-velvet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-velvet-600"
-        >
+        <button type="button" onClick={() => setAdding(true)} className="btn-primary">
           Add screening
         </button>
       </div>
@@ -60,10 +59,8 @@ export function ScreeningsPage() {
             type="button"
             aria-pressed={day === date}
             onClick={() => selectDay(day)}
-            className={`rounded-lg border px-3 py-2 text-sm font-medium whitespace-nowrap ${
-              day === date
-                ? 'border-gold-400 bg-ink-800 text-white'
-                : 'border-ink-700 text-ink-200 hover:border-gold-400'
+            className={`rounded px-3.5 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-200 ${
+              day === date ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink'
             }`}
           >
             {formatDay(day)}
@@ -72,55 +69,98 @@ export function ScreeningsPage() {
       </div>
 
       {cancelError && (
-        <p
-          role="alert"
-          className="mt-4 rounded-lg border border-velvet-600/50 bg-velvet-600/10 px-3 py-2 text-sm text-velvet-400"
-        >
+        <p role="alert" className="mt-4 alert">
           {cancelError}
         </p>
       )}
 
       {screenings.isPending && (
-        <p role="status" className="mt-6 text-ink-400">
+        <p role="status" className="mt-6 text-ink-soft">
           Loading screenings…
         </p>
       )}
       {screenings.isError && (
-        <p role="alert" className="mt-6 text-velvet-400">
+        <p role="alert" className="mt-6 text-alert">
           {screenings.error.message}
         </p>
       )}
       {screenings.data && screenings.data.length === 0 && (
-        <p className="mt-6 text-ink-400">No screenings on {formatDay(date)}. Add one.</p>
+        <p className="mt-6 text-ink-soft">No screenings on {formatDay(date)}. Add one.</p>
       )}
       {screenings.data && screenings.data.length > 0 && (
-        <ul className="mt-4 divide-y divide-ink-800 border-y border-ink-800">
-          {screenings.data.map((s) => {
-            const cancelled = s.status === 'Cancelled'
-            return (
-              <li key={s.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
-                <div className={cancelled ? 'text-ink-400' : undefined}>
-                  <p className={`font-medium ${cancelled ? 'line-through' : 'text-white'}`}>{s.movieTitle}</p>
-                  <p className="text-sm">
-                    {formatTime(s.startsAt)}–{formatTime(s.endsAt)} · {euro.format(s.price)} ·{' '}
-                    {cancelled ? 'Cancelled' : `${s.soldSeats} sold · ${s.heldSeats} held`}
-                  </p>
-                </div>
-                {!cancelled && (
-                  <button
-                    type="button"
-                    onClick={() => onCancel(s)}
-                    disabled={cancel.isPending}
-                    aria-label={`Cancel ${s.movieTitle} at ${formatTime(s.startsAt)}`}
-                    className="rounded-md px-2 py-1 text-sm font-medium text-velvet-400 hover:text-white disabled:opacity-60"
-                  >
-                    Cancel
-                  </button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left">
+            <caption className="sr-only">Screenings on {formatDay(date)}</caption>
+            <thead className="text-sm text-ink-soft">
+              <tr className="border-b border-rule">
+                <th scope="col" className="py-2 pr-4 font-medium">
+                  Time
+                </th>
+                <th scope="col" className="py-2 pr-4 font-medium">
+                  Movie
+                </th>
+                <th scope="col" className="hidden py-2 pr-4 font-medium sm:table-cell">
+                  Price
+                </th>
+                <th scope="col" className="py-2 pr-4 font-medium">
+                  Seats
+                </th>
+                <th scope="col" className="py-2 font-medium">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {screenings.data.map((s) => {
+                const cancelled = s.status === 'Cancelled'
+                const struck = cancelled ? 'text-ink-soft line-through decoration-1' : ''
+                return (
+                  <tr key={s.id} className="border-b border-rule">
+                    <td className={`py-3.5 pr-4 whitespace-nowrap ${struck}`}>
+                      <span className="font-display text-2xl">{formatTime(s.startsAt)}</span>
+                      <span className="ml-1.5 text-sm text-ink-soft">to {formatTime(s.endsAt)}</span>
+                    </td>
+                    <td className={`py-3.5 pr-4 font-medium ${struck}`}>{s.movieTitle}</td>
+                    <td className={`hidden py-3.5 pr-4 sm:table-cell ${struck}`}>{euro.format(s.price)}</td>
+                    <td className="py-3.5 pr-4 text-sm text-ink-soft">
+                      {cancelled ? (
+                        'Cancelled'
+                      ) : (
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className="hidden h-1.5 w-24 shrink-0 overflow-hidden sm:block rounded-[1px] bg-paper-2"
+                            aria-hidden="true"
+                          >
+                            <span
+                              className="block h-full origin-left animate-[grow_600ms_var(--ease-out)] bg-ink"
+                              style={{ width: `${(s.soldSeats / HALL_SEATS) * 100}%` }}
+                            />
+                          </span>
+                          <span className="whitespace-nowrap">
+                            {s.soldSeats} sold, {s.heldSeats} held
+                          </span>
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3.5 text-right">
+                      {!cancelled && (
+                        <button
+                          type="button"
+                          onClick={() => onCancel(s)}
+                          disabled={cancel.isPending}
+                          aria-label={`Cancel ${s.movieTitle} at ${formatTime(s.startsAt)}`}
+                          className="btn-secondary py-1.5"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <Dialog open={adding} onClose={() => setAdding(false)} title="Add screening">
