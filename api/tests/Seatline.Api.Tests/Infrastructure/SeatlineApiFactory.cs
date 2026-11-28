@@ -2,7 +2,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Seatline.Api.Auth;
+using Seatline.Api.Data;
 using Testcontainers.PostgreSql;
 
 namespace Seatline.Api.Tests.Infrastructure;
@@ -19,7 +21,25 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         .WithDatabase("seatline_tests")
         .Build();
 
+    private long _slot;
+
     public async ValueTask InitializeAsync() => await _postgres.StartAsync();
+
+    /// <summary>Unique, non-overlapping future start time. Tests share one database, so each takes its own slot.</summary>
+    public DateTimeOffset NextSlot() =>
+        new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero).AddHours(6 * (Interlocked.Increment(ref _slot) - 1));
+
+    public async Task WithDbAsync(Func<AppDbContext, Task> action)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+
+    public async Task<T> WithDbAsync<T>(Func<AppDbContext, Task<T>> action)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        return await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
 
     public override async ValueTask DisposeAsync()
     {
@@ -33,6 +53,7 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
         builder.UseSetting("Jwt:SigningKey", "integration-tests-signing-key-0123456789abcdef");
         builder.UseSetting("Seed:DemoUsers", "true");
+        builder.UseSetting("Seed:DemoCatalog", "false");
         builder.UseSetting("Seed:DemoPassword", DemoPassword);
         builder.UseSetting("RateLimiting:AuthRequestsPerMinute", "10000");
     }

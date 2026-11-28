@@ -18,7 +18,8 @@ RUN dotnet publish src/Seatline.Api/Seatline.Api.csproj \
 
 # ---- runtime -----------------------------------------------------------------
 # Chiseled = distroless Ubuntu: no shell, no package manager, runs as non-root.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled AS runtime
+# The -extra variant ships tzdata, needed for the Europe/Madrid time zone.
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra AS runtime
 WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080

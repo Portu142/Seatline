@@ -12,6 +12,9 @@ public sealed class SeedOptions
     public bool DemoUsers { get; init; }
 
     public string DemoPassword { get; init; } = string.Empty;
+
+    /// <summary>Seed a demo movie catalog and screenings (implemented by the catalog seeder).</summary>
+    public bool DemoCatalog { get; init; }
 }
 
 /// <summary>Applies pending EF Core migrations and seeds roles and demo users. Safe to run on every start.</summary>

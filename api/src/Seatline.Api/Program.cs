@@ -10,8 +10,10 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.OpenApi;
+using Seatline.Api.Reservations;
 
 var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
@@ -70,6 +72,16 @@ services.AddAuthorizationBuilder()
     .AddPolicy(AuthPolicies.Door, policy => policy.RequireRole(Roles.Validator, Roles.Admin));
 
 services.AddScoped<TokenService>();
+
+// --- Cinema options ---------------------------------------------------------------------------
+services.AddOptions<HoldOptions>()
+    .BindConfiguration(HoldOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+services.AddOptions<ScreeningOptions>()
+    .BindConfiguration(ScreeningOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 
 // --- Rate limiting (login / register / refresh) -----------------------------------------------
 services.AddRateLimiter(options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);
