@@ -8,6 +8,7 @@ namespace Seatline.Api.Reservations;
 /// <summary>
 /// Seat holds and their confirmation. The guarantee that two people never get the same seat comes from
 /// the unique index on (ScreeningId, SeatId), not from any pre-check: the insert either wins or fails.
+/// Advisory locks (see <see cref="AdvisoryLocks"/>) only order concurrent hold changes so they never deadlock.
 /// </summary>
 public sealed class SeatReservationService(AppDbContext db, TimeProvider clock, IOptions<HoldOptions> options)
 {
@@ -60,32 +61,96 @@ public sealed class SeatReservationService(AppDbContext db, TimeProvider clock, 
             return new HoldResult.Closed("This screening has already started.");
         }
 
+        // The locks below should make deadlocks impossible; the retry is only a safety net (it never turns into
+        // a double booking: every attempt is a fresh, all-or-nothing transaction checked by the unique index).
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await HoldOnceAsync(screeningId, userId, seatIds, seats, now, ct);
+            }
+            catch (Exception e) when (attempt < MaxHoldAttempts && PostgresErrors.IsRetryableConflict(e))
+            {
+                db.ChangeTracker.Clear();
+            }
+        }
+    }
+
+    private const int MaxHoldAttempts = 3;
+
+    private async Task<HoldResult> HoldOnceAsync(
+        Guid screeningId,
+        Guid userId,
+        IReadOnlyList<Guid> seatIds,
+        IReadOnlyList<SeatRefDto> seats,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
         var holdId = Guid.CreateVersion7(now);
         var expiresAt = now.AddMinutes(_options.DurationMinutes);
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
-            // Expired holds still occupy the unique index until the sweeper runs, so clear the ones in the way.
-            await db.SeatReservations
+            // Lock order (always the same, so lock waits can never form a cycle):
+            //   1. the caller's (user, screening) lock: one hold change per user at a time, so concurrent
+            //      requests from the same user cannot create two holds;
+            //   2. a (screening, seat) lock for every seat this transaction will delete or insert, ascending by key.
+            // Deleting a row makes other inserts of that seat wait on us, just like inserting it does, so the
+            // seats of the caller's current hold and of the expired holds we clear are locked too.
+            // The unique index on (ScreeningId, SeatId) remains the actual guarantee; the locks only make
+            // contenders queue instead of deadlocking.
+            await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(userId, screeningId), ct);
+
+            var mySeats = await db.SeatReservations
+                .Where(r => r.ScreeningId == screeningId && r.UserId == userId && r.Status == ReservationStatus.Held)
+                .Select(r => r.SeatId)
+                .ToListAsync(ct);
+
+            // Expired holds still occupy the unique index until the sweeper runs. Clear every expired hold that
+            // touches a requested seat as a whole: deleting only some of its rows would let a confirmation that
+            // raced the expiry sell the rest of it.
+            var expiredHoldIds = await db.SeatReservations
                 .Where(r => r.ScreeningId == screeningId
                     && seatIds.Contains(r.SeatId)
                     && r.Status == ReservationStatus.Held
                     && r.ExpiresAt <= now)
-                .ExecuteDeleteAsync(ct);
+                .Select(r => r.HoldId)
+                .Distinct()
+                .ToListAsync(ct);
+            var expiredSeats = expiredHoldIds.Count == 0
+                ? []
+                : await db.SeatReservations
+                    .Where(r => expiredHoldIds.Contains(r.HoldId))
+                    .Select(r => r.SeatId)
+                    .ToListAsync(ct);
+
+            var seatLocks = seatIds.Concat(mySeats).Concat(expiredSeats)
+                .Select(seatId => AdvisoryLocks.Seat(screeningId, seatId))
+                .Distinct()
+                .Order();
+            foreach (var key in seatLocks)
+            {
+                await AdvisoryLocks.AcquireAsync(db, key, ct);
+            }
+
+            if (expiredHoldIds.Count > 0)
+            {
+                await db.SeatReservations
+                    .Where(r => expiredHoldIds.Contains(r.HoldId)
+                        && r.Status == ReservationStatus.Held
+                        && r.ExpiresAt <= now)
+                    .ExecuteDeleteAsync(ct);
+            }
 
             // One hold per user and screening: the new one replaces the old one.
             await db.SeatReservations
                 .Where(r => r.ScreeningId == screeningId && r.UserId == userId && r.Status == ReservationStatus.Held)
                 .ExecuteDeleteAsync(ct);
 
-            // EF sends the inserts ordered by primary key. Ids that sort like the seats (Row, Number) make every
-            // concurrent hold take the unique-index entries in the same order, so contenders queue up and get a
-            // unique violation instead of deadlocking each other.
-            var ids = seats.Select(_ => Guid.CreateVersion7(now)).Order().ToList();
-            db.SeatReservations.AddRange(seats.Select((seat, i) => new SeatReservation
+            db.SeatReservations.AddRange(seats.Select(seat => new SeatReservation
             {
-                Id = ids[i],
+                Id = Guid.CreateVersion7(now),
                 ScreeningId = screeningId,
                 SeatId = seat.Id,
                 UserId = userId,

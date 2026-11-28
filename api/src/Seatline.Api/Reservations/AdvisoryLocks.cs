@@ -1,0 +1,27 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Data;
+
+namespace Seatline.Api.Reservations;
+
+/// <summary>
+/// Transaction-scoped PostgreSQL advisory locks used to serialize hold changes. Keys are stable 64-bit hashes,
+/// identical across processes, so several API instances agree on them. A hash collision only adds waiting.
+/// </summary>
+public static class AdvisoryLocks
+{
+    /// <summary>One hold change at a time per user and screening.</summary>
+    public static long HoldOwner(Guid userId, Guid screeningId) => Key("hold-owner", userId, screeningId);
+
+    /// <summary>One hold change at a time per seat of a screening.</summary>
+    public static long Seat(Guid screeningId, Guid seatId) => Key("seat", screeningId, seatId);
+
+    /// <summary>Waits for the lock; it is released when the current transaction ends.</summary>
+    public static async Task AcquireAsync(AppDbContext db, long key, CancellationToken ct) =>
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({key})", ct);
+
+    private static long Key(string domain, Guid a, Guid b) =>
+        BinaryPrimitives.ReadInt64BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes($"{domain}:{a:N}:{b:N}")));
+}

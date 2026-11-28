@@ -182,6 +182,88 @@ public sealed class HoldTests(SeatlineApiFactory factory)
         Assert.Equal(1, rows);
     }
 
+    [Fact]
+    public async Task Racing_seat_changes_never_fail_with_a_server_error()
+    {
+        // Each user moves from their seat to the next one in a ring: user i drops E(i) and takes E(i+1)
+        // while user i+1 is dropping E(i+1). Without ordered locking this is a deadlock cycle.
+        // Whether a given move wins or gets 409 depends on timing; what must never happen is a 5xx.
+        var screening = await NewScreeningAsync();
+        const int count = 8;
+        var users = await TestUsers.CreateCustomersAsync(factory, count);
+
+        for (var round = 1; round <= 10; round++)
+        {
+            await factory.WithDbAsync(db =>
+                db.SeatReservations.Where(r => r.ScreeningId == screening.Id).ExecuteDeleteAsync(Ct));
+            for (var i = 0; i < count; i++)
+            {
+                await HoldOkAsync(users[i].Client, screening.Id, $"E{i + 1}");
+            }
+
+            var barrier = new TaskCompletionSource();
+            var tasks = users.Select(async (user, i) =>
+            {
+                await barrier.Task;
+                return await PostHoldAsync(user.Client, screening.Id, Hold($"E{((i + 1) % count) + 1}", $"E{i + 1}"));
+            }).ToList();
+            barrier.SetResult();
+            var responses = await Task.WhenAll(tasks);
+
+            Assert.All(responses, r => Assert.Contains(r.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.Conflict }));
+        }
+
+        var holdsPerUser = await factory.WithDbAsync(db => db.SeatReservations
+            .Where(r => r.ScreeningId == screening.Id)
+            .GroupBy(r => r.UserId)
+            .Select(g => g.Select(r => r.HoldId).Distinct().Count())
+            .ToListAsync(Ct));
+        Assert.All(holdsPerUser, n => Assert.Equal(1, n));
+    }
+
+    [Fact]
+    public async Task Concurrent_holds_by_one_user_leave_a_single_hold()
+    {
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        var barrier = new TaskCompletionSource();
+
+        var tasks = Enumerable.Range(1, 6).Select(async n =>
+        {
+            await barrier.Task;
+            return await PostHoldAsync(users[0].Client, screening.Id, Hold($"F{n}", $"F{n + 10}"));
+        }).ToList();
+        barrier.SetResult();
+        var responses = await Task.WhenAll(tasks);
+
+        Assert.All(responses, r => Assert.Equal(HttpStatusCode.Created, r.StatusCode));
+        var rows = await factory.WithDbAsync(db => db.SeatReservations
+            .Where(r => r.ScreeningId == screening.Id)
+            .Select(r => r.HoldId)
+            .ToListAsync(Ct));
+        Assert.Equal(2, rows.Count);
+        Assert.Single(rows.Distinct());
+    }
+
+    [Fact]
+    public async Task Taking_a_seat_of_an_expired_hold_releases_the_whole_hold()
+    {
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 2);
+        var expired = await HoldOkAsync(users[0].Client, screening.Id, "G1", "G2");
+        await ExpireAsync(expired.HoldId);
+
+        await HoldOkAsync(users[1].Client, screening.Id, "G1");
+
+        var left = await factory.WithDbAsync(db =>
+            db.SeatReservations.CountAsync(r => r.HoldId == expired.HoldId, Ct));
+        Assert.Equal(0, left);
+        Assert.False(await ConfirmAsync(expired.HoldId));
+        var map = await MapAsync(users[1].Client, screening.Id);
+        Assert.Equal("available", Seat(map, "G2").State);
+        Assert.Equal(("held", true), (Seat(map, "G1").State, Seat(map, "G1").HeldByMe));
+    }
+
     public static TheoryData<string> InvalidHolds => new() { "none", "nine", "duplicate", "unknown seat" };
 
     [Theory]
