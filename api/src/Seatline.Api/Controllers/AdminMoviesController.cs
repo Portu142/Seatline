@@ -1,0 +1,107 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
+using Seatline.Api.Data;
+
+namespace Seatline.Api.Controllers;
+
+/// <summary>Box office movie management.</summary>
+[ApiController]
+[Authorize(Policy = AuthPolicies.Admin)]
+[Route("api/admin/movies")]
+public sealed class AdminMoviesController(AppDbContext db, TimeProvider clock) : ControllerBase
+{
+    [HttpPost]
+    [ProducesResponseType<MovieDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<MovieDto>> Create(MovieRequest request, CancellationToken ct)
+    {
+        if (PosterError(request) is { } error)
+        {
+            return error;
+        }
+
+        var movie = new Movie { Id = Guid.NewGuid(), CreatedAt = clock.GetUtcNow() };
+        Apply(movie, request);
+        db.Movies.Add(movie);
+        await db.SaveChangesAsync(ct);
+        return CreatedAtAction(
+            nameof(MoviesController.Get), "Movies", new { id = movie.Id }, ToDto(movie));
+    }
+
+    [HttpPut("{id:guid}")]
+    [ProducesResponseType<MovieDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<MovieDto>> Update(Guid id, MovieRequest request, CancellationToken ct)
+    {
+        if (PosterError(request) is { } error)
+        {
+            return error;
+        }
+
+        var movie = await db.Movies.FindAsync([id], ct);
+        if (movie is null)
+        {
+            return NotFoundProblem();
+        }
+
+        Apply(movie, request);
+        await db.SaveChangesAsync(ct);
+        return ToDto(movie);
+    }
+
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        var movie = await db.Movies.FindAsync([id], ct);
+        if (movie is null)
+        {
+            return NotFoundProblem();
+        }
+
+        if (await db.Screenings.AnyAsync(s => s.MovieId == id, ct))
+        {
+            return Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: "Movie has screenings.",
+                detail: "A movie that has screenings (scheduled or cancelled) cannot be deleted.");
+        }
+
+        db.Movies.Remove(movie);
+        await db.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    private ObjectResult NotFoundProblem() =>
+        Problem(statusCode: StatusCodes.Status404NotFound, title: "Movie not found.");
+
+    private ActionResult? PosterError(MovieRequest request)
+    {
+        if (request.PosterUrl is null
+            || (Uri.TryCreate(request.PosterUrl, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps))
+        {
+            return null;
+        }
+
+        ModelState.AddModelError(nameof(MovieRequest.PosterUrl), "PosterUrl must be an absolute https URL.");
+        return ValidationProblem(ModelState);
+    }
+
+    private static void Apply(Movie movie, MovieRequest request)
+    {
+        movie.Title = request.Title;
+        movie.Synopsis = request.Synopsis;
+        movie.DurationMinutes = request.DurationMinutes;
+        movie.AgeRating = request.AgeRating;
+        movie.PosterUrl = request.PosterUrl;
+    }
+
+    private static MovieDto ToDto(Movie m) =>
+        new(m.Id, m.Title, m.Synopsis, m.DurationMinutes, m.AgeRating, m.PosterUrl);
+}
