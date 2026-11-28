@@ -73,6 +73,7 @@ services.AddAuthorizationBuilder()
 
 services.AddScoped<TokenService>();
 services.AddScoped<SeatReservationService>();
+services.AddHostedService<ExpiredHoldsSweeper>();
 
 // --- Cinema options ---------------------------------------------------------------------------
 services.AddOptions<HoldOptions>()
