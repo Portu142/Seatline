@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
 
 namespace Seatline.Api.Data;
 
@@ -12,6 +14,9 @@ public sealed class SeedOptions
     public bool DemoUsers { get; init; }
 
     public string DemoPassword { get; init; } = string.Empty;
+
+    /// <summary>Seed fictional demo movies and keep a rolling week of screenings (see <see cref="DemoCatalogSeeder"/>).</summary>
+    public bool DemoCatalog { get; init; }
 }
 
 /// <summary>Applies pending EF Core migrations and seeds roles and demo users. Safe to run on every start.</summary>
@@ -48,18 +53,43 @@ public static partial class DatabaseInitializer
         }
 
         var seed = config.GetSection(SeedOptions.SectionName).Get<SeedOptions>() ?? new SeedOptions();
-        if (!seed.DemoUsers)
+        var clock = sp.GetRequiredService<TimeProvider>();
+        if (seed.DemoUsers)
         {
-            return;
+            await SeedDemoUsersAsync(sp, logger, clock, seed);
         }
 
+        if (seed.DemoCatalog)
+        {
+            // Demo data must never block startup: a constraint violation here (e.g. another instance seeding
+            // the same week at the same moment) is logged and the API starts anyway.
+            var db = sp.GetRequiredService<AppDbContext>();
+            try
+            {
+                var result = await DemoCatalogSeeder.SeedAsync(
+                    db,
+                    clock,
+                    sp.GetRequiredService<IOptions<ScreeningOptions>>().Value,
+                    ct);
+                LogSeededCatalog(logger, result.MoviesCreated, result.ScreeningsCreated);
+            }
+            catch (DbUpdateException e)
+            {
+                db.ChangeTracker.Clear();
+                LogDemoCatalogSkipped(logger, e);
+            }
+        }
+    }
+
+    private static async Task SeedDemoUsersAsync(
+        IServiceProvider sp, ILogger logger, TimeProvider clock, SeedOptions seed)
+    {
         if (string.IsNullOrWhiteSpace(seed.DemoPassword))
         {
             throw new InvalidOperationException("Seed:DemoUsers is enabled but Seed:DemoPassword is empty.");
         }
 
         var userManager = sp.GetRequiredService<UserManager<AppUser>>();
-        var clock = sp.GetRequiredService<TimeProvider>();
         foreach (var (email, displayName, role) in DemoAccounts)
         {
             if (await userManager.FindByEmailAsync(email) is not null)
@@ -90,6 +120,14 @@ public static partial class DatabaseInitializer
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Database migrations applied")]
     private static partial void LogMigrated(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Seeded demo catalog: {Movies} movies and {Screenings} screenings created")]
+    private static partial void LogSeededCatalog(ILogger logger, int movies, int screenings);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Demo catalog seeding failed and was skipped; the API starts without the new demo screenings")]
+    private static partial void LogDemoCatalogSkipped(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo user {Email} with role {Role}")]
     private static partial void LogSeededUser(ILogger logger, string email, string role);

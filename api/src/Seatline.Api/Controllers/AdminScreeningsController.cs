@@ -1,0 +1,187 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
+using Seatline.Api.Data;
+using Seatline.Api.Reservations;
+
+namespace Seatline.Api.Controllers;
+
+/// <summary>Box office screening scheduling.</summary>
+[ApiController]
+[Authorize(Policy = AuthPolicies.Admin)]
+[Route("api/admin/screenings")]
+public sealed class AdminScreeningsController(
+    AppDbContext db, TimeProvider clock, IOptions<ScreeningOptions> options) : ControllerBase
+{
+    private readonly ScreeningOptions _options = options.Value;
+    private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(options.Value.TimeZone);
+
+    /// <summary>Screenings (including cancelled) starting on the given calendar day in the cinema time zone.</summary>
+    [HttpGet]
+    [ProducesResponseType<AdminScreeningDto[]>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<AdminScreeningDto>>> List(DateOnly? date, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var day = date ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, _zone).DateTime);
+        var from = StartOfDay(day);
+        var to = StartOfDay(day.AddDays(1));
+
+        return await db.Screenings.AsNoTracking()
+            .Where(s => s.StartsAt >= from && s.StartsAt < to)
+            .OrderBy(s => s.StartsAt)
+            .Select(s => new AdminScreeningDto(
+                s.Id,
+                s.MovieId,
+                s.Movie.Title,
+                s.AuditoriumId,
+                s.StartsAt,
+                s.EndsAt,
+                s.Price,
+                s.Status.ToString(),
+                db.SeatReservations.Count(r =>
+                    r.ScreeningId == s.Id && r.Status == ReservationStatus.Held && r.ExpiresAt > now),
+                db.SeatReservations.Count(r => r.ScreeningId == s.Id && r.Status == ReservationStatus.Sold)))
+            .ToListAsync(ct);
+    }
+
+    [HttpPost]
+    [ProducesResponseType<ScreeningDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ScreeningDto>> Create(CreateScreeningRequest request, CancellationToken ct)
+    {
+        var movie = await db.Movies.AsNoTracking().FirstOrDefaultAsync(m => m.Id == request.MovieId, ct);
+        var hall = await db.Auditoriums.AsNoTracking().FirstOrDefaultAsync(a => a.Id == request.AuditoriumId, ct);
+        if (movie is null)
+        {
+            ModelState.AddModelError(nameof(CreateScreeningRequest.MovieId), "Movie does not exist.");
+        }
+
+        if (hall is null)
+        {
+            ModelState.AddModelError(nameof(CreateScreeningRequest.AuditoriumId), "Auditorium does not exist.");
+        }
+
+        var startsAt = request.StartsAt.ToUniversalTime();
+        if (startsAt <= clock.GetUtcNow())
+        {
+            ModelState.AddModelError(nameof(CreateScreeningRequest.StartsAt), "StartsAt must be in the future.");
+        }
+
+        if (movie is null || hall is null || !ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        var endsAt = startsAt.AddMinutes(movie.DurationMinutes + _options.CleaningMinutes);
+
+        var clash = await db.Screenings.AsNoTracking()
+            .Where(s => s.AuditoriumId == hall.Id
+                && s.Status == ScreeningStatus.Scheduled
+                && s.StartsAt < endsAt
+                && s.EndsAt > startsAt)
+            .OrderBy(s => s.StartsAt)
+            .Select(s => new { s.StartsAt, s.EndsAt, s.Movie.Title })
+            .FirstOrDefaultAsync(ct);
+        if (clash is not null)
+        {
+            return Overlap(
+                $"{hall.Name} is busy from {Local(clash.StartsAt):HH:mm} to {Local(clash.EndsAt):HH:mm} with {clash.Title}.");
+        }
+
+        var screening = new Screening
+        {
+            Id = Guid.NewGuid(),
+            MovieId = movie.Id,
+            AuditoriumId = hall.Id,
+            StartsAt = startsAt,
+            EndsAt = endsAt,
+            Price = request.Price,
+            Status = ScreeningStatus.Scheduled,
+            CreatedAt = clock.GetUtcNow(),
+        };
+        db.Screenings.Add(screening);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException e) when (PostgresErrors.IsExclusionViolation(e))
+        {
+            // A concurrent request took the slot between the pre-check and the insert.
+            return Overlap($"{hall.Name} is already booked for that time.");
+        }
+
+        return CreatedAtAction(
+            nameof(ScreeningsController.Get), "Screenings", new { id = screening.Id }, ToDto(screening, movie.Title));
+    }
+
+    [HttpPost("{id:guid}/cancel")]
+    [ProducesResponseType<ScreeningDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ScreeningDto>> Cancel(Guid id, CancellationToken ct)
+    {
+        var screening = await db.Screenings.Include(s => s.Movie).FirstOrDefaultAsync(s => s.Id == id, ct);
+        if (screening is null)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.");
+        }
+
+        if (screening.Status != ScreeningStatus.Cancelled)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+            // Lock the screening row before touching any seat. A hold takes this row FOR SHARE (after its advisory
+            // locks) and re-checks the status, so a hold either commits before we get the lock (and its rows are
+            // deleted below) or waits for us and then sees Cancelled. Cancel takes no advisory locks, so this
+            // ordering cannot form a cycle with holds (see SeatReservationService).
+            await db.Database.ExecuteSqlAsync(
+                $"""SELECT 1 FROM "Screenings" WHERE "Id" = {id} FOR UPDATE""", ct);
+            await db.Entry(screening).ReloadAsync(ct);
+            if (screening.Status == ScreeningStatus.Cancelled)
+            {
+                // Cancelled by a concurrent request while we waited for the lock.
+                await transaction.CommitAsync(ct);
+                return ToDto(screening, screening.Movie.Title);
+            }
+
+            // Drop the holds first (only Held rows, so a sale can never be deleted here), then refuse if anything
+            // was sold. Checking after the delete also catches a confirmation that committed in between:
+            // the DELETE waits for it and then skips its now-Sold rows.
+            await db.SeatReservations
+                .Where(r => r.ScreeningId == id && r.Status == ReservationStatus.Held)
+                .ExecuteDeleteAsync(ct);
+            if (await db.SeatReservations.AnyAsync(r => r.ScreeningId == id && r.Status == ReservationStatus.Sold, ct))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return Problem(
+                    statusCode: StatusCodes.Status409Conflict,
+                    title: "Screening has sold seats.",
+                    detail: "Seats for this screening have already been sold, so it cannot be cancelled.");
+            }
+
+            screening.Status = ScreeningStatus.Cancelled;
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+
+        return ToDto(screening, screening.Movie.Title);
+    }
+
+    private ObjectResult Overlap(string detail) =>
+        Problem(statusCode: StatusCodes.Status409Conflict, title: "Screening overlaps another one.", detail: detail);
+
+    private DateTimeOffset Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone);
+
+    private DateTimeOffset StartOfDay(DateOnly day)
+    {
+        var local = day.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(local, _zone.GetUtcOffset(local)).ToUniversalTime();
+    }
+
+    private static ScreeningDto ToDto(Screening s, string movieTitle) =>
+        new(s.Id, s.MovieId, movieTitle, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString());
+}

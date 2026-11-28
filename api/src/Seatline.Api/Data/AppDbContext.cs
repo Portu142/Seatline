@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Catalog;
+using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Data;
 
@@ -9,9 +11,21 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 {
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
+    public DbSet<Movie> Movies => Set<Movie>();
+
+    public DbSet<Auditorium> Auditoriums => Set<Auditorium>();
+
+    public DbSet<Seat> Seats => Set<Seat>();
+
+    public DbSet<Screening> Screenings => Set<Screening>();
+
+    public DbSet<SeatReservation> SeatReservations => Set<SeatReservation>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+
+        builder.HasPostgresExtension("btree_gist");
 
         builder.Entity<AppUser>(user =>
         {
@@ -28,6 +42,92 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             token.HasOne(t => t.User)
                 .WithMany(u => u.RefreshTokens)
                 .HasForeignKey(t => t.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        ConfigureCatalog(builder);
+        ConfigureReservations(builder);
+    }
+
+    private static void ConfigureCatalog(ModelBuilder builder)
+    {
+        builder.Entity<Movie>(movie =>
+        {
+            movie.ToTable("Movies");
+            movie.HasKey(m => m.Id);
+            movie.Property(m => m.Title).HasMaxLength(200).IsRequired();
+            movie.Property(m => m.Synopsis).HasMaxLength(2000).IsRequired();
+            movie.Property(m => m.AgeRating).HasMaxLength(16).IsRequired();
+            movie.Property(m => m.PosterUrl).HasMaxLength(500);
+        });
+
+        builder.Entity<Auditorium>(auditorium =>
+        {
+            auditorium.ToTable("Auditoriums");
+            auditorium.HasKey(a => a.Id);
+            auditorium.Property(a => a.Name).HasMaxLength(80).IsRequired();
+            auditorium.HasMany(a => a.Seats)
+                .WithOne()
+                .HasForeignKey(s => s.AuditoriumId)
+                .OnDelete(DeleteBehavior.Cascade);
+            auditorium.HasData(new Auditorium
+            {
+                Id = HallLayout.AuditoriumId,
+                Name = HallLayout.Name,
+                Rows = HallLayout.Rows,
+                SeatsPerRow = HallLayout.SeatsPerRow,
+            });
+        });
+
+        builder.Entity<Seat>(seat =>
+        {
+            seat.ToTable("Seats");
+            seat.HasKey(s => s.Id);
+            seat.Property(s => s.Row).HasMaxLength(1).IsRequired();
+            seat.Property(s => s.Kind).HasConversion<string>().HasMaxLength(16);
+            seat.HasIndex(s => new { s.AuditoriumId, s.Row, s.Number }).IsUnique();
+            seat.HasData(HallLayout.Seats());
+        });
+
+        builder.Entity<Screening>(screening =>
+        {
+            screening.ToTable("Screenings");
+            screening.HasKey(s => s.Id);
+            screening.Property(s => s.Price).HasColumnType("numeric(6,2)");
+            screening.Property(s => s.Status).HasConversion<string>().HasMaxLength(16);
+            screening.HasOne(s => s.Movie)
+                .WithMany()
+                .HasForeignKey(s => s.MovieId)
+                .OnDelete(DeleteBehavior.Restrict);
+            screening.HasOne<Auditorium>()
+                .WithMany()
+                .HasForeignKey(s => s.AuditoriumId)
+                .OnDelete(DeleteBehavior.Restrict);
+            screening.HasIndex(s => new { s.AuditoriumId, s.StartsAt });
+        });
+    }
+
+    private static void ConfigureReservations(ModelBuilder builder)
+    {
+        builder.Entity<SeatReservation>(reservation =>
+        {
+            reservation.ToTable("SeatReservations");
+            reservation.HasKey(r => r.Id);
+            reservation.Property(r => r.Status).HasConversion<string>().HasMaxLength(16);
+            reservation.HasIndex(r => new { r.ScreeningId, r.SeatId }).IsUnique();
+            reservation.HasIndex(r => r.HoldId);
+            reservation.HasIndex(r => r.ExpiresAt);
+            reservation.HasOne<Screening>()
+                .WithMany()
+                .HasForeignKey(r => r.ScreeningId)
+                .OnDelete(DeleteBehavior.Cascade);
+            reservation.HasOne(r => r.Seat)
+                .WithMany()
+                .HasForeignKey(r => r.SeatId)
+                .OnDelete(DeleteBehavior.Restrict);
+            reservation.HasOne<AppUser>()
+                .WithMany()
+                .HasForeignKey(r => r.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }
