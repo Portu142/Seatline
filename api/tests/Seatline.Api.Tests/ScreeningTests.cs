@@ -115,7 +115,7 @@ public sealed class ScreeningTests(SeatlineApiFactory factory)
         using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
         var movie = await CatalogApi.CreateMovieAsync(admin);
         var start = factory.NextSlot();
-        var barrier = new TaskCompletionSource();
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var tasks = Enumerable.Range(0, 10).Select(async _ =>
         {

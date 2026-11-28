@@ -39,7 +39,7 @@ public sealed class ConcurrencyTests(SeatlineApiFactory factory)
         var screening = await NewScreeningAsync();
         var users = await TestUsers.CreateCustomersAsync(factory, 50);
         var seat = HallLayout.SeatId("E", 10);
-        var barrier = new TaskCompletionSource();
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var tasks = users.Select(async user =>
         {
@@ -72,7 +72,7 @@ public sealed class ConcurrencyTests(SeatlineApiFactory factory)
         var picks = users
             .Select(_ => (IReadOnlyList<Guid>)[.. allSeats.OrderBy(_ => random.Next()).Take(random.Next(1, 5))])
             .ToList();
-        var barrier = new TaskCompletionSource();
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var tasks = users.Select(async (user, i) =>
         {
