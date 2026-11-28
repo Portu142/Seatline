@@ -49,7 +49,7 @@ export interface CreateScreeningInput {
 
 export interface Seat {
   id: string
-  row: number
+  row: string
   number: number
   kind: string
 }

@@ -10,6 +10,7 @@ interface DialogProps {
 /** Modal built on the native <dialog>: focus is trapped, Escape closes, focus returns to the trigger. */
 export function Dialog({ open, onClose, title, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
+  const pressedOnBackdrop = useRef(false)
   const titleId = useId()
 
   useEffect(() => {
@@ -33,8 +34,15 @@ export function Dialog({ open, onClose, title, children }: DialogProps) {
         // StrictMode re-runs the effect (open, close, open); the stale close event must not dismiss the dialog.
         if (!ref.current?.open) onClose()
       }}
+      onMouseDown={(event) => {
+        pressedOnBackdrop.current = event.target === ref.current
+      }}
       onClick={(event) => {
-        if (event.target === ref.current) onClose()
+        // Close only when the whole click happened on the backdrop: a text selection that starts in an input
+        // and ends outside the dialog must not dismiss the form.
+        const startedOnBackdrop = pressedOnBackdrop.current
+        pressedOnBackdrop.current = false
+        if (startedOnBackdrop && event.target === ref.current) onClose()
       }}
       className="m-auto w-full max-w-lg rounded-xl border border-ink-700 bg-ink-900 p-0 text-ink-200 backdrop:bg-black/70"
     >

@@ -57,8 +57,14 @@ export const tokens = {
 async function parseError(response: Response): Promise<ApiError> {
   let message = response.statusText || 'Request failed'
   try {
-    const body = (await response.json()) as { title?: string; detail?: string }
-    message = body.detail ?? body.title ?? message
+    const body = (await response.json()) as {
+      title?: string
+      detail?: string
+      errors?: Record<string, string[] | undefined>
+    }
+    // A ValidationProblem has no detail, only a generic title; its first field error is more useful.
+    const firstError = body.errors ? Object.values(body.errors).flat().find(Boolean) : undefined
+    message = body.detail ?? firstError ?? body.title ?? message
   } catch {
     // Body was not JSON (e.g. 429 from the rate limiter); keep the status text.
   }

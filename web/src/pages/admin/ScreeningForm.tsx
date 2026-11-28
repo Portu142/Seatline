@@ -9,12 +9,17 @@ import { formatTime, localToUtcIso, nextDays } from '../../lib/dates'
 
 const CLEANING_GAP_MINUTES = 15
 
-const screeningSchema = z.object({
-  movieId: z.string().min(1, 'Choose a movie'),
-  date: z.string().min(1, 'Choose a date'),
-  time: z.string().min(1, 'Choose a start time'),
-  price: z.number('Enter a price').min(0.5, 'Price must be at least 0.50').max(50, 'Price must be 50.00 or less'),
-})
+const screeningSchema = z
+  .object({
+    movieId: z.string().min(1, 'Choose a movie'),
+    date: z.string().min(1, 'Choose a date'),
+    time: z.string().min(1, 'Choose a start time'),
+    price: z.number('Enter a price').min(0.5, 'Price must be at least 0.50').max(50, 'Price must be 50.00 or less'),
+  })
+  .refine(({ date, time }) => !date || !time || new Date(localToUtcIso(date, time)).getTime() > Date.now(), {
+    message: 'Start time must be in the future',
+    path: ['time'],
+  })
 
 type ScreeningFormValues = z.infer<typeof screeningSchema>
 
