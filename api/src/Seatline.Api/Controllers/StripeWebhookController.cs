@@ -31,7 +31,7 @@ public sealed class StripeWebhookController(
             json = await reader.ReadToEndAsync(ct);
         }
 
-        var signature =Request.Headers["Stripe-Signature"].ToString();
+        var signature = Request.Headers["Stripe-Signature"].ToString();
         if (signature.Length == 0)
         {
             logger.LogWarning("Rejected a Stripe webhook delivery without a Stripe-Signature header.");
