@@ -16,6 +16,9 @@ public sealed record SeatStateDto(Guid Id, string Row, int Number, string Kind, 
 public sealed record SeatMapDto(
     Guid ScreeningId, Guid AuditoriumId, int Rows, int SeatsPerRow, IReadOnlyList<SeatStateDto> Seats);
 
+/// <summary>A seat whose state changed. <see cref="State"/> is one of <see cref="SeatStates"/>; no owner information.</summary>
+public sealed record SeatStateChange(Guid Id, string State);
+
 public static class SeatStates
 {
     public const string Available = "available";

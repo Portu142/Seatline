@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -26,9 +27,15 @@ services.AddControllers();
 services.AddOpenApi(options => options.AddDocumentTransformer<BearerSecuritySchemeTransformer>());
 
 // --- Database -------------------------------------------------------------------------------
+// A taken seat is detected by the unique index, so a failed command is an expected outcome there (the service
+// maps it to 409). EF would log it as an error twice: "Failed executing DbCommand" (downgraded to Debug here) and
+// "An exception occurred while saving changes" (category Microsoft.EntityFrameworkCore.Update, off in
+// appsettings.json). Unexpected failures still surface: the exception handler logs every unhandled exception.
 services.AddDbContext<AppDbContext>((sp, options) =>
-    options.UseNpgsql(ConnectionStrings.Normalize(
-        sp.GetRequiredService<IConfiguration>().GetConnectionString("Default"))));
+    options
+        .UseNpgsql(ConnectionStrings.Normalize(
+            sp.GetRequiredService<IConfiguration>().GetConnectionString("Default")))
+        .ConfigureWarnings(warnings => warnings.Log((RelationalEventId.CommandError, LogLevel.Debug))));
 
 // --- Identity ---------------------------------------------------------------------------------
 services
@@ -73,6 +80,7 @@ services.AddAuthorizationBuilder()
 
 services.AddScoped<TokenService>();
 services.AddScoped<SeatReservationService>();
+services.AddSingleton<ISeatChangeNotifier, NullSeatChangeNotifier>(); // replaced by the live seat map hub
 services.AddHostedService<ExpiredHoldsSweeper>();
 
 // --- Cinema options ---------------------------------------------------------------------------
