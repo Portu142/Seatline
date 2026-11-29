@@ -82,7 +82,8 @@ services.AddAuthorizationBuilder()
 
 services.AddScoped<TokenService>();
 services.AddScoped<SeatReservationService>();
-services.AddSingleton<ISeatChangeNotifier, NullSeatChangeNotifier>(); // replaced by the live seat map hub
+services.AddSignalR();
+services.AddSingleton<ISeatChangeNotifier, SignalRSeatChangeNotifier>();
 services.AddHostedService<ExpiredHoldsSweeper>();
 
 // --- Cinema options ---------------------------------------------------------------------------
@@ -143,7 +144,7 @@ services.AddCors();
 services.AddOptions<Microsoft.AspNetCore.Cors.Infrastructure.CorsOptions>().Configure<IConfiguration>((options, config) =>
 {
     var origins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-    options.AddDefaultPolicy(policy => policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod());
+    options.AddDefaultPolicy(policy => policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials());
 });
 
 // --- Health -----------------------------------------------------------------------------------
@@ -193,6 +194,7 @@ app.MapHealthChecks("/health", new HealthCheckOptions
     },
 });
 app.MapControllers();
+app.MapHub<SeatsHub>(SeatsHub.Route);
 
 app.Logger.LogInformation(
     PaymentServiceCollectionExtensions.IsSimulated(app.Configuration)
