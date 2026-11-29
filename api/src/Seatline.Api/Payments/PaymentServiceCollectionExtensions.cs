@@ -2,13 +2,22 @@ using Microsoft.Extensions.Options;
 
 namespace Seatline.Api.Payments;
 
+public enum PaymentMode
+{
+    Simulated,
+    Stripe,
+}
+
 public static class PaymentServiceCollectionExtensions
 {
-    /// <summary>True while no Stripe secret key is configured, i.e. the simulated gateway is in use.</summary>
+    /// <summary>
+    /// True while no Stripe secret key is configured. Pass the configuration of the BUILT host (app.Configuration or
+    /// the resolved IConfiguration), never builder.Configuration, so test overrides are seen.
+    /// </summary>
     public static bool IsSimulated(IConfiguration configuration) =>
         string.IsNullOrEmpty(configuration[$"{StripeOptions.SectionName}:SecretKey"]);
 
-    public static IServiceCollection AddPayments(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddPayments(this IServiceCollection services)
     {
         services.AddSingleton<IValidateOptions<StripeOptions>, StripeOptionsValidator>();
         services.AddOptions<StripeOptions>()
@@ -19,12 +28,14 @@ public static class PaymentServiceCollectionExtensions
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        if (IsSimulated(configuration))
-        {
-            services.AddSingleton<IPaymentGateway, SimulatedPaymentGateway>();
-        }
+        // Decided lazily from the final configuration, so WebApplicationFactory overrides take effect.
+        services.AddSingleton(typeof(PaymentMode), sp => IsSimulated(sp.GetRequiredService<IConfiguration>())
+            ? (object)PaymentMode.Simulated
+            : PaymentMode.Stripe);
+        services.AddSingleton<IPaymentGateway>(sp => sp.GetRequiredService<PaymentMode>() == PaymentMode.Simulated
+            ? ActivatorUtilities.CreateInstance<SimulatedPaymentGateway>(sp)
+            : throw new NotSupportedException("The Stripe gateway is not registered yet.")); // Task 6 replaces this branch
 
-        // Task 6 registers the Stripe gateway here.
         return services;
     }
 }

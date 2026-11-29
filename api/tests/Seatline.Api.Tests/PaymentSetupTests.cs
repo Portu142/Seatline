@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
@@ -83,6 +84,21 @@ public sealed class PaymentSetupTests(SeatlineApiFactory factory)
         using var scope = factory.Services.CreateScope();
         var gateway = scope.ServiceProvider.GetRequiredService<IPaymentGateway>();
         Assert.Equal("simulated", gateway.Provider);
+    }
+
+    [Fact]
+    public void A_stripe_test_key_with_webhook_secret_switches_off_the_simulated_mode()
+    {
+        using var stripe = factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Stripe:SecretKey", "sk_test_x");
+            b.UseSetting("Stripe:WebhookSecret", "whsec_x");
+        });
+        using var client = stripe.CreateClient(); // the API starts
+
+        Assert.Equal(PaymentMode.Stripe, stripe.Services.GetRequiredService<PaymentMode>());
+        Assert.False(PaymentServiceCollectionExtensions.IsSimulated(stripe.Services.GetRequiredService<IConfiguration>()));
+        Assert.Contains(factory.Logs.Entries, e => e.Message == "Payments: Stripe (test mode)");
     }
 
     [Fact]

@@ -96,7 +96,7 @@ services.AddOptions<ScreeningOptions>()
     .ValidateOnStart();
 
 // --- Payments ---------------------------------------------------------------------------------
-services.AddPayments(builder.Configuration);
+services.AddPayments();
 
 // --- Rate limiting (login / register / refresh per IP; holds per user) ------------------------
 services.AddRateLimiter(options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);
