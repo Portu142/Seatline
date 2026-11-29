@@ -4,7 +4,11 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { App } from './App'
 import { AuthProvider } from './auth/AuthContext'
+import { language, t } from './i18n'
 import './index.css'
+
+document.documentElement.lang = language
+document.title = t.meta.title
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },

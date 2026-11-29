@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from 'react-router'
+import { t } from '../../i18n'
 
 const tabClass = ({ isActive }: { isActive: boolean }) =>
   `rounded px-3.5 py-2 text-sm font-medium transition-colors duration-200 ${
@@ -8,13 +9,13 @@ const tabClass = ({ isActive }: { isActive: boolean }) =>
 export function AdminLayout() {
   return (
     <div className="py-12">
-      <h1 className="font-display text-6xl">Box office</h1>
-      <nav aria-label="Box office sections" className="mt-6 flex gap-1">
+      <h1 className="font-display text-6xl">{t.admin.title}</h1>
+      <nav aria-label={t.admin.sections} className="mt-6 flex gap-1">
         <NavLink to="/admin/movies" className={tabClass}>
-          Movies
+          {t.admin.movies}
         </NavLink>
         <NavLink to="/admin/screenings" className={tabClass}>
-          Screenings
+          {t.admin.screenings}
         </NavLink>
       </nav>
       <div className="mt-10">

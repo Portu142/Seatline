@@ -1,3 +1,5 @@
+import { locale } from '../i18n'
+
 const pad = (n: number) => String(n).padStart(2, '0')
 
 const toDateString = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -8,10 +10,10 @@ export function formatTime(iso: string): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/** "Fri, 28 Nov" for a yyyy-MM-dd local date. */
+/** "Fri, 28 Nov" (or "vie, 28 nov") for a yyyy-MM-dd local date, in the interface language. */
 export function formatDay(date: string): string {
   const [year, month, day] = date.split('-').map(Number)
-  return new Date(year, month - 1, day).toLocaleDateString('en-GB', {
+  return new Date(year, month - 1, day).toLocaleDateString(locale, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',

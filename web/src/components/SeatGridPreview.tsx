@@ -1,3 +1,5 @@
+import { t } from '../i18n'
+
 const ROWS = 'ABCDEFGHIJ'.split('')
 const SEATS_PER_ROW = 20
 
@@ -21,7 +23,7 @@ export function SeatGridPreview() {
     `M${x} ${y + SIZE - 2}v-${SIZE - 9}a${SIZE / 2} 7 0 0 1 ${SIZE} 0v${SIZE - 9}z`
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="Preview of the 200-seat hall">
+    <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label={t.home.previewLabel}>
       <defs>
         <pattern id="held-hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <rect width="1.5" height="4" fill="var(--ink-soft)" />
@@ -35,7 +37,7 @@ export function SeatGridPreview() {
         strokeLinecap="round"
       />
       <text x={width / 2} y="34" textAnchor="middle" fontSize="9" fill="var(--ink-soft)">
-        Screen
+        {t.home.screen}
       </text>
       {ROWS.map((row, r) => {
         const y = TOP + r * (SIZE + GAP)

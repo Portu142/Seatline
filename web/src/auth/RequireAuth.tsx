@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router'
+import { t } from '../i18n'
 import type { Role } from '../lib/api'
 import { useAuth } from './useAuth'
 
@@ -16,7 +17,7 @@ export function RequireAuth({ children, roles }: Props) {
   if (status === 'loading') {
     return (
       <p role="status" className="py-24 text-center text-ink-soft">
-        Restoring your session…
+        {t.auth.restoring}
       </p>
     )
   }
@@ -28,8 +29,8 @@ export function RequireAuth({ children, roles }: Props) {
   if (roles && !hasRole(...roles)) {
     return (
       <section className="py-24">
-        <h1 className="font-display text-6xl">This area is for staff only</h1>
-        <p className="mt-4 text-ink-soft">Your account doesn&apos;t have the {roles.join(' or ')} role.</p>
+        <h1 className="font-display text-6xl">{t.auth.staffOnly}</h1>
+        <p className="mt-4 text-ink-soft">{t.auth.missingRole(roles.map((role) => t.roles[role]).join(t.auth.or))}</p>
       </section>
     )
   }

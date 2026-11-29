@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { t } from '../i18n'
 import { apiFetch } from './api'
 
 export const AGE_RATINGS = ['TP', '7', '12', '16', '18'] as const
@@ -71,19 +72,21 @@ const isHttpsUrl = (value: string) => {
 }
 
 /** Mirrors the API's movie rules. `posterUrl` is an empty string when left blank in a form. */
+const movieErrors = t.movieForm.errors
+
 export const movieSchema = z.object({
-  title: z.string().trim().min(1, 'Enter a title').max(200, 'Title must be 200 characters or fewer'),
-  synopsis: z.string().trim().min(1, 'Enter a synopsis').max(2000, 'Synopsis must be 2000 characters or fewer'),
+  title: z.string().trim().min(1, movieErrors.titleMissing).max(200, movieErrors.titleTooLong),
+  synopsis: z.string().trim().min(1, movieErrors.synopsisMissing).max(2000, movieErrors.synopsisTooLong),
   durationMinutes: z
-    .number('Enter the duration in minutes')
-    .int('Duration must be a whole number')
-    .min(1, 'Duration must be at least 1 minute')
-    .max(400, 'Duration must be 400 minutes or fewer'),
-  ageRating: z.enum(AGE_RATINGS, 'Choose an age rating'),
+    .number(movieErrors.durationMissing)
+    .int(movieErrors.durationWhole)
+    .min(1, movieErrors.durationTooShort)
+    .max(400, movieErrors.durationTooLong),
+  ageRating: z.enum(AGE_RATINGS, movieErrors.ratingMissing),
   posterUrl: z
     .string()
     .trim()
-    .refine((value) => value === '' || isHttpsUrl(value), 'Poster must be an absolute https:// URL'),
+    .refine((value) => value === '' || isHttpsUrl(value), movieErrors.posterUrl),
 })
 
 export type MovieFormValues = z.infer<typeof movieSchema>

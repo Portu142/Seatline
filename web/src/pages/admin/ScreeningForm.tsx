@@ -3,21 +3,24 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
+import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys } from '../../lib/catalog'
 import { formatTime, localToUtcIso, nextDays } from '../../lib/dates'
 
 const CLEANING_GAP_MINUTES = 15
 
+const formErrors = t.screeningForm.errors
+
 const screeningSchema = z
   .object({
-    movieId: z.string().min(1, 'Choose a movie'),
-    date: z.string().min(1, 'Choose a date'),
-    time: z.string().min(1, 'Choose a start time'),
-    price: z.number('Enter a price').min(0.5, 'Price must be at least 0.50').max(50, 'Price must be 50.00 or less'),
+    movieId: z.string().min(1, formErrors.movie),
+    date: z.string().min(1, formErrors.date),
+    time: z.string().min(1, formErrors.time),
+    price: z.number(formErrors.priceMissing).min(0.5, formErrors.priceTooLow).max(50, formErrors.priceTooHigh),
   })
   .refine(({ date, time }) => !date || !time || new Date(localToUtcIso(date, time)).getTime() > Date.now(), {
-    message: 'Start time must be in the future',
+    message: formErrors.past,
     path: ['time'],
   })
 
@@ -75,7 +78,9 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
       onDone()
     },
     onError: (error) =>
-      setServerError(error instanceof ApiError ? error.message : 'Could not reach the server. Is the API running?'),
+      setServerError(
+        error instanceof ApiError ? (error.status === 409 ? t.screeningForm.overlap : error.message) : t.errors.network,
+      ),
   })
 
   const onSubmit = (values: ScreeningFormValues) => {
@@ -97,29 +102,31 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
     )
   const describedBy = (name: keyof ScreeningFormValues) => (errors[name] ? id(`${name}-error`) : undefined)
 
+  const hallName = auditorium ? t.screeningForm.hallName(auditorium.name) : ''
+
   if (movies.isPending || auditoriums.isPending) {
     return (
       <p role="status" className="text-ink-soft">
-        Loading…
+        {t.admin.loading}
       </p>
     )
   }
   if (movies.isError || auditoriums.isError || !auditorium) {
     return (
       <p role="alert" className="text-alert">
-        {movies.error?.message ?? auditoriums.error?.message ?? 'No auditorium is configured.'}
+        {movies.error?.message ?? auditoriums.error?.message ?? t.screeningForm.noAuditorium}
       </p>
     )
   }
   if (movies.data.length === 0) {
-    return <p className="text-ink-soft">Add a movie first, then schedule it here.</p>
+    return <p className="text-ink-soft">{t.screeningForm.noMovies}</p>
   }
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
       <div>
         <label htmlFor={id('movieId')} className="text-sm font-medium">
-          Movie
+          {t.screeningForm.movie}
         </label>
         <select
           id={id('movieId')}
@@ -128,10 +135,10 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
           aria-describedby={describedBy('movieId')}
           {...register('movieId')}
         >
-          <option value="">Choose a movie…</option>
+          <option value="">{t.screeningForm.chooseMovie}</option>
           {movies.data.map((movie) => (
             <option key={movie.id} value={movie.id}>
-              {movie.title} ({movie.durationMinutes} min)
+              {movie.title} ({t.movies.minutes(movie.durationMinutes)})
             </option>
           ))}
         </select>
@@ -141,7 +148,7 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
       <div className="grid grid-cols-2 gap-4">
         <div>
           <label htmlFor={id('date')} className="text-sm font-medium">
-            Date
+            {t.screeningForm.date}
           </label>
           <input
             id={id('date')}
@@ -156,7 +163,7 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
         </div>
         <div>
           <label htmlFor={id('time')} className="text-sm font-medium">
-            Start time
+            {t.screeningForm.startTime}
           </label>
           <input
             id={id('time')}
@@ -172,7 +179,7 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
 
       <div>
         <label htmlFor={id('price')} className="text-sm font-medium">
-          Price (€)
+          {t.screeningForm.price}
         </label>
         <input
           id={id('price')}
@@ -190,10 +197,9 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
       </div>
 
       <p className="text-sm text-ink-soft">
-        {auditorium.name}
         {endLabel
-          ? `. Ends at ${endLabel}, including ${CLEANING_GAP_MINUTES} minutes of cleaning.`
-          : '. The end time appears once you pick a movie and a start time.'}
+          ? t.screeningForm.endsAt(hallName, endLabel, CLEANING_GAP_MINUTES)
+          : t.screeningForm.endPending(hallName)}
       </p>
 
       {serverError && (
@@ -204,10 +210,10 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
 
       <div className="flex justify-end gap-3 pt-2">
         <button type="button" onClick={onDone} className="btn-secondary">
-          Cancel
+          {t.admin.cancel}
         </button>
         <button type="submit" disabled={create.isPending} className="btn-primary">
-          {create.isPending ? 'Saving…' : 'Add screening'}
+          {create.isPending ? t.admin.saving : t.screenings.add}
         </button>
       </div>
     </form>
