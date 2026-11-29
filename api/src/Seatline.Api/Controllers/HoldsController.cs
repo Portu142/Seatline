@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Seatline.Api.Auth;
+using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Controllers;
@@ -9,7 +10,7 @@ namespace Seatline.Api.Controllers;
 /// <summary>Seat maps and seat holds.</summary>
 [ApiController]
 [Route("api")]
-public sealed class HoldsController(SeatReservationService reservations) : ControllerBase
+public sealed class HoldsController(SeatReservationService reservations, CheckoutService checkout) : ControllerBase
 {
     /// <summary>Every seat of the screening: available, held or sold. Signed-in users see which holds are theirs.</summary>
     [HttpGet("screenings/{id:guid}/seats")]
@@ -51,6 +52,14 @@ public sealed class HoldsController(SeatReservationService reservations) : Contr
             _ => throw new InvalidOperationException($"Unexpected hold result {result.GetType().Name}."),
         };
     }
+
+    /// <summary>The caller's live hold on the screening and its pending order, if any. 204 when there is none.</summary>
+    [HttpGet("screenings/{id:guid}/my-hold")]
+    [Authorize]
+    [ProducesResponseType<MyHoldDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<ActionResult<MyHoldDto>> MyHold(Guid id, CancellationToken ct) =>
+        await checkout.GetMyHoldAsync(id, User.GetUserId(), ct) is { } hold ? hold : NoContent();
 
     /// <summary>Releases one of the caller's holds.</summary>
     [HttpDelete("holds/{holdId:guid}")]

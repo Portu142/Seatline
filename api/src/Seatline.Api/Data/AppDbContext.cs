@@ -65,6 +65,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             order.Property(o => o.Status).HasConversion<string>().HasMaxLength(16);
             order.Property(o => o.Provider).HasMaxLength(16).IsRequired();
             order.Property(o => o.ProviderSessionId).HasMaxLength(255);
+            order.Property(o => o.PaymentUrl).HasMaxLength(2048);
             order.Property(o => o.ProviderPaymentId).HasMaxLength(255);
             order.Property(o => o.RefundReason).HasMaxLength(32);
             order.HasIndex(o => o.ProviderSessionId).IsUnique().HasFilter("\"ProviderSessionId\" IS NOT NULL");

@@ -27,6 +27,9 @@ public sealed class Order
 
     public string? ProviderSessionId { get; set; }
 
+    /// <summary>Where the customer pays. Stored because a Stripe page address cannot be derived from the order.</summary>
+    public string? PaymentUrl { get; set; }
+
     public string? ProviderPaymentId { get; set; }
 
     public string? RefundReason { get; set; }

@@ -97,6 +97,7 @@ services.AddOptions<ScreeningOptions>()
 
 // --- Payments ---------------------------------------------------------------------------------
 services.AddPayments();
+services.AddScoped<CheckoutService>();
 
 // --- Rate limiting (login / register / refresh per IP; holds per user) ------------------------
 services.AddRateLimiter(options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);

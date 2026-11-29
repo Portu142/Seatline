@@ -2021,6 +2021,10 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<DateTimeOffset?>("PaidAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("PaymentUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
                     b.Property<string>("Provider")
                         .IsRequired()
                         .HasMaxLength(16)
