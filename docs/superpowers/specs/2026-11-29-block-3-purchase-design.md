@@ -142,8 +142,8 @@ or refunded on its own.
 - Otherwise compute the amount on the server (seats × screening price), create the
   order and its seats, ask the gateway for a payment page and return its URL.
 - Stripe session: mode `payment`, one line item "Movie title — date time, N seats",
-  `client_reference_id` = order id, metadata `orderId`, `expires_at` = now + 30 min
-  (Stripe's minimum), `success_url` = `{Web:BaseUrl}/orders/{orderId}`,
+  `client_reference_id` = order id, metadata `orderId`, `expires_at` = order creation + 31 min
+  (Stripe's minimum is 30), `success_url` = `{Web:BaseUrl}/orders/{orderId}`,
   `cancel_url` = `{Web:BaseUrl}/screenings/{screeningId}`. Created with an idempotency
   key derived from the order id.
 

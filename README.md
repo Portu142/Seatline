@@ -54,7 +54,8 @@ Full reasoning, alternatives and test list: [ADR 0002](docs/adr/0002-preventing-
 
 ## How a purchase works
 
-Holds last 10 minutes, but Stripe keeps a payment page open for at least 30. So Seatline treats "payment arrived" and
+Holds last 10 minutes, but Stripe keeps a payment page open for at least 30 (Seatline asks for order creation + 31
+minutes, since Stripe's minimum is 30). So Seatline treats "payment arrived" and
 "hold still alive" as two separate facts, and never charges for seats it can't give.
 
 ```mermaid

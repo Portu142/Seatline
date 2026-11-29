@@ -6,7 +6,9 @@
 ## Context
 
 A hold lasts **10 minutes** (ADR 0002). Stripe Checkout sessions cannot expire sooner than **30 minutes** after
-creation (`expires_at` minimum). So a customer can still be looking at a valid payment page after the hold that
+creation (`expires_at` minimum); Seatline asks for order creation + 31 minutes, a minute above that floor so clock
+drift cannot push it under, and fixed per order so a retry under the same idempotency key sends identical parameters.
+So a customer can still be looking at a valid payment page after the hold that
 protected their seats is gone, and a card payment can complete after the seats were released, swept, taken by someone
 else, or after the screening was cancelled or started.
 Two rules must hold whatever the timing: **nobody is charged for seats they do not get**, and **a paid event is never
@@ -55,7 +57,7 @@ seats are still free, otherwise refunding.**
 
 ## Consequences
 
-- A customer can pay up to 30 minutes after starting; usually the seats are still free and the purchase succeeds, and
+- A customer can pay up to 31 minutes after starting; usually the seats are still free and the purchase succeeds, and
   when they are not the refund is automatic and the confirmation page says why.
 - Refunds can lag: an order may sit in `Refunding` until the next event delivery or sweeper pass (every 60 s).
 - Handling the late path adds code (direct sale, duplicate detection, two-phase refunds) that the happy path never

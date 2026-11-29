@@ -18,7 +18,7 @@
 - Branch `feat/block-3-purchase`. Never push; merge to `main` only when Portu asks.
 - `TreatWarningsAsErrors` is on. Packages stay on the 10.x line for Microsoft packages.
 - Holds unchanged: 1–8 seats, 10 min, sweeper every 60 s.
-- Stripe Checkout session: mode `payment`, currency `eur`, `expires_at` = now + 30 min, `client_reference_id` and metadata `orderId` = order id, idempotency key `checkout-{orderId}`; `success_url` = `{Web:BaseUrl}/orders/{orderId}`, `cancel_url` = `{Web:BaseUrl}/screenings/{screeningId}`.
+- Stripe Checkout session: mode `payment`, currency `eur`, `expires_at` = order creation + 31 min (Stripe's minimum is 30), `client_reference_id` and metadata `orderId` = order id, idempotency key `checkout-{orderId}`; `success_url` = `{Web:BaseUrl}/orders/{orderId}`, `cancel_url` = `{Web:BaseUrl}/screenings/{screeningId}`.
 - Refund idempotency key `refund-{orderId}`. Refund reason codes (API → web translates): `seats_taken`, `screening_cancelled`, `screening_started`, `duplicate_payment`.
 - `Stripe:SecretKey` empty → simulated gateway; set but not starting with `sk_test_` → the API refuses to start. `Stripe:WebhookSecret` required when the secret key is set.
 - Simulated payment URL `{Web:BaseUrl}/pay/simulated/{orderId}`; simulated endpoints exist only when the simulated gateway is active.

@@ -12,22 +12,22 @@ public sealed class StripePaymentGatewayTests
         Id = Guid.Parse("11111111-2222-3333-4444-555555555555"),
         ScreeningId = Guid.Parse("66666666-7777-8888-9999-000000000000"),
         Amount = 25.50m,
+        CreatedAt = new DateTimeOffset(2030, 1, 1, 12, 0, 0, TimeSpan.Zero),
     };
 
     [Fact]
     public void Session_options_follow_the_checkout_contract()
     {
-        var now = new DateTimeOffset(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
-
         var options = StripePaymentGateway.BuildSessionOptions(
-            AnOrder, "Dune — 1 Jan 2030 20:00, 3 seats", "http://localhost:4173/", now);
+            AnOrder, "Dune — 1 Jan 2030 20:00, 3 seats", "http://localhost:4173/");
 
         Assert.Equal("payment", options.Mode);
         Assert.Equal("eur", options.Currency);
         Assert.Equal(["card"], options.AllowedPaymentMethodTypes); // cards only (non-goal: async payment methods)
         Assert.Equal(AnOrder.Id.ToString(), options.ClientReferenceId);
         Assert.Equal(AnOrder.Id.ToString(), options.Metadata["orderId"]);
-        Assert.Equal(now.AddMinutes(30).UtcDateTime, options.ExpiresAt);
+        // Order creation + 31 min: a minute above Stripe's 30-minute floor.
+        Assert.Equal(new DateTime(2030, 1, 1, 12, 31, 0, DateTimeKind.Utc), options.ExpiresAt);
         Assert.Equal($"http://localhost:4173/orders/{AnOrder.Id}", options.SuccessUrl);
         Assert.Equal($"http://localhost:4173/screenings/{AnOrder.ScreeningId}", options.CancelUrl);
         var item = Assert.Single(options.LineItems);

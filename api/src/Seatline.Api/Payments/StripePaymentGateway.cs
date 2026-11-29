@@ -12,11 +12,14 @@ namespace Seatline.Api.Payments;
 public sealed class StripePaymentGateway(
     IStripeClient client,
     IOptions<WebOptions> web,
-    TimeProvider clock,
     ILogger<StripePaymentGateway> logger) : IPaymentGateway
 {
-    /// <summary>Stripe's minimum lifetime of a Checkout Session.</summary>
-    public static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(30);
+    /// <summary>
+    /// How long after the order's creation its Checkout Session expires. Stripe's minimum is 30 minutes after the
+    /// session is created; the extra minute absorbs clock drift and the time between creating the order and the call.
+    /// Derived from the order rather than "now", so a retry under the same idempotency key sends identical parameters.
+    /// </summary>
+    public static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(31);
 
     public const string Currency = "eur";
 
@@ -26,7 +29,7 @@ public sealed class StripePaymentGateway(
 
     public async Task<PaymentPage> CreatePaymentPageAsync(Order order, string description, CancellationToken ct)
     {
-        var options = BuildSessionOptions(order, description, web.Value.BaseUrl, clock.GetUtcNow());
+        var options = BuildSessionOptions(order, description, web.Value.BaseUrl);
         var session = await new SessionService(client).CreateAsync(
             options, new RequestOptions { IdempotencyKey = CheckoutKey(order.Id) }, ct);
         return new PaymentPage(session.Id, session.Url);
@@ -78,8 +81,7 @@ public sealed class StripePaymentGateway(
     }
 
     /// <summary>The Checkout Session of an order (Global Constraints "Stripe Checkout session").</summary>
-    public static SessionCreateOptions BuildSessionOptions(
-        Order order, string description, string baseUrl, DateTimeOffset now)
+    public static SessionCreateOptions BuildSessionOptions(Order order, string description, string baseUrl)
     {
         var web = baseUrl.TrimEnd('/');
         var orderId = order.Id.ToString();
@@ -93,7 +95,7 @@ public sealed class StripePaymentGateway(
             AllowedPaymentMethodTypes = ["card"],
             ClientReferenceId = orderId,
             Metadata = new Dictionary<string, string> { ["orderId"] = orderId },
-            ExpiresAt = now.Add(SessionLifetime).UtcDateTime,
+            ExpiresAt = order.CreatedAt.Add(SessionLifetime).UtcDateTime,
             SuccessUrl = $"{web}/orders/{orderId}",
             CancelUrl = $"{web}/screenings/{order.ScreeningId}",
             LineItems =
