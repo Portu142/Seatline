@@ -28,9 +28,10 @@ seats are still free, otherwise refunding.**
    (two payment pages for the same hold both completed; the first one wins).
    This also applies to an `Expired` order: a payment that completes while its session is being closed is honoured or
    refunded, never lost.
-4. **One handler, row lock, final states are no-ops.** `PaymentEventHandler` is the only place orders change state. It
-   runs under `SELECT … FOR UPDATE` on the order row, and an event for an order in a final state (`Paid`, `Refunding`,
-   `Refunded`) is a successful no-op. That is what makes repeated webhooks harmless. Reservation changes use the
+4. **One handler, row lock, repeats are harmless.** `PaymentEventHandler` is the only place orders change state. It
+   runs under `SELECT … FOR UPDATE` on the order row. An event for a `Paid` or `Refunded` order is a successful
+   no-op; for a `Refunding` order it resumes the refund with the same idempotency key, never a second refund. That is
+   what makes repeated webhooks harmless. Reservation changes use the
    block-2 lock order (advisory locks, seats ascending, screening row, rows).
 5. **Two-phase refunds.** No network call while the order row is locked:
    1. In the locked transaction: set `Refunding` with the reason, commit.

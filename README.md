@@ -84,8 +84,9 @@ sequenceDiagram
     Web->>API: GET /api/orders/{id} (polls until settled)
 ```
 
-- **Idempotent webhook:** the signature is verified, the order row is locked and an event for an order in a final
-  state is a no-op, so Stripe retrying never sells or refunds twice.
+- **Idempotent webhook:** the signature is verified, the order row is locked, an event for a `Paid` or `Refunded`
+  order is a no-op and one for a `Refunding` order resumes the refund with the same idempotency key, so Stripe
+  retrying never sells or refunds twice.
 - **Late payments are sold or refunded, never lost:** if the hold ran out but the seats are still free (or the payer
   holds them again), the order is honoured; otherwise it is refunded automatically with a reason.
 - **Two-phase refunds:** `Refunding` is committed first, the gateway call happens with no lock held, then
@@ -118,7 +119,7 @@ Live demo: *coming with the first deployment.*
   1. Create a free Stripe account and, in test mode, copy the secret key (Developers → API keys, `sk_test_...`).
      The API refuses to start with any other kind of key.
   2. Put it in `.env` as `STRIPE_SECRET_KEY` (copy `.env.example` if you don't have one yet).
-  3. Get the webhook signing secret once: `docker compose --profile stripe run --rm stripe-cli listen --print-secret`,
+  3. Get the webhook signing secret once: `docker compose --profile stripe run --rm --no-deps stripe-cli listen --print-secret`,
      and put it in `.env` as `STRIPE_WEBHOOK_SECRET`.
   4. `docker compose --profile stripe up -d` (the `stripe-cli` service forwards webhooks to the API).
   5. Buy a ticket and pay with test card `4242 4242 4242 4242`, any future date and any CVC.
@@ -162,8 +163,8 @@ cd api && dotnet test
 Web checks: `cd web && npm run lint && npm run format:check && npm test && npm run build`.
 
 If `docker compose up --build` fails on `dotnet restore` (the build container can't reach nuget.org), build the API
-image on the host network and start the stack: `docker build --network host -t seatline-api ./api` then
-`docker compose up -d`.
+image on the host network and start the stack: `docker build --network host -t seatline-api ./api`
+(the web image may need `docker compose build web` separately), then `docker compose up -d`.
 
 ## Stack
 
