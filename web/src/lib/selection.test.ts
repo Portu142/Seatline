@@ -1,5 +1,15 @@
-import { describe, expect, test } from 'vitest'
-import { applyTakenSeats, holdStillMine, MAX_SEATS, toggleSeat } from './selection'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import {
+  applyTakenSeats,
+  clearPayingHold,
+  heldOutside,
+  holdRanOutOnReturn,
+  holdStillMine,
+  loadPayingHold,
+  markPayingHold,
+  MAX_SEATS,
+  toggleSeat,
+} from './selection'
 import type { MyHold } from './purchase'
 
 const hold = (ids: string[]): MyHold => ({
@@ -47,5 +57,57 @@ describe('holdStillMine', () => {
         { id: 'q', state: 'held' },
       ]),
     ).toBe(false)
+  })
+})
+
+describe('heldOutside', () => {
+  test('is false when every held seat is one I know about', () => {
+    const known = new Set(['a', 'b'])
+    expect(heldOutside(known, [{ id: 'a', state: 'held' }])).toBe(false)
+    expect(heldOutside(known, [{ id: 'z', state: 'available' }])).toBe(false)
+    expect(heldOutside(known, [{ id: 'z', state: 'sold' }])).toBe(false)
+  })
+
+  test('is true when another seat becomes held (maybe my hold from another tab)', () => {
+    expect(heldOutside(new Set(['a']), [{ id: 'z', state: 'held' }])).toBe(true)
+    expect(heldOutside(new Set(), [{ id: 'z', state: 'held' }])).toBe(true)
+  })
+})
+
+describe('holdRanOutOnReturn', () => {
+  test('is false without a marker (not coming back from paying)', () => {
+    expect(holdRanOutOnReturn(null, null)).toBe(false)
+    expect(holdRanOutOnReturn(null, hold(['a']))).toBe(false)
+  })
+
+  test('is false when the hold being paid is still live', () => {
+    expect(holdRanOutOnReturn('h1', hold(['a']))).toBe(false)
+  })
+
+  test('is true when the hold is gone or replaced by another one', () => {
+    expect(holdRanOutOnReturn('h1', null)).toBe(true)
+    expect(holdRanOutOnReturn('h0', hold(['a']))).toBe(true)
+  })
+})
+
+describe('paying-hold marker', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  test('round-trips through sessionStorage and clears', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    })
+
+    expect(loadPayingHold('s1')).toBeNull()
+    markPayingHold('s1', 'h1')
+    expect(loadPayingHold('s1')).toBe('h1')
+    expect(loadPayingHold('s2')).toBeNull()
+    clearPayingHold('s1')
+    expect(loadPayingHold('s1')).toBeNull()
   })
 })

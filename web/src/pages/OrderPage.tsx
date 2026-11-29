@@ -5,6 +5,7 @@ import { locale, t } from '../i18n'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type Order } from '../lib/purchase'
+import { clearPayingHold } from '../lib/selection'
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
 
@@ -32,6 +33,12 @@ function OrderView({ id }: { id: string }) {
     refetchInterval: (query) =>
       settling(query.state.data?.status) && Date.now() - startedAt < POLL_LIMIT_MS ? POLL_MS : false,
   })
+
+  // The payment page came back here, not to the screening: its "hold ran out" marker is no longer needed.
+  const screeningId = order.data?.screening.id
+  useEffect(() => {
+    if (screeningId) clearPayingHold(screeningId)
+  }, [screeningId])
 
   const status = order.data?.status
   useEffect(() => {

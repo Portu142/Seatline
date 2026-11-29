@@ -13,9 +13,14 @@ import { purchaseApi, type MyHold, type SeatMap as SeatMapData, type SeatMapSeat
 import {
   MAX_SEATS,
   applyTakenSeats,
+  clearPayingHold,
   clearSelection,
+  heldOutside,
+  holdRanOutOnReturn,
   holdStillMine,
+  loadPayingHold,
   loadSelection,
+  markPayingHold,
   saveSelection,
   toggleSeat,
 } from '../lib/selection'
@@ -79,6 +84,19 @@ function Screening({ id }: { id: string }) {
     setNotice(t.screening.holdExpired)
   }
 
+  // Back from the payment page (Stripe's cancel link, simulated Cancel, or Back): if the hold we left to pay for is no
+  // longer our live hold, say so instead of showing an unexplained empty map. Decided once (during render, like the
+  // tracking above), on my-hold data fetched after this page mounted; the stored marker is then dropped.
+  const [payingMarker, setPayingMarker] = useState(() => loadPayingHold(id))
+  const freshMyHold = signedIn && myHold.isFetchedAfterMount && !myHold.isFetching ? myHold.data : undefined
+  if (payingMarker !== null && freshMyHold !== undefined) {
+    setPayingMarker(null)
+    if (holdRanOutOnReturn(payingMarker, freshMyHold)) setNotice(t.screening.holdExpired)
+  }
+  useEffect(() => {
+    if (payingMarker === null) clearPayingHold(id)
+  }, [id, payingMarker])
+
   useEffect(() => {
     saveSelection(id, selected)
   }, [id, selected])
@@ -103,8 +121,10 @@ function Screening({ id }: { id: string }) {
 
   // Seats in my selection that someone else now holds or bought leave the selection, with a notice.
   // Runs whenever the map changes: on load (a selection restored after signing in) and on live updates.
+  // Waits while my-hold is refetching: a seat held from my other tab is only known to be mine once it answers.
+  const myHoldFetching = signedIn && myHold.isFetching
   useEffect(() => {
-    if (!seatMap.data) return
+    if (!seatMap.data || myHoldFetching) return
     const taken = seatMap.data.seats
       .filter((seat) => seat.state !== 'available' && !mine.has(seat.id) && !pendingSeats.current.has(seat.id))
       .map((seat) => seat.id)
@@ -112,7 +132,7 @@ function Screening({ id }: { id: string }) {
     if (result.dropped.length === 0) return
     setSelected(result.selected)
     setNotice(t.screening.taken(result.dropped.map((seatId) => seatName(seatId))))
-  }, [seatMap.data, mine, selected, seatName])
+  }, [seatMap.data, myHoldFetching, mine, selected, seatName])
 
   useSeatUpdates(
     id,
@@ -131,7 +151,12 @@ function Screening({ id }: { id: string }) {
             }
           : map,
       )
-      if (signedIn && !holdStillMine(hold, changes)) {
+      // Refetch my-hold when my hold lost a seat, or when a seat I do not know about became held: it may be a hold
+      // I made in another tab, which must not read as "someone took your seat".
+      if (
+        signedIn &&
+        (!holdStillMine(hold, changes) || heldOutside(new Set([...holdSeatIds, ...pendingSeats.current]), changes))
+      ) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.myHold(id) })
       }
     },
@@ -192,10 +217,11 @@ function Screening({ id }: { id: string }) {
 
   const payMutation = useMutation({
     mutationFn: (holdId: string) => purchaseApi.checkout(holdId),
-    onSuccess: (checkout) => {
+    onSuccess: (checkout, holdId) => {
       // Coming back from the payment page, the page adopts the hold's seats; a paid order must not leave a
-      // stale selection behind for the next visit.
+      // stale selection behind for the next visit. The marker lets the page say so if the hold ran out meanwhile.
       clearSelection(id)
+      markPayingHold(id, holdId)
       window.location.assign(checkout.paymentUrl)
     },
     onError: (error) => {
