@@ -24,6 +24,12 @@ public static class AdvisoryLocks
     /// </summary>
     public static long HoldPayment(Guid holdId) => Key("hold-payment", holdId, Guid.Empty);
 
+    /// <summary>
+    /// One screening creation at a time per auditorium, so the overlap pre-check runs against committed rows instead
+    /// of concurrent inserts deadlocking on the exclusion constraint.
+    /// </summary>
+    public static long AuditoriumSchedule(Guid auditoriumId) => Key("auditorium-schedule", auditoriumId, Guid.Empty);
+
     /// <summary>Waits for the lock; it is released when the current transaction ends.</summary>
     public static async Task AcquireAsync(AppDbContext db, long key, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({key})", ct);

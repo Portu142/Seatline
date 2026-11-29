@@ -84,6 +84,12 @@ public sealed class AdminScreeningsController(
 
         var endsAt = startsAt.AddMinutes(movie.DurationMinutes + _options.CleaningMinutes);
 
+        // Serialize creations per auditorium: concurrent inserts that conflict on the GiST exclusion constraint can
+        // deadlock each other, so take the hall's lock first and let the pre-check below give the friendly 409.
+        // The constraint stays the backstop.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.AuditoriumSchedule(hall.Id), ct);
+
         var clash = await db.Screenings.AsNoTracking()
             .Where(s => s.AuditoriumId == hall.Id
                 && s.Status == ScreeningStatus.Scheduled
@@ -113,10 +119,16 @@ public sealed class AdminScreeningsController(
         try
         {
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
         catch (DbUpdateException e) when (PostgresErrors.IsExclusionViolation(e))
         {
-            // A concurrent request took the slot between the pre-check and the insert.
+            // Backstop: another writer took the slot without the auditorium lock.
+            return Overlap($"{hall.Name} is already booked for that time.");
+        }
+        catch (Exception e) when (PostgresErrors.IsRetryableConflict(e))
+        {
+            // Safety net: a deadlock or serialization failure against such a writer is a conflict, not a 500.
             return Overlap($"{hall.Name} is already booked for that time.");
         }
 
