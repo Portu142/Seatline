@@ -40,7 +40,7 @@ export interface MyHold {
   pendingPaymentUrl: string | null
 }
 
-export type OrderStatus = 'PendingPayment' | 'Paid' | 'Cancelled' | 'Expired' | 'Refunded'
+export type OrderStatus = 'Pending' | 'Paid' | 'Expired' | 'Refunding' | 'Refunded'
 
 export type RefundReason = 'seats_taken' | 'screening_cancelled' | 'screening_started' | 'duplicate_payment'
 
