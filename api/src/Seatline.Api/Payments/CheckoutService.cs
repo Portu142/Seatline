@@ -130,12 +130,38 @@ public sealed class CheckoutService(
             throw new PaymentUnavailableException(e);
         }
 
-        await db.Orders
+        var stored = await db.Orders
             .Where(o => o.Id == order.Id && o.Status == OrderStatus.Pending)
             .ExecuteUpdateAsync(
                 s => s.SetProperty(o => o.ProviderSessionId, page.SessionId).SetProperty(o => o.PaymentUrl, page.Url),
                 CancellationToken.None);
-        return new CheckoutResult.Started(order.Id, page.Url);
+        if (stored == 1)
+        {
+            return new CheckoutResult.Started(order.Id, page.Url);
+        }
+
+        // The order vanished or left Pending while the gateway worked (a concurrent request discarded it, or it was
+        // closed). A page for it must not reach the customer: money paid there would have no order.
+        var current = await db.Orders.AsNoTracking()
+            .Where(o => o.Id == order.Id)
+            .Select(o => new { o.Status, o.PaymentUrl })
+            .FirstOrDefaultAsync(CancellationToken.None);
+        if (current is { Status: OrderStatus.Pending, PaymentUrl: { } existing })
+        {
+            return new CheckoutResult.Started(order.Id, existing); // a concurrent request stored it first
+        }
+
+        logger.LogWarning("Order {OrderId} was closed while its payment page was created; expiring the page.", order.Id);
+        try
+        {
+            await gateway.ExpireAsync(page.SessionId, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Expiring the orphaned payment page {SessionId} failed.", page.SessionId);
+        }
+
+        throw new PaymentUnavailableException(new InvalidOperationException("The order was closed during checkout."));
     }
 
     /// <summary>The caller's live hold on the screening, or null when they have none.</summary>

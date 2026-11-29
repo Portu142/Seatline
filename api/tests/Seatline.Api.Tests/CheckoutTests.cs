@@ -209,6 +209,29 @@ public sealed class CheckoutTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task Checkout_does_not_hand_out_a_payment_page_for_an_order_that_vanished()
+    {
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        var gateway = new RecordingPaymentGateway();
+        using var host = factory.WithPayments(services =>
+        {
+            services.RemoveAll<IPaymentGateway>();
+            services.AddSingleton<IPaymentGateway>(new DeletingGateway(
+                gateway, orderId => factory.WithDbAsync(db => db.Orders.Where(o => o.Id == orderId).ExecuteDeleteAsync(Ct))));
+        });
+        using var client = ClientOf(host, users[0].Client);
+        var hold = await HoldOkAsync(client, screening.Id, "G2");
+
+        var response = await CheckoutAsync(client, hold.HoldId);
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        var created = Assert.Single(gateway.Created);
+        Assert.Equal([$"sim_{created.OrderId:N}"], gateway.Expired);
+        Assert.Equal(0, await factory.WithDbAsync(db => db.Orders.CountAsync(o => o.HoldId == hold.HoldId, Ct)));
+    }
+
+    [Fact]
     public async Task Order_is_visible_only_to_its_owner()
     {
         var screening = await NewScreeningAsync(9.00m);
@@ -283,6 +306,25 @@ public sealed class CheckoutTests(SeatlineApiFactory factory)
         var response = await client.GetAsync($"/api/screenings/{screening.Id}/my-hold", Ct);
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    /// <summary>Creates the page through the inner gateway, then runs a hook that removes the order (a lost race).</summary>
+    private sealed class DeletingGateway(RecordingPaymentGateway inner, Func<Guid, Task> afterCreate) : IPaymentGateway
+    {
+        public string Provider => inner.Provider;
+
+        public async Task<PaymentPage> CreatePaymentPageAsync(Order order, string description, CancellationToken ct)
+        {
+            var page = await inner.CreatePaymentPageAsync(order, description, ct);
+            await afterCreate(order.Id);
+            return page;
+        }
+
+        public Task<ExpireOutcome> ExpireAsync(string sessionId, CancellationToken ct) =>
+            inner.ExpireAsync(sessionId, ct);
+
+        public Task RefundAsync(string paymentId, string idempotencyKey, CancellationToken ct) =>
+            inner.RefundAsync(paymentId, idempotencyKey, ct);
     }
 
     private sealed class ThrowingGateway : IPaymentGateway
