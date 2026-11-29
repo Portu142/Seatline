@@ -8,6 +8,14 @@ export interface SeatChange {
   state: SeatState
 }
 
+const FIRST_START_DELAYS_MS = [2_000, 5_000, 10_000]
+const FIRST_START_STEADY_MS = 30_000
+
+/** Wait before retrying a first connection that failed `attempt + 1` times: 2 s, 5 s, 10 s, then every 30 s. */
+export function firstStartDelayMs(attempt: number): number {
+  return FIRST_START_DELAYS_MS[attempt] ?? FIRST_START_STEADY_MS
+}
+
 /**
  * Subscribes to live seat changes for one screening. `Watch` is sent on connect and on every
  * automatic reconnect (the server forgets groups when the connection drops); `onReconnect` lets
@@ -38,18 +46,30 @@ export function useSeatUpdates(
       handlers.current.onReconnect()
     })
 
+    // withAutomaticReconnect only covers a connection that was up once; a first start that fails (API down, network
+    // blip) is retried here with a backoff until it connects or the page goes away.
     let stopped = false
-    connection
-      .start()
-      .then(() => {
-        if (!stopped) return connection.invoke('Watch', screeningId)
-      })
-      .catch(() => {
-        // Live updates are best effort; the page still works from its fetched seat map.
-      })
+    let retryTimer: number | undefined
+    const connect = (attempt: number) => {
+      connection
+        .start()
+        .then(async () => {
+          if (stopped) return
+          await connection.invoke('Watch', screeningId)
+          // A late first connect may have missed changes since the page fetched its seat map.
+          if (attempt > 0 && !stopped) handlers.current.onReconnect()
+        })
+        .catch(() => {
+          // Live updates are best effort; the page still works from its fetched seat map meanwhile.
+          if (stopped || connection.state !== 'Disconnected') return
+          retryTimer = window.setTimeout(() => connect(attempt + 1), firstStartDelayMs(attempt))
+        })
+    }
+    connect(0)
 
     return () => {
       stopped = true
+      window.clearTimeout(retryTimer)
       if (connection.state === 'Connected') {
         connection.invoke('Unwatch', screeningId).catch(() => {})
       }
