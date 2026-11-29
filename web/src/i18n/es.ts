@@ -38,9 +38,22 @@ export const es: Messages = {
     yours: 'Tus butacas',
     held: 'Alguien está eligiendo',
     sold: 'Vendida',
-    comingSoon: 'Elegir butaca en este mapa llega en la próxima versión.',
     screen: 'Pantalla',
     previewLabel: 'Vista previa de la sala de 200 butacas',
+  },
+  billboard: {
+    title: 'En cartelera',
+    chooseDay: 'Elige un día',
+    loading: 'Cargando la cartelera…',
+    loadError: (message: string) => `No se ha podido cargar la cartelera: ${message}`,
+    empty: 'No hay sesiones este día',
+    caption: (day: string) => `Películas del ${day}`,
+    minutes: (n: number) => `${n} min`,
+    ageRating: (rating: string) => (rating === 'TP' ? 'Todos los públicos' : `+${rating}`),
+    ageRatingLabel: (rating: string) =>
+      rating === 'TP' ? 'Apta para todos los públicos' : `No recomendada para menores de ${rating} años`,
+    times: (title: string) => `Horarios de ${title}`,
+    timeLabel: (title: string, time: string) => `Elegir butacas para ${title} a las ${time}`,
   },
   login: {
     title: 'Iniciar sesión',
