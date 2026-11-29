@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { PosterPlaceholder } from '../../components/PosterPlaceholder'
+import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys, type Movie } from '../../lib/catalog'
 import { MovieForm } from './MovieForm'
@@ -18,11 +19,18 @@ export function MoviesPage() {
   const remove = useMutation({
     mutationFn: (id: string) => catalogApi.deleteMovie(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.movies }),
-    onError: (error) => setDeleteError(error instanceof ApiError ? error.message : 'Could not delete the movie.'),
+    onError: (error) =>
+      setDeleteError(
+        error instanceof ApiError
+          ? error.status === 409
+            ? t.movies.hasScreenings
+            : error.message
+          : t.movies.deleteFailed,
+      ),
   })
 
   const onDelete = (movie: Movie) => {
-    if (!window.confirm(`Delete "${movie.title}"? This cannot be undone.`)) return
+    if (!window.confirm(t.movies.confirmDelete(movie.title))) return
     setDeleteError(null)
     remove.mutate(movie.id)
   }
@@ -33,10 +41,10 @@ export function MoviesPage() {
     <section aria-labelledby="movies-heading">
       <div className="flex items-center justify-between">
         <h2 id="movies-heading" className="font-display text-4xl">
-          Movies
+          {t.admin.movies}
         </h2>
         <button type="button" onClick={() => setEditing({ kind: 'new' })} className="btn-primary">
-          Add movie
+          {t.movies.add}
         </button>
       </div>
 
@@ -48,7 +56,7 @@ export function MoviesPage() {
 
       {movies.isPending && (
         <p role="status" className="mt-6 text-ink-soft">
-          Loading movies…
+          {t.movies.loading}
         </p>
       )}
       {movies.isError && (
@@ -56,29 +64,27 @@ export function MoviesPage() {
           {movies.error.message}
         </p>
       )}
-      {movies.data && movies.data.length === 0 && (
-        <p className="mt-6 text-ink-soft">No movies yet. Add the first one.</p>
-      )}
+      {movies.data && movies.data.length === 0 && <p className="mt-6 text-ink-soft">{t.movies.empty}</p>}
       {movies.data && movies.data.length > 0 && (
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <caption className="sr-only">Movies in the catalogue</caption>
+            <caption className="sr-only">{t.movies.caption}</caption>
             <thead className="text-ink-soft">
               <tr className="border-b border-rule">
                 <th scope="col" className="py-2 pr-3 font-medium">
-                  <span className="sr-only">Poster</span>
+                  <span className="sr-only">{t.movies.poster}</span>
                 </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
-                  Title
+                  {t.movies.titleColumn}
                 </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
-                  Duration
+                  {t.movies.duration}
                 </th>
                 <th scope="col" className="py-2 pr-3 font-medium">
-                  Rating
+                  {t.movies.rating}
                 </th>
                 <th scope="col" className="py-2 font-medium">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t.admin.actions}</span>
                 </th>
               </tr>
             </thead>
@@ -93,25 +99,25 @@ export function MoviesPage() {
                     )}
                   </td>
                   <td className="py-2 pr-3 font-medium text-ink">{movie.title}</td>
-                  <td className="py-2 pr-3">{movie.durationMinutes} min</td>
+                  <td className="py-2 pr-3">{t.movies.minutes(movie.durationMinutes)}</td>
                   <td className="py-2 pr-3">{movie.ageRating}</td>
                   <td className="py-2 text-right whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => setEditing({ kind: 'edit', movie })}
-                      aria-label={`Edit ${movie.title}`}
+                      aria-label={t.movies.editLabel(movie.title)}
                       className={`${actionClass} text-ink`}
                     >
-                      Edit
+                      {t.movies.editAction}
                     </button>
                     <button
                       type="button"
                       onClick={() => onDelete(movie)}
                       disabled={remove.isPending}
-                      aria-label={`Delete ${movie.title}`}
+                      aria-label={t.movies.deleteLabel(movie.title)}
                       className={`${actionClass} text-alert disabled:opacity-60`}
                     >
-                      Delete
+                      {t.movies.deleteAction}
                     </button>
                   </td>
                 </tr>
@@ -124,7 +130,7 @@ export function MoviesPage() {
       <Dialog
         open={editing !== null}
         onClose={() => setEditing(null)}
-        title={editing?.kind === 'edit' ? 'Edit movie' : 'Add movie'}
+        title={editing?.kind === 'edit' ? t.movies.edit : t.movies.add}
       >
         {editing && (
           <MovieForm

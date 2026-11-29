@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { t } from '../i18n'
 
 interface DialogProps {
   open: boolean
@@ -54,7 +55,7 @@ export function Dialog({ open, onClose, title, children }: DialogProps) {
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close dialog"
+            aria-label={t.dialog.close}
             className="rounded px-2 py-1 text-ink-soft transition-colors hover:text-ink"
           >
             <span aria-hidden="true">✕</span>

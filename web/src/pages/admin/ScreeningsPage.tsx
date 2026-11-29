@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog } from '../../components/Dialog'
+import { locale, t } from '../../i18n'
 import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys, type AdminScreening } from '../../lib/catalog'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
 import { ScreeningForm } from './ScreeningForm'
 
-const euro = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' })
+const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
 
 /** The MVP has one hall of 10 rows × 20 seats; the sold bar is measured against it. */
 const HALL_SEATS = 200
@@ -26,12 +27,18 @@ export function ScreeningsPage() {
   const cancel = useMutation({
     mutationFn: (id: string) => catalogApi.cancelScreening(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.adminScreenings(date) }),
-    onError: (error) => setCancelError(error instanceof ApiError ? error.message : 'Could not cancel the screening.'),
+    onError: (error) =>
+      setCancelError(
+        error instanceof ApiError
+          ? error.status === 409
+            ? t.screenings.hasSoldSeats
+            : error.message
+          : t.screenings.cancelFailed,
+      ),
   })
 
   const onCancel = (screening: AdminScreening) => {
-    const label = `${screening.movieTitle} at ${formatTime(screening.startsAt)}`
-    if (!window.confirm(`Cancel the screening of "${label}"?`)) return
+    if (!window.confirm(t.screenings.confirmCancel(screening.movieTitle, formatTime(screening.startsAt)))) return
     setCancelError(null)
     cancel.mutate(screening.id)
   }
@@ -45,14 +52,14 @@ export function ScreeningsPage() {
     <section aria-labelledby="screenings-heading">
       <div className="flex items-center justify-between">
         <h2 id="screenings-heading" className="font-display text-4xl">
-          Screenings
+          {t.admin.screenings}
         </h2>
         <button type="button" onClick={() => setAdding(true)} className="btn-primary">
-          Add screening
+          {t.screenings.add}
         </button>
       </div>
 
-      <div role="group" aria-label="Choose a day" className="mt-4 flex gap-2 overflow-x-auto pb-2">
+      <div role="group" aria-label={t.screenings.chooseDay} className="mt-4 flex gap-2 overflow-x-auto pb-2">
         {days.map((day) => (
           <button
             key={day}
@@ -76,7 +83,7 @@ export function ScreeningsPage() {
 
       {screenings.isPending && (
         <p role="status" className="mt-6 text-ink-soft">
-          Loading screenings…
+          {t.screenings.loading}
         </p>
       )}
       {screenings.isError && (
@@ -85,28 +92,28 @@ export function ScreeningsPage() {
         </p>
       )}
       {screenings.data && screenings.data.length === 0 && (
-        <p className="mt-6 text-ink-soft">No screenings on {formatDay(date)}. Add one.</p>
+        <p className="mt-6 text-ink-soft">{t.screenings.empty(formatDay(date))}</p>
       )}
       {screenings.data && screenings.data.length > 0 && (
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left">
-            <caption className="sr-only">Screenings on {formatDay(date)}</caption>
+            <caption className="sr-only">{t.screenings.caption(formatDay(date))}</caption>
             <thead className="text-sm text-ink-soft">
               <tr className="border-b border-rule">
                 <th scope="col" className="py-2 pr-4 font-medium">
-                  Time
+                  {t.screenings.time}
                 </th>
                 <th scope="col" className="py-2 pr-4 font-medium">
-                  Movie
+                  {t.screenings.movie}
                 </th>
                 <th scope="col" className="hidden py-2 pr-4 font-medium sm:table-cell">
-                  Price
+                  {t.screenings.price}
                 </th>
                 <th scope="col" className="py-2 pr-4 font-medium">
-                  Seats
+                  {t.screenings.seats}
                 </th>
                 <th scope="col" className="py-2 font-medium">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t.admin.actions}</span>
                 </th>
               </tr>
             </thead>
@@ -118,13 +125,13 @@ export function ScreeningsPage() {
                   <tr key={s.id} className="border-b border-rule">
                     <td className={`py-3.5 pr-4 whitespace-nowrap ${struck}`}>
                       <span className="font-display text-2xl">{formatTime(s.startsAt)}</span>
-                      <span className="ml-1.5 text-sm text-ink-soft">to {formatTime(s.endsAt)}</span>
+                      <span className="ml-1.5 text-sm text-ink-soft">{t.screenings.until(formatTime(s.endsAt))}</span>
                     </td>
                     <td className={`py-3.5 pr-4 font-medium ${struck}`}>{s.movieTitle}</td>
                     <td className={`hidden py-3.5 pr-4 sm:table-cell ${struck}`}>{euro.format(s.price)}</td>
                     <td className="py-3.5 pr-4 text-sm text-ink-soft">
                       {cancelled ? (
-                        'Cancelled'
+                        t.screenings.cancelled
                       ) : (
                         <div className="flex items-center gap-2.5">
                           <span
@@ -136,9 +143,7 @@ export function ScreeningsPage() {
                               style={{ width: `${(s.soldSeats / HALL_SEATS) * 100}%` }}
                             />
                           </span>
-                          <span className="whitespace-nowrap">
-                            {s.soldSeats} sold, {s.heldSeats} held
-                          </span>
+                          <span className="whitespace-nowrap">{t.screenings.soldHeld(s.soldSeats, s.heldSeats)}</span>
                         </div>
                       )}
                     </td>
@@ -148,10 +153,10 @@ export function ScreeningsPage() {
                           type="button"
                           onClick={() => onCancel(s)}
                           disabled={cancel.isPending}
-                          aria-label={`Cancel ${s.movieTitle} at ${formatTime(s.startsAt)}`}
+                          aria-label={t.screenings.cancelLabel(s.movieTitle, formatTime(s.startsAt))}
                           className="btn-secondary py-1.5"
                         >
-                          Cancel
+                          {t.admin.cancel}
                         </button>
                       )}
                     </td>
@@ -163,7 +168,7 @@ export function ScreeningsPage() {
         </div>
       )}
 
-      <Dialog open={adding} onClose={() => setAdding(false)} title="Add screening">
+      <Dialog open={adding} onClose={() => setAdding(false)} title={t.screenings.add}>
         {adding && <ScreeningForm defaultDate={date} onDone={() => setAdding(false)} />}
       </Dialog>
     </section>

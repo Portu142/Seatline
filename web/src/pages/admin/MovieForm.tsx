@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
+import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
 import {
   AGE_RATINGS,
@@ -48,8 +49,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
       await queryClient.invalidateQueries({ queryKey: queryKeys.movies })
       onDone()
     },
-    onError: (error) =>
-      setServerError(error instanceof ApiError ? error.message : 'Could not reach the server. Is the API running?'),
+    onError: (error) => setServerError(error instanceof ApiError ? error.message : t.errors.network),
   })
 
   const onSubmit = (values: MovieFormValues) => {
@@ -69,7 +69,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
       <div>
         <label htmlFor={id('title')} className="text-sm font-medium">
-          Title
+          {t.movieForm.title}
         </label>
         <input
           id={id('title')}
@@ -85,7 +85,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
 
       <div>
         <label htmlFor={id('synopsis')} className="text-sm font-medium">
-          Synopsis
+          {t.movieForm.synopsis}
         </label>
         <textarea
           id={id('synopsis')}
@@ -102,7 +102,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
       <div className="grid grid-cols-2 gap-4">
         <div>
           <label htmlFor={id('durationMinutes')} className="text-sm font-medium">
-            Duration (minutes)
+            {t.movieForm.duration}
           </label>
           <input
             id={id('durationMinutes')}
@@ -119,7 +119,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
         </div>
         <div>
           <label htmlFor={id('ageRating')} className="text-sm font-medium">
-            Age rating
+            {t.movieForm.ageRating}
           </label>
           <select
             id={id('ageRating')}
@@ -140,7 +140,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
 
       <div>
         <label htmlFor={id('posterUrl')} className="text-sm font-medium">
-          Poster URL (optional)
+          {t.movieForm.posterUrl}
         </label>
         <input
           id={id('posterUrl')}
@@ -162,10 +162,10 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
 
       <div className="flex justify-end gap-3 pt-2">
         <button type="button" onClick={onDone} className="btn-secondary">
-          Cancel
+          {t.admin.cancel}
         </button>
         <button type="submit" disabled={save.isPending} className="btn-primary">
-          {save.isPending ? 'Saving…' : movie ? 'Save changes' : 'Add movie'}
+          {save.isPending ? t.admin.saving : movie ? t.movieForm.saveChanges : t.movies.add}
         </button>
       </div>
     </form>

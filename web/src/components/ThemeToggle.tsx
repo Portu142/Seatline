@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { flushSync } from 'react-dom'
+import { t } from '../i18n'
 
 type Theme = 'light' | 'dark'
 
@@ -31,7 +32,7 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={toggle}
-      aria-label={`Switch to ${next} mode`}
+      aria-label={next === 'dark' ? t.layout.switchToDark : t.layout.switchToLight}
       className="grid size-9 place-items-center rounded-full border-[1.5px] border-rule text-ink transition-colors hover:border-ink-soft"
     >
       {theme === 'dark' ? (
