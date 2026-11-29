@@ -1,0 +1,38 @@
+using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Data;
+using Seatline.Api.Reservations;
+
+namespace Seatline.Api.Payments;
+
+public static class OrderQueries
+{
+    /// <summary>One of the user's orders as the API shows it. Null when it does not exist or is someone else's.</summary>
+    public static async Task<OrderDto?> GetDtoAsync(AppDbContext db, Guid orderId, Guid userId, CancellationToken ct)
+    {
+        var order = await db.Orders.AsNoTracking()
+            .Where(o => o.Id == orderId && o.UserId == userId)
+            .Select(o => new
+            {
+                o.Id,
+                o.Status,
+                o.Amount,
+                o.RefundReason,
+                o.ScreeningId,
+                Seats = o.Seats.OrderBy(s => s.Row).ThenBy(s => s.Number)
+                    .Select(s => new SeatRefDto(s.SeatId, s.Row, s.Number)).ToList(),
+            })
+            .FirstOrDefaultAsync(ct);
+        if (order is null)
+        {
+            return null;
+        }
+
+        var screening = await db.Screenings.AsNoTracking()
+            .Where(s => s.Id == order.ScreeningId)
+            .Select(s => new OrderScreeningDto(s.Id, s.Movie.Title, s.StartsAt, s.EndsAt))
+            .SingleAsync(ct);
+
+        return new OrderDto(
+            order.Id, order.Status.ToString(), order.Amount, "EUR", screening, order.Seats, order.RefundReason);
+    }
+}

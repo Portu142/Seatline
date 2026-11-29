@@ -1,17 +1,53 @@
-import { SeatGridPreview } from '../components/SeatGridPreview'
+import { useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router'
+import { PosterPlaceholder } from '../components/PosterPlaceholder'
 import { t } from '../i18n'
+import { catalogApi, queryKeys, type Movie } from '../lib/catalog'
+import { formatDay, formatTime, localDate, nextDays } from '../lib/dates'
+import { purchaseApi, type PublicScreening } from '../lib/purchase'
 
-const legend = [
-  { label: t.home.free, swatch: 'border-ink-soft' },
-  { label: t.home.yours, swatch: 'border-ticket bg-ticket' },
-  {
-    label: t.home.held,
-    swatch: 'border-ink-soft bg-[repeating-linear-gradient(135deg,var(--ink-soft)_0_1.5px,transparent_1.5px_4px)]',
-  },
-  { label: t.home.sold, swatch: 'border-sold bg-sold' },
-]
+interface BillboardEntry {
+  movieId: string
+  title: string
+  movie: Movie | undefined
+  screenings: PublicScreening[]
+}
+
+/** Screenings of one local day grouped by movie, in order of each movie's first start time. */
+function entriesFor(day: string, screenings: PublicScreening[], movies: Movie[]): BillboardEntry[] {
+  const byId = new Map(movies.map((movie) => [movie.id, movie]))
+  const entries = new Map<string, BillboardEntry>()
+  for (const screening of screenings) {
+    if (screening.status !== 'Scheduled' || localDate(screening.startsAt) !== day) continue
+    let entry = entries.get(screening.movieId)
+    if (!entry) {
+      entry = {
+        movieId: screening.movieId,
+        title: screening.movieTitle,
+        movie: byId.get(screening.movieId),
+        screenings: [],
+      }
+      entries.set(screening.movieId, entry)
+    }
+    entry.screenings.push(screening)
+  }
+  for (const entry of entries.values()) entry.screenings.sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+  return [...entries.values()]
+}
 
 export function HomePage() {
+  const [days] = useState(() => nextDays(7))
+  const [day, setDay] = useState(days[0])
+
+  const screenings = useQuery({ queryKey: queryKeys.screenings, queryFn: purchaseApi.screenings })
+  const movies = useQuery({ queryKey: queryKeys.movies, queryFn: catalogApi.movies })
+
+  const entries = useMemo(
+    () => (screenings.data ? entriesFor(day, screenings.data, movies.data ?? []) : []),
+    [day, screenings.data, movies.data],
+  )
+
   return (
     <div className="py-12 sm:py-16">
       <section aria-labelledby="hero-title" className="max-w-3xl">
@@ -21,23 +57,88 @@ export function HomePage() {
         <p className="mt-6 max-w-xl text-lg text-ink-soft">{t.home.lede}</p>
       </section>
 
-      <section aria-label={t.home.hall} className="mx-auto mt-16 max-w-3xl">
-        <SeatGridPreview />
-        <ul
-          className="mt-6 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-ink-soft"
-          aria-label={t.home.key}
-        >
-          {legend.map((item) => (
-            <li key={item.label} className="flex items-center gap-2">
-              <span
-                aria-hidden="true"
-                className={`block h-[15px] w-4 rounded-t-[7px] rounded-b-[3px] border-[1.5px] ${item.swatch}`}
-              />
-              {item.label}
-            </li>
+      <section aria-labelledby="billboard-title" className="mt-14 sm:mt-20">
+        <h2 id="billboard-title" className="font-display text-4xl">
+          {t.billboard.title}
+        </h2>
+
+        <div role="group" aria-label={t.billboard.chooseDay} className="mt-4 flex gap-2 overflow-x-auto pb-2">
+          {days.map((d) => (
+            <button
+              key={d}
+              type="button"
+              aria-pressed={d === day}
+              onClick={() => setDay(d)}
+              className={`rounded px-3.5 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-200 ${
+                d === day ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink'
+              }`}
+            >
+              {formatDay(d)}
+            </button>
           ))}
-        </ul>
-        <p className="mt-4 text-center text-sm text-ink-soft">{t.home.comingSoon}</p>
+        </div>
+
+        {screenings.isPending && (
+          <p role="status" className="mt-6 text-ink-soft">
+            {t.billboard.loading}
+          </p>
+        )}
+        {screenings.isError && (
+          <p role="alert" className="mt-6 alert">
+            {t.billboard.loadError(screenings.error.message)}
+          </p>
+        )}
+        {screenings.data && entries.length === 0 && <p className="mt-6 text-ink-soft">{t.billboard.empty}</p>}
+        {entries.length > 0 && (
+          <ul aria-label={t.billboard.caption(formatDay(day))} className="mt-4 border-t border-rule">
+            {entries.map((entry, i) => (
+              <li
+                key={entry.movieId}
+                className="flex animate-[row-in_500ms_var(--ease-out)_both] gap-4 border-b border-rule py-5 sm:gap-6"
+                style={{ animationDelay: `${i * 60}ms` }}
+              >
+                {entry.movie?.posterUrl ? (
+                  <img
+                    src={entry.movie.posterUrl}
+                    alt=""
+                    loading="lazy"
+                    className="h-30 w-20 shrink-0 rounded-sm object-cover sm:h-36 sm:w-24"
+                  />
+                ) : (
+                  <PosterPlaceholder title={entry.title} className="h-30 w-20 shrink-0 sm:h-36 sm:w-24" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-display text-3xl break-words">{entry.title}</h3>
+                  {entry.movie && (
+                    <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-soft">
+                      <span>{t.billboard.minutes(entry.movie.durationMinutes)}</span>
+                      <span
+                        className="rounded-sm border border-ink-soft px-1.5 py-px text-xs font-semibold"
+                        title={t.billboard.ageRatingLabel(entry.movie.ageRating)}
+                      >
+                        <span aria-hidden="true">{t.billboard.ageRating(entry.movie.ageRating)}</span>
+                        <span className="sr-only">{t.billboard.ageRatingLabel(entry.movie.ageRating)}</span>
+                      </span>
+                    </p>
+                  )}
+                  <ul aria-label={t.billboard.times(entry.title)} className="mt-4 flex flex-wrap gap-2">
+                    {entry.screenings.map((screening) => (
+                      <li key={screening.id}>
+                        <Link
+                          to={`/screenings/${screening.id}`}
+                          aria-label={t.billboard.timeLabel(entry.title, formatTime(screening.startsAt))}
+                          className="btn-secondary inline-block px-3 py-1.5 font-display text-xl"
+                        >
+                          {formatTime(screening.startsAt)}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   )

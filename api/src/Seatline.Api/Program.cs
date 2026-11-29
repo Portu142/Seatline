@@ -6,13 +6,16 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Controllers;
 using Seatline.Api.Data;
 using Seatline.Api.OpenApi;
+using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -26,9 +29,15 @@ services.AddControllers();
 services.AddOpenApi(options => options.AddDocumentTransformer<BearerSecuritySchemeTransformer>());
 
 // --- Database -------------------------------------------------------------------------------
+// A taken seat is detected by the unique index, so a failed command is an expected outcome there (the service
+// maps it to 409). EF would log it as an error twice: "Failed executing DbCommand" (downgraded to Debug here) and
+// "An exception occurred while saving changes" (category Microsoft.EntityFrameworkCore.Update, off in
+// appsettings.json). Unexpected failures still surface: the exception handler logs every unhandled exception.
 services.AddDbContext<AppDbContext>((sp, options) =>
-    options.UseNpgsql(ConnectionStrings.Normalize(
-        sp.GetRequiredService<IConfiguration>().GetConnectionString("Default"))));
+    options
+        .UseNpgsql(ConnectionStrings.Normalize(
+            sp.GetRequiredService<IConfiguration>().GetConnectionString("Default")))
+        .ConfigureWarnings(warnings => warnings.Log((RelationalEventId.CommandError, LogLevel.Debug))));
 
 // --- Identity ---------------------------------------------------------------------------------
 services
@@ -73,6 +82,8 @@ services.AddAuthorizationBuilder()
 
 services.AddScoped<TokenService>();
 services.AddScoped<SeatReservationService>();
+services.AddSignalR();
+services.AddSingleton<ISeatChangeNotifier, SignalRSeatChangeNotifier>();
 services.AddHostedService<ExpiredHoldsSweeper>();
 
 // --- Cinema options ---------------------------------------------------------------------------
@@ -85,6 +96,21 @@ services.AddOptions<ScreeningOptions>()
     .BindConfiguration(ScreeningOptions.SectionName)
     .ValidateDataAnnotations()
     .ValidateOnStart();
+
+// --- Payments ---------------------------------------------------------------------------------
+services.AddPayments();
+services.AddScoped<CheckoutService>();
+services.AddScoped<PaymentEventHandler>();
+services.AddScoped<OrderLifecycle>();
+
+// The simulated payment endpoints exist only while the simulated gateway is active, the Stripe webhook only while
+// Stripe is. Decided from the built configuration (MVC options are resolved after Build), so test overrides of
+// Stripe:SecretKey are honoured.
+services.AddOptions<Microsoft.AspNetCore.Mvc.MvcOptions>().Configure<IConfiguration>((mvc, config) =>
+    mvc.Conventions.Add(PaymentServiceCollectionExtensions.IsSimulated(config)
+        ? (Microsoft.AspNetCore.Mvc.ApplicationModels.IApplicationModelConvention)
+            new RemoveControllerConvention<StripeWebhookController>()
+        : new RemoveControllerConvention<SimulatedPaymentsController>()));
 
 // --- Rate limiting (login / register / refresh per IP; holds per user) ------------------------
 services.AddRateLimiter(options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);
@@ -118,7 +144,7 @@ services.AddCors();
 services.AddOptions<Microsoft.AspNetCore.Cors.Infrastructure.CorsOptions>().Configure<IConfiguration>((options, config) =>
 {
     var origins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-    options.AddDefaultPolicy(policy => policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod());
+    options.AddDefaultPolicy(policy => policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials());
 });
 
 // --- Health -----------------------------------------------------------------------------------
@@ -168,6 +194,12 @@ app.MapHealthChecks("/health", new HealthCheckOptions
     },
 });
 app.MapControllers();
+app.MapHub<SeatsHub>(SeatsHub.Route);
+
+app.Logger.LogInformation(
+    PaymentServiceCollectionExtensions.IsSimulated(app.Configuration)
+        ? "Payments: simulated gateway"
+        : "Payments: Stripe (test mode)");
 
 await DatabaseInitializer.InitializeAsync(app.Services);
 

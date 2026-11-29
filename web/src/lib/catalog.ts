@@ -95,6 +95,11 @@ export const queryKeys = {
   movies: ['movies'] as const,
   adminScreenings: (date: string) => ['admin-screenings', date] as const,
   auditoriums: ['auditoriums'] as const,
+  screenings: ['screenings'] as const,
+  screening: (id: string) => ['screening', id] as const,
+  seatMap: (id: string) => ['seat-map', id] as const,
+  myHold: (id: string) => ['my-hold', id] as const,
+  order: (id: string) => ['order', id] as const,
 }
 
 const json = (method: string, body?: unknown): RequestInit => ({

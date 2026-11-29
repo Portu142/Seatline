@@ -1,0 +1,140 @@
+using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Data;
+using Seatline.Api.Reservations;
+
+namespace Seatline.Api.Payments;
+
+/// <summary>
+/// Closes payment pages whose seats are no longer held (hold released, replaced, expired, swept or converted by a
+/// late payment; screening cancelled) and finishes refunds left half-done. Best effort: no method throws (except on
+/// cancellation); every failure is logged and the sweeper retries on its next tick, because a Pending order with no
+/// live hold, or a Refunding order, is found again there.
+/// </summary>
+/// <remarks>
+/// This class takes no lock itself. It only reads candidates, asks the gateway to close each page (a network call,
+/// so never under an order lock) and hands the state change to <see cref="PaymentEventHandler"/>, which locks the
+/// order row and re-checks that it is still Pending. Callers must invoke it only after their reservation change has
+/// committed (never while holding a reservation lock): see the lock-order remarks of <see cref="PaymentEventHandler"/>.
+/// <para>
+/// The sweep skips an order whose hold was sold to that same order (see <see cref="ExpirePendingOfExpiredHoldsAsync"/>).
+/// If any path still reaches an order whose Paid decision is in progress (e.g. a screening cancel), it is harmless:
+/// a completed provider session answers AlreadyCompleted and is left alone, and otherwise
+/// <see cref="PaymentEventHandler.HandleExpiredAsync"/> waits for the decision's order lock and then sees it is no
+/// longer Pending. A payment that completes on an order closed here is still honoured or refunded by the Paid event.
+/// </para>
+/// </remarks>
+public sealed class OrderLifecycle(
+    AppDbContext db,
+    IServiceScopeFactory scopes,
+    IPaymentGateway gateway,
+    TimeProvider clock,
+    ILogger<OrderLifecycle> logger)
+{
+    /// <summary>Closes the pending order of a hold that was just released or replaced.</summary>
+    public async Task ExpirePendingForHoldAsync(Guid holdId, CancellationToken ct) =>
+        await ExpireAllAsync(PendingOrders().Where(o => o.HoldId == holdId), ct);
+
+    /// <summary>Closes every pending order of a screening that was just cancelled.</summary>
+    public async Task ExpirePendingForScreeningAsync(Guid screeningId, CancellationToken ct) =>
+        await ExpireAllAsync(PendingOrders().Where(o => o.ScreeningId == screeningId), ct);
+
+    /// <summary>
+    /// Closes every pending order whose hold has no live Held row left: expired, swept, released, replaced, or
+    /// converted by a late payment of the same customer (<see cref="SeatReservationService.SellDirectAsync"/>).
+    /// A hold with Sold rows is skipped unless another order of it is Paid: those rows are this order's own sale
+    /// (its Paid decision is in progress, or died before marking the order), which the Paid event settles.
+    /// </summary>
+    public async Task ExpirePendingOfExpiredHoldsAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        await ExpireAllAsync(
+            PendingOrders().Where(o =>
+                !db.SeatReservations.Any(r =>
+                    r.HoldId == o.HoldId && r.Status == ReservationStatus.Held && r.ExpiresAt > now)
+                && (!db.SeatReservations.Any(r => r.HoldId == o.HoldId && r.Status == ReservationStatus.Sold)
+                    || db.Orders.Any(p => p.HoldId == o.HoldId && p.Id != o.Id && p.Status == OrderStatus.Paid))),
+            ct);
+    }
+
+    /// <summary>Completes the refund of every order left in <see cref="OrderStatus.Refunding"/>.</summary>
+    public async Task ResumeRefundsAsync(CancellationToken ct)
+    {
+        List<Guid> orderIds;
+        try
+        {
+            orderIds = await db.Orders.AsNoTracking()
+                .Where(o => o.Status == OrderStatus.Refunding)
+                .OrderBy(o => o.CreatedAt)
+                .Select(o => o.Id)
+                .ToListAsync(ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(e, "Finding the refunds to resume failed; retrying on the next sweep.");
+            return;
+        }
+
+        foreach (var orderId in orderIds)
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>().ResumeRefundAsync(orderId, ct);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                logger.LogError(e, "Resuming the refund of order {OrderId} failed; retrying on the next sweep.", orderId);
+            }
+        }
+    }
+
+    private IQueryable<Order> PendingOrders() =>
+        db.Orders.AsNoTracking().Where(o => o.Status == OrderStatus.Pending);
+
+    private async Task ExpireAllAsync(IQueryable<Order> candidates, CancellationToken ct)
+    {
+        List<(Guid Id, string? ProviderSessionId)> orders;
+        try
+        {
+            orders = [.. (await candidates
+                    .OrderBy(o => o.CreatedAt)
+                    .Select(o => new { o.Id, o.ProviderSessionId })
+                    .ToListAsync(ct))
+                .Select(o => (o.Id, o.ProviderSessionId))];
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(e, "Finding the payment pages to close failed; retrying on the next sweep.");
+            return;
+        }
+
+        foreach (var order in orders)
+        {
+            try
+            {
+                await ExpireOneAsync(order.Id, order.ProviderSessionId, ct);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                logger.LogError(e, "Closing the payment page of order {OrderId} failed; retrying on the next sweep.", order.Id);
+            }
+        }
+    }
+
+    private async Task ExpireOneAsync(Guid orderId, string? sessionId, CancellationToken ct)
+    {
+        // No session yet: checkout is still creating the page (or died doing so). Marking the order Expired is enough:
+        // checkout only stores a page on a Pending order and closes the page itself otherwise.
+        if (sessionId is not null
+            && await gateway.ExpireAsync(sessionId, ct) == ExpireOutcome.AlreadyCompleted)
+        {
+            // The customer paid: the Paid event is on its way and decides the order.
+            logger.LogInformation(
+                "Payment page of order {OrderId} already completed; leaving the order to its Paid event.", orderId);
+            return;
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>().HandleExpiredAsync(orderId, ct);
+    }
+}

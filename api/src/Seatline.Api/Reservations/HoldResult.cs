@@ -7,7 +7,8 @@ public abstract record HoldResult
     {
     }
 
-    public sealed record Success(HoldDto Hold) : HoldResult;
+    /// <param name="ReplacedHoldIds">The caller's previous holds on the screening that this hold replaced.</param>
+    public sealed record Success(HoldDto Hold, IReadOnlyList<Guid> ReplacedHoldIds) : HoldResult;
 
     public sealed record NotFound : HoldResult;
 

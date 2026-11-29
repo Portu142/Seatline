@@ -1,9 +1,16 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Seatline.Api.Catalog;
+using Seatline.Api.Data;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
 
@@ -40,10 +47,45 @@ public sealed class HoldTests(SeatlineApiFactory factory)
 
     private static SeatStateDto Seat(SeatMapDto map, string label) => map.Seats.Single(s => s.Id == S(label));
 
-    private async Task<bool> ConfirmAsync(Guid holdId)
+    private async Task<ConfirmOutcome> ConfirmAsync(Guid holdId)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<SeatReservationService>().ConfirmHoldAsync(holdId, Ct);
+    }
+
+    /// <summary>A test host whose seat changes are recorded instead of broadcast.</summary>
+    private WebApplicationFactory<Program> WithNotifier(ISeatChangeNotifier notifier) =>
+        factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ISeatChangeNotifier>();
+            services.AddSingleton(notifier);
+        }));
+
+    private static HttpClient ClientOf(WebApplicationFactory<Program> host, HttpClient signedIn)
+    {
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = signedIn.DefaultRequestHeaders.Authorization;
+        return client;
+    }
+
+    private sealed class RecordingNotifier : ISeatChangeNotifier
+    {
+        private readonly ConcurrentQueue<(Guid ScreeningId, IReadOnlyList<SeatStateChange> Changes)> _calls = new();
+
+        public IReadOnlyList<IReadOnlyList<SeatStateChange>> CallsFor(Guid screeningId) =>
+            [.. _calls.Where(c => c.ScreeningId == screeningId).Select(c => c.Changes)];
+
+        public Task NotifyAsync(Guid screeningId, IReadOnlyList<SeatStateChange> changes, CancellationToken ct)
+        {
+            _calls.Enqueue((screeningId, changes));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FailingNotifier : ISeatChangeNotifier
+    {
+        public Task NotifyAsync(Guid screeningId, IReadOnlyList<SeatStateChange> changes, CancellationToken ct) =>
+            throw new InvalidOperationException("Broadcast is down.");
     }
 
     private Task ExpireAsync(Guid holdId) => factory.WithDbAsync(db => db.SeatReservations
@@ -259,7 +301,7 @@ public sealed class HoldTests(SeatlineApiFactory factory)
         var left = await factory.WithDbAsync(db =>
             db.SeatReservations.CountAsync(r => r.HoldId == expired.HoldId, Ct));
         Assert.Equal(0, left);
-        Assert.False(await ConfirmAsync(expired.HoldId));
+        Assert.Equal(ConfirmOutcome.Gone, await ConfirmAsync(expired.HoldId));
         var map = await MapAsync(users[1].Client, screening.Id);
         Assert.Equal("available", Seat(map, "G2").State);
         Assert.Equal(("held", true), (Seat(map, "G1").State, Seat(map, "G1").HeldByMe));
@@ -400,7 +442,7 @@ public sealed class HoldTests(SeatlineApiFactory factory)
         var users = await TestUsers.CreateCustomersAsync(factory, 2);
         var hold = await HoldOkAsync(users[0].Client, screening.Id, "A11", "A12");
 
-        Assert.True(await ConfirmAsync(hold.HoldId));
+        Assert.Equal(ConfirmOutcome.Sold, await ConfirmAsync(hold.HoldId));
 
         var map = await MapAsync(users[0].Client, screening.Id);
         Assert.Equal(("sold", false), (Seat(map, "A11").State, Seat(map, "A11").HeldByMe));
@@ -414,7 +456,7 @@ public sealed class HoldTests(SeatlineApiFactory factory)
         Assert.Equal(HttpStatusCode.Conflict, byOther.StatusCode);
         await HoldOkAsync(users[0].Client, screening.Id, "A13");
         Assert.Equal("sold", Seat(await MapAsync(users[0].Client, screening.Id), "A12").State);
-        Assert.False(await ConfirmAsync(hold.HoldId));
+        Assert.Equal(ConfirmOutcome.AlreadySold, await ConfirmAsync(hold.HoldId));
     }
 
     [Fact]
@@ -425,12 +467,12 @@ public sealed class HoldTests(SeatlineApiFactory factory)
         var hold = await HoldOkAsync(users[0].Client, screening.Id, "A14", "A15");
         await ExpireAsync(hold.HoldId);
 
-        Assert.False(await ConfirmAsync(hold.HoldId));
+        Assert.Equal(ConfirmOutcome.Gone, await ConfirmAsync(hold.HoldId));
 
         var sold = await factory.WithDbAsync(db => db.SeatReservations.CountAsync(
             r => r.ScreeningId == screening.Id && r.Status == ReservationStatus.Sold, Ct));
         Assert.Equal(0, sold);
-        Assert.False(await ConfirmAsync(Guid.NewGuid()));
+        Assert.Equal(ConfirmOutcome.Gone, await ConfirmAsync(Guid.NewGuid()));
     }
 
     [Fact]
@@ -439,7 +481,7 @@ public sealed class HoldTests(SeatlineApiFactory factory)
         var screening = await NewScreeningAsync();
         var users = await TestUsers.CreateCustomersAsync(factory, 1);
         var hold = await HoldOkAsync(users[0].Client, screening.Id, "B2");
-        Assert.True(await ConfirmAsync(hold.HoldId));
+        Assert.Equal(ConfirmOutcome.Sold, await ConfirmAsync(hold.HoldId));
         using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
 
         var response = await admin.PostAsync($"/api/admin/screenings/{screening.Id}/cancel", null, Ct);
@@ -483,7 +525,7 @@ public sealed class HoldTests(SeatlineApiFactory factory)
             .Where(s => s.Id == screening.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
 
-        Assert.False(await ConfirmAsync(hold.HoldId));
+        Assert.Equal(ConfirmOutcome.Closed, await ConfirmAsync(hold.HoldId));
 
         var sold = await factory.WithDbAsync(db => db.SeatReservations.CountAsync(
             r => r.ScreeningId == screening.Id && r.Status == ReservationStatus.Sold, Ct));
@@ -525,6 +567,198 @@ public sealed class HoldTests(SeatlineApiFactory factory)
                 db.SeatReservations.CountAsync(r => r.ScreeningId == screening.Id, Ct));
             Assert.Equal(0, left);
         }
+    }
+
+    [Fact]
+    public async Task Confirming_the_same_hold_twice_returns_AlreadySold()
+    {
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        var hold = await HoldOkAsync(users[0].Client, screening.Id, "C10", "C11");
+
+        Assert.Equal(ConfirmOutcome.Sold, await ConfirmAsync(hold.HoldId));
+        Assert.Equal(ConfirmOutcome.AlreadySold, await ConfirmAsync(hold.HoldId));
+
+        var rows = await factory.WithDbAsync(db =>
+            db.SeatReservations.Where(r => r.ScreeningId == screening.Id).ToListAsync(Ct));
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.Equal((hold.HoldId, ReservationStatus.Sold), (r.HoldId, r.Status)));
+    }
+
+    [Fact]
+    public async Task Confirming_an_expired_hold_returns_Gone()
+    {
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        var hold = await HoldOkAsync(users[0].Client, screening.Id, "C12", "C13");
+        var later = new FakeTimeProvider(hold.ExpiresAt.AddSeconds(1));
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var service = ActivatorUtilities.CreateInstance<SeatReservationService>(scope.ServiceProvider, later);
+
+        Assert.Equal(ConfirmOutcome.Gone, await service.ConfirmHoldAsync(hold.HoldId, Ct));
+        var sold = await factory.WithDbAsync(db => db.SeatReservations.CountAsync(
+            r => r.ScreeningId == screening.Id && r.Status == ReservationStatus.Sold, Ct));
+        Assert.Equal(0, sold);
+    }
+
+    [Fact]
+    public async Task Confirming_a_hold_of_a_cancelled_screening_returns_Closed()
+    {
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        var hold = await HoldOkAsync(users[0].Client, screening.Id, "C14");
+        await factory.WithDbAsync(db => db.Screenings
+            .Where(s => s.Id == screening.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
+
+        Assert.Equal(ConfirmOutcome.Closed, await ConfirmAsync(hold.HoldId));
+
+        var status = await factory.WithDbAsync(db => db.SeatReservations
+            .Where(r => r.HoldId == hold.HoldId)
+            .Select(r => r.Status)
+            .SingleAsync(Ct));
+        Assert.Equal(ReservationStatus.Held, status);
+    }
+
+    [Fact]
+    public async Task A_taken_seat_409_does_not_log_an_EF_error()
+    {
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 2);
+        await HoldOkAsync(users[0].Client, screening.Id, "C15");
+        var before = factory.Logs.Entries.Count;
+
+        var response = await PostHoldAsync(users[1].Client, screening.Id, Hold("C15"));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var efErrors = factory.Logs.Entries.Skip(before)
+            .Where(e => e.Category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)
+                && e.Level >= LogLevel.Error)
+            .ToList();
+        Assert.Empty(efErrors);
+    }
+
+    [Fact]
+    public async Task Hold_release_and_confirm_notify_the_changed_seats()
+    {
+        var notifier = new RecordingNotifier();
+        await using var host = WithNotifier(notifier);
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var me = ClientOf(host, users[0].Client);
+
+        var first = await HoldOkAsync(me, screening.Id, "A1");
+        Assert.Equal(HttpStatusCode.NoContent, (await me.DeleteAsync($"/api/holds/{first.HoldId}", Ct)).StatusCode);
+        await HoldOkAsync(me, screening.Id, "A2", "A3");
+        var replaced = await HoldOkAsync(me, screening.Id, "A3", "A4");
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Equal(
+                ConfirmOutcome.Sold,
+                await scope.ServiceProvider.GetRequiredService<SeatReservationService>().ConfirmHoldAsync(replaced.HoldId, Ct));
+        }
+
+        static SeatStateChange C(string label, string state) => new(S(label), state);
+        IReadOnlyList<SeatStateChange>[] expected =
+        [
+            [C("A1", SeatStates.Held)],
+            [C("A1", SeatStates.Available)],
+            [C("A2", SeatStates.Held), C("A3", SeatStates.Held)],
+            [C("A4", SeatStates.Held), C("A2", SeatStates.Available)],
+            [C("A3", SeatStates.Sold), C("A4", SeatStates.Sold)],
+        ];
+        var calls = notifier.CallsFor(screening.Id);
+        Assert.Equal(expected.Length, calls.Count);
+        for (var i = 0; i < expected.Length; i++)
+        {
+            Assert.Equal(expected[i].OrderBy(c => c.Id), calls[i].OrderBy(c => c.Id));
+        }
+    }
+
+    [Fact]
+    public async Task Seats_of_an_expired_hold_cleared_by_someone_else_are_not_reported_as_freed()
+    {
+        // A's expired hold covers I1 and I2. B asks for I1 and reads that hold before taking its seat locks.
+        // While B waits for the I2 lock, someone else clears A's hold and C takes I2. B must not then broadcast
+        // I2 as available: only rows its own deletes removed count as freed.
+        var notifier = new RecordingNotifier();
+        await using var host = WithNotifier(notifier);
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 3);
+        var now = DateTimeOffset.UtcNow;
+        var expiredHoldId = Guid.NewGuid();
+        SeatReservation Row(int user, Guid holdId, string label, DateTimeOffset expiresAt) => new()
+        {
+            Id = Guid.NewGuid(),
+            ScreeningId = screening.Id,
+            SeatId = S(label),
+            UserId = users[user].UserId,
+            HoldId = holdId,
+            Status = ReservationStatus.Held,
+            ExpiresAt = expiresAt,
+            CreatedAt = now.AddMinutes(-11),
+        };
+        await factory.WithDbAsync(async db =>
+        {
+            db.SeatReservations.AddRange(
+                Row(0, expiredHoldId, "I1", now.AddMinutes(-1)), Row(0, expiredHoldId, "I2", now.AddMinutes(-1)));
+            await db.SaveChangesAsync(Ct);
+        });
+
+        await using var blockerScope = factory.Services.CreateAsyncScope();
+        var blocker = blockerScope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var blockerTransaction = await blocker.Database.BeginTransactionAsync(Ct);
+        await AdvisoryLocks.AcquireAsync(blocker, AdvisoryLocks.Seat(screening.Id, S("I2")), Ct);
+
+        using var b = ClientOf(host, users[1].Client);
+        var holdByB = PostHoldAsync(b, screening.Id, Hold("I1"));
+        await WaitForAdvisoryLockWaiterAsync();
+
+        await blocker.SeatReservations.Where(r => r.HoldId == expiredHoldId).ExecuteDeleteAsync(Ct);
+        blocker.SeatReservations.Add(Row(2, Guid.NewGuid(), "I2", now.AddMinutes(10)));
+        await blocker.SaveChangesAsync(Ct);
+        await blockerTransaction.CommitAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.Created, (await holdByB).StatusCode);
+        var calls = notifier.CallsFor(screening.Id);
+        Assert.Equal([new SeatStateChange(S("I1"), SeatStates.Held)], Assert.Single(calls));
+    }
+
+    private async Task WaitForAdvisoryLockWaiterAsync()
+    {
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            var waiting = await factory.WithDbAsync(db => db.Database
+                .SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                .SingleAsync(Ct));
+            if (waiting > 0)
+            {
+                return;
+            }
+
+            await Task.Delay(25, Ct);
+        }
+
+        throw new TimeoutException("The hold never waited for the seat lock.");
+    }
+
+    [Fact]
+    public async Task A_failing_notifier_does_not_fail_the_request()
+    {
+        await using var host = WithNotifier(new FailingNotifier());
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var me = ClientOf(host, users[0].Client);
+
+        var first = await HoldOkAsync(me, screening.Id, "A5");
+        Assert.Equal(HttpStatusCode.NoContent, (await me.DeleteAsync($"/api/holds/{first.HoldId}", Ct)).StatusCode);
+        var second = await HoldOkAsync(me, screening.Id, "A6");
+        await using var scope = host.Services.CreateAsyncScope();
+
+        Assert.Equal(
+            ConfirmOutcome.Sold,
+            await scope.ServiceProvider.GetRequiredService<SeatReservationService>().ConfirmHoldAsync(second.HoldId, Ct));
     }
 
     [Fact]

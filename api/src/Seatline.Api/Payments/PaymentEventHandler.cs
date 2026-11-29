@@ -1,0 +1,236 @@
+using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Data;
+using Seatline.Api.Reservations;
+
+namespace Seatline.Api.Payments;
+
+/// <summary>
+/// The single place where an order changes state after the payment provider reports on it (Stripe webhook or the
+/// simulated endpoints). Every transition runs in a transaction that holds the order row FOR UPDATE, and a transition
+/// from a final state is a no-op, so repeated or concurrent deliveries of an event are harmless. No network call is
+/// made while the order row is locked.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Lock order of a Paid decision (the same on every path):
+///   1. the order row, FOR UPDATE (this handler's connection);
+///   2. the hold-payment advisory lock of the order's hold (same connection), which serializes the decisions of all
+///      orders of one hold;
+///   3. on a second connection, through <see cref="SeatReservationService"/>, the block-2 reservation locks:
+///      (user, screening) lock, seat locks ascending, the screening row FOR SHARE, then the rows.
+/// The reservation work runs on its own connection (its own scope and DbContext) and commits on its own, while 1-2
+/// stay held. PostgreSQL cannot see that wait, so nothing may ever take an order row lock while holding a reservation
+/// lock: paths that change holds and then close orders (release, replace, sweep, cancel) must commit the hold change
+/// first and lock the order afterwards, never inside the same transaction.
+/// </para>
+/// <para>
+/// Because the sale commits before the order does, a crash in between leaves sold seats on a Pending or Expired order.
+/// The next delivery repairs it: <see cref="SeatReservationService.ConfirmHoldAsync"/> then reports AlreadySold, which
+/// counts as this order's own sale unless another order of the same hold is already Paid.
+/// </para>
+/// <para>
+/// Refunds are two-phase: commit Refunding with the reason, call the gateway with the idempotency key
+/// <c>refund-{orderId}</c> outside the lock, then commit Refunded. A failure in between leaves Refunding, which the
+/// next Paid delivery or <see cref="ResumeRefundAsync"/> completes; the key makes the repeat safe.
+/// </para>
+/// </remarks>
+public sealed class PaymentEventHandler(
+    AppDbContext db,
+    IServiceScopeFactory scopes,
+    IPaymentGateway gateway,
+    TimeProvider clock,
+    ILogger<PaymentEventHandler> logger)
+{
+    public static string RefundKey(Guid orderId) => $"refund-{orderId}";
+
+    /// <summary>
+    /// The provider took the money for this order. Sells its seats if they can still be had, otherwise refunds it.
+    /// Returns the order's status afterwards; an unknown order answers <see cref="OrderStatus.Expired"/> and changes
+    /// nothing (the caller still acknowledges the event). <see cref="OrderStatus.Refunding"/> means the refund call
+    /// failed and must be retried (a later delivery or <see cref="ResumeRefundAsync"/> does it).
+    /// </summary>
+    public async Task<OrderStatus> HandlePaidAsync(Guid orderId, string paymentId, CancellationToken ct)
+    {
+        var status = await DecidePaidAsync(orderId, paymentId, ct);
+        return status == OrderStatus.Refunding ? await CompleteRefundAsync(orderId, ct) : status;
+    }
+
+    /// <summary>The payment page closed without a payment: Pending becomes Expired. The hold is left alone.</summary>
+    public async Task HandleExpiredAsync(Guid orderId, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var order = await LockOrderAsync(orderId, ct);
+        if (order is null)
+        {
+            logger.LogWarning("Expired event for unknown order {OrderId}; ignored.", orderId);
+            return;
+        }
+
+        if (order.Status == OrderStatus.Pending)
+        {
+            order.Status = OrderStatus.Expired;
+            order.ClosedAt = clock.GetUtcNow();
+            await db.SaveChangesAsync(ct);
+            logger.LogInformation("Order {OrderId} expired.", orderId);
+        }
+
+        await transaction.CommitAsync(ct);
+    }
+
+    /// <summary>Completes the refund of a <see cref="OrderStatus.Refunding"/> order; any other order is left as is.</summary>
+    public async Task ResumeRefundAsync(Guid orderId, CancellationToken ct) => await CompleteRefundAsync(orderId, ct);
+
+    /// <summary>The locked decision of a Paid event (the spec's "Payment events → Paid").</summary>
+    private async Task<OrderStatus> DecidePaidAsync(Guid orderId, string paymentId, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+        // Lock order step 1.
+        var order = await LockOrderAsync(orderId, ct);
+        if (order is null)
+        {
+            logger.LogWarning("Paid event (payment {PaymentId}) for unknown order {OrderId}; ignored.", paymentId, orderId);
+            return OrderStatus.Expired;
+        }
+
+        if (order.Status is OrderStatus.Paid or OrderStatus.Refunded or OrderStatus.Refunding)
+        {
+            // A repeat. Refunding is returned so the caller resumes the refund (outside this lock).
+            await transaction.CommitAsync(ct);
+            return order.Status;
+        }
+
+        // Pending or Expired: a payment that completed while the page was being closed is still honoured or refunded.
+        // Lock order step 2: decisions of every order of this hold queue here, so "is another order of this hold
+        // Paid?" below cannot race a sibling that sold the hold but has not committed Paid yet.
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldPayment(order.HoldId), ct);
+        var seatIds = await db.OrderSeats.AsNoTracking()
+            .Where(s => s.OrderId == orderId)
+            .Select(s => s.SeatId)
+            .ToListAsync(ct);
+
+        // Lock order step 3, on a connection of its own (see remarks).
+        // From the sale onwards the caller's token is no longer honoured: once the child connection has committed the
+        // sale, a client disconnect must not leave the order Pending with its seats Sold (nothing would repair that
+        // with the simulated gateway, and the sweeper skips holds with Sold rows).
+        var uncancellable = CancellationToken.None;
+        string? refundReason;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            var reservations = scope.ServiceProvider.GetRequiredService<SeatReservationService>();
+            var confirmed = await reservations.ConfirmHoldAsync(order.HoldId, uncancellable);
+            refundReason = confirmed switch
+            {
+                ConfirmOutcome.Sold => null,
+                ConfirmOutcome.AlreadySold => await AnotherPaidOrderOfHoldAsync(order, uncancellable)
+                    ? RefundReasons.DuplicatePayment
+                    : null, // our own sale, committed by an earlier delivery that died before marking the order
+                _ => await reservations.SellDirectAsync(
+                        order.ScreeningId, order.UserId, order.HoldId, seatIds, uncancellable) switch
+                {
+                    DirectSaleOutcome.Sold => null,
+                    DirectSaleOutcome.SeatsTaken => RefundReasons.SeatsTaken,
+                    DirectSaleOutcome.ScreeningCancelled => RefundReasons.ScreeningCancelled,
+                    DirectSaleOutcome.ScreeningStarted => RefundReasons.ScreeningStarted,
+                    var other => throw new InvalidOperationException($"Unexpected direct sale outcome {other}."),
+                },
+            };
+        }
+
+        order.ProviderPaymentId = paymentId;
+        if (refundReason is null)
+        {
+            order.Status = OrderStatus.Paid;
+            order.PaidAt = clock.GetUtcNow();
+        }
+        else
+        {
+            order.Status = OrderStatus.Refunding;
+            order.RefundReason = refundReason;
+        }
+
+        await db.SaveChangesAsync(uncancellable);
+        await transaction.CommitAsync(uncancellable);
+
+        if (refundReason is null)
+        {
+            logger.LogInformation("Order {OrderId} paid (payment {PaymentId}).", orderId, paymentId);
+        }
+        else
+        {
+            logger.LogWarning(
+                "Order {OrderId} was paid (payment {PaymentId}) but its seats cannot be sold ({Reason}); refunding.",
+                orderId, paymentId, refundReason);
+        }
+
+        return order.Status;
+    }
+
+    /// <summary>Steps 2-3 of a refund: the gateway call outside any lock, then Refunded under the order lock.</summary>
+    private async Task<OrderStatus> CompleteRefundAsync(Guid orderId, CancellationToken ct)
+    {
+        var order = await db.Orders.AsNoTracking()
+            .Where(o => o.Id == orderId)
+            .Select(o => new { o.Status, o.ProviderPaymentId })
+            .FirstOrDefaultAsync(ct);
+        if (order is null)
+        {
+            return OrderStatus.Expired;
+        }
+
+        if (order.Status != OrderStatus.Refunding)
+        {
+            return order.Status;
+        }
+
+        if (order.ProviderPaymentId is null)
+        {
+            logger.LogError("Order {OrderId} is Refunding without a payment id; cannot refund.", orderId);
+            return OrderStatus.Refunding;
+        }
+
+        try
+        {
+            await gateway.RefundAsync(order.ProviderPaymentId, RefundKey(orderId), ct);
+        }
+        catch (TransientPaymentException e)
+        {
+            logger.LogWarning(e, "Refunding order {OrderId} must wait; it stays Refunding and will be retried.", orderId);
+            return OrderStatus.Refunding;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            logger.LogError(e, "Refunding order {OrderId} failed; it stays Refunding and will be retried.", orderId);
+            return OrderStatus.Refunding;
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var locked = await LockOrderAsync(orderId, ct);
+        if (locked is null)
+        {
+            return OrderStatus.Expired;
+        }
+
+        if (locked.Status == OrderStatus.Refunding)
+        {
+            locked.Status = OrderStatus.Refunded;
+            locked.ClosedAt = clock.GetUtcNow();
+            await db.SaveChangesAsync(ct);
+            logger.LogInformation("Order {OrderId} refunded ({Reason}).", orderId, locked.RefundReason);
+        }
+
+        await transaction.CommitAsync(ct);
+        return locked.Status;
+    }
+
+    private async Task<bool> AnotherPaidOrderOfHoldAsync(Order order, CancellationToken ct) =>
+        await db.Orders.AnyAsync(
+            o => o.HoldId == order.HoldId && o.Id != order.Id && o.Status == OrderStatus.Paid, ct);
+
+    /// <summary>Reads the order row FOR UPDATE (tracked). Must run inside a transaction.</summary>
+    private async Task<Order?> LockOrderAsync(Guid orderId, CancellationToken ct) =>
+        (await db.Orders
+            .FromSql($"""SELECT * FROM "Orders" WHERE "Id" = {orderId} FOR UPDATE""")
+            .ToListAsync(ct))
+        .SingleOrDefault();
+}

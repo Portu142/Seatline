@@ -2,7 +2,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
 using Testcontainers.PostgreSql;
@@ -23,6 +25,9 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         .Build();
 
     private long _slot;
+
+    /// <summary>Every log entry written by the API (after the configured log level filters).</summary>
+    public LogCapture Logs { get; } = new();
 
     /// <summary>Connection string of the shared container (database "seatline_tests").</summary>
     public string ConnectionString => _postgres.GetConnectionString();
@@ -61,7 +66,15 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseSetting("Seed:DemoPassword", DemoPassword);
         builder.UseSetting("RateLimiting:AuthRequestsPerMinute", "10000");
         builder.UseSetting("RateLimiting:HoldRequestsPerMinute", "10000");
+
+        // Tests sweep explicitly (SweepOnceAsync); a background tick would race them for the same rows.
+        builder.UseSetting("Holds:SweepIntervalSeconds", "3600");
+        builder.ConfigureLogging(logging => logging.AddProvider(Logs));
     }
+
+    /// <summary>A derived host on the same database with extra service registrations (e.g. a fake payment gateway).</summary>
+    public WebApplicationFactory<Program> WithPayments(Action<IServiceCollection> configure) =>
+        WithWebHostBuilder(builder => builder.ConfigureTestServices(configure));
 
     public async Task<AuthResponse> LoginAsync(string email, string password = DemoPassword)
     {

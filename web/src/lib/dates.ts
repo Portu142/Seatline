@@ -33,3 +33,8 @@ export function localToUtcIso(date: string, time: string): string {
   const [hours, minutes] = time.split(':').map(Number)
   return new Date(year, month - 1, day, hours, minutes).toISOString()
 }
+
+/** The viewer's local yyyy-MM-dd for an ISO instant. */
+export function localDate(iso: string): string {
+  return toDateString(new Date(iso))
+}

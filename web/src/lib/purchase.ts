@@ -1,0 +1,90 @@
+import { apiFetch } from './api'
+
+export type SeatState = 'available' | 'held' | 'sold'
+
+export interface SeatMapSeat {
+  id: string
+  row: string
+  number: number
+  kind: string
+  state: SeatState
+  heldByMe: boolean
+}
+
+export interface SeatMap {
+  screeningId: string
+  auditoriumId: string
+  rows: number
+  seatsPerRow: number
+  seats: SeatMapSeat[]
+}
+
+export interface SeatRef {
+  id: string
+  row: string
+  number: number
+}
+
+export interface Hold {
+  holdId: string
+  screeningId: string
+  seats: SeatRef[]
+  expiresAt: string
+}
+
+export interface MyHold {
+  holdId: string
+  seats: SeatRef[]
+  expiresAt: string
+  pendingOrderId: string | null
+  pendingPaymentUrl: string | null
+}
+
+export type OrderStatus = 'Pending' | 'Paid' | 'Expired' | 'Refunding' | 'Refunded'
+
+export type RefundReason = 'seats_taken' | 'screening_cancelled' | 'screening_started' | 'duplicate_payment'
+
+export interface Order {
+  id: string
+  status: OrderStatus
+  amount: number
+  currency: string
+  screening: { id: string; movieTitle: string; startsAt: string; endsAt: string }
+  seats: SeatRef[]
+  refundReason: RefundReason | null
+}
+
+export interface Checkout {
+  orderId: string
+  paymentUrl: string
+}
+
+export interface PublicScreening {
+  id: string
+  movieId: string
+  movieTitle: string
+  auditoriumId: string
+  startsAt: string
+  endsAt: string
+  price: number
+  status: 'Scheduled' | 'Cancelled'
+}
+
+export const purchaseApi = {
+  screenings: () => apiFetch<PublicScreening[]>('/api/screenings'),
+  screening: (id: string) => apiFetch<PublicScreening>(`/api/screenings/${id}`),
+  seatMap: (id: string) => apiFetch<SeatMap>(`/api/screenings/${id}/seats`),
+  hold: (screeningId: string, seatIds: string[]) =>
+    apiFetch<Hold>(`/api/screenings/${screeningId}/holds`, {
+      method: 'POST',
+      body: JSON.stringify({ seatIds }),
+    }),
+  release: (holdId: string) => apiFetch<void>(`/api/holds/${holdId}`, { method: 'DELETE' }),
+  /** Resolves to null when the user has no active hold (the API answers 204). */
+  myHold: async (screeningId: string): Promise<MyHold | null> =>
+    (await apiFetch<MyHold | undefined>(`/api/screenings/${screeningId}/my-hold`)) ?? null,
+  checkout: (holdId: string) => apiFetch<Checkout>(`/api/holds/${holdId}/checkout`, { method: 'POST' }),
+  order: (id: string) => apiFetch<Order>(`/api/orders/${id}`),
+  simulatedPay: (orderId: string) => apiFetch<Order>(`/api/payments/simulated/${orderId}/pay`, { method: 'POST' }),
+  simulatedCancel: (orderId: string) => apiFetch<void>(`/api/payments/simulated/${orderId}/cancel`, { method: 'POST' }),
+}

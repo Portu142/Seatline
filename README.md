@@ -52,6 +52,54 @@ sequenceDiagram
 
 Full reasoning, alternatives and test list: [ADR 0002](docs/adr/0002-preventing-double-booking.md).
 
+## How a purchase works
+
+Holds last 10 minutes, but Stripe keeps a payment page open for at least 30 (Seatline asks for order creation + 31
+minutes, since Stripe's minimum is 30). So Seatline treats "payment arrived" and
+"hold still alive" as two separate facts, and never charges for seats it can't give.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Ana
+    participant Web as Seatline web
+    participant API as Seatline API
+    participant Pay as Stripe Checkout / simulated page
+    participant DB as PostgreSQL
+
+    Ana->>API: POST /api/holds/{holdId}/checkout
+    API->>DB: Order Pending (amount = seats x price, computed on the server)
+    API->>Pay: create payment page (idempotency key checkout-{orderId})
+    API-->>Ana: paymentUrl
+    Ana->>Pay: pays
+    Pay->>API: signed webhook checkout.session.completed
+    API->>DB: lock the order row, one handler for every event
+    alt hold still live
+        API->>DB: seats Sold, order Paid
+    else hold expired but seats free
+        API->>DB: sell the order's seats directly, order Paid
+    else seats taken / screening cancelled or started / duplicate
+        API->>DB: order Refunding (commit), then refund, then Refunded
+    end
+    API-->>Web: seat changes over SignalR (after commit)
+    Web->>API: GET /api/orders/{id} (polls until settled)
+```
+
+- **Idempotent webhook:** the signature is verified, the order row is locked, an event for a `Paid` or `Refunded`
+  order is a no-op and one for a `Refunding` order resumes the refund with the same idempotency key, so Stripe
+  retrying never sells or refunds twice.
+- **Late payments are sold or refunded, never lost:** if the hold ran out but the seats are still free (or the payer
+  holds them again), the order is honoured; otherwise it is refunded automatically with a reason.
+- **Two-phase refunds:** `Refunding` is committed first, the gateway call happens with no lock held, then
+  `Refunded`. A crash is resumed by the next delivery or the sweeper, with the same Stripe idempotency key.
+- **Closing payment pages:** when a hold expires, is replaced or released, or its screening is cancelled, the open
+  payment page is expired.
+- **Live seat map:** a SignalR hub (`/hubs/seats`) pushes only the seats that changed, after the transaction commits.
+- **Never real money:** the API refuses to start with a Stripe key that isn't `sk_test_...`, and the simulated
+  payment endpoints don't exist when Stripe is configured.
+
+Full reasoning and alternatives: [ADR 0003](docs/adr/0003-hold-and-payment-window.md).
+
 ## Try it
 
 | Role | Email | Can |
@@ -63,6 +111,20 @@ Full reasoning, alternatives and test list: [ADR 0002](docs/adr/0002-preventing-
 Password for all demo accounts: `Seatline2026!` (local default; set with `DEMO_PASSWORD`).
 
 Live demo: *coming with the first deployment.*
+
+### Paying: with or without Stripe
+
+- **Out of the box (no keys):** a *simulated payment* page inside Seatline. It says clearly that no real payment
+  happens and goes through the same confirmation path as Stripe.
+- **With Stripe test mode:**
+  1. Create a free Stripe account and, in test mode, copy the secret key (Developers → API keys, `sk_test_...`).
+     The API refuses to start with any other kind of key.
+  2. Put it in `.env` as `STRIPE_SECRET_KEY` (copy `.env.example` if you don't have one yet).
+  3. Get the webhook signing secret once: `docker compose --profile stripe run --rm --no-deps stripe-cli listen --print-secret`,
+     and put it in `.env` as `STRIPE_WEBHOOK_SECRET`.
+  4. `docker compose --profile stripe up -d` (the `stripe-cli` service forwards webhooks to the API).
+  5. Buy a ticket and pay with test card `4242 4242 4242 4242`, any future date and any CVC.
+
 
 ## Run it locally
 
@@ -99,6 +161,12 @@ Run the tests (they start their own PostgreSQL with Testcontainers, so Docker mu
 cd api && dotnet test
 ```
 
+Web checks: `cd web && npm run lint && npm run format:check && npm test && npm run build`.
+
+If `docker compose up --build` fails on `dotnet restore` (the build container can't reach nuget.org), build the API
+image on the host network and start the stack: `docker build --network host -t seatline-api ./api`
+(the web image may need `docker compose build web` separately), then `docker compose up -d`.
+
 ## Stack
 
 | Layer | Technology |
@@ -107,9 +175,11 @@ cd api && dotnet test
 | Database | PostgreSQL 17 |
 | Auth | ASP.NET Core Identity, JWT access tokens + rotating refresh tokens, roles `customer` / `admin` / `validator` |
 | Web | React 19 + TypeScript, Vite, React Router, TanStack Query, Tailwind CSS, React Hook Form + Zod |
-| Tests | xUnit v3, `WebApplicationFactory`, Testcontainers (real PostgreSQL) |
+| Tests | xUnit v3, `WebApplicationFactory`, Testcontainers (real PostgreSQL), Vitest |
 | Delivery | Docker (chiseled .NET image with tzdata), Docker Compose, GitHub Actions, Dependabot |
-| Coming next | SignalR (live seat map), Stripe Checkout (test mode) + webhooks, HMAC-signed QR tickets, Playwright E2E |
+| Live updates | SignalR (`@microsoft/signalr` client) |
+| Payments | Stripe Checkout (test mode) + signed idempotent webhook, or a simulated gateway when no keys are set |
+| Coming next | HMAC-signed QR tickets, Playwright E2E |
 
 ## How auth works
 
@@ -126,7 +196,9 @@ cd api && dotnet test
 |---|---|
 | Auth | `POST /api/auth/register`, `login`, `refresh`, `logout`, `GET /api/auth/me` |
 | Catalog (public) | `GET /api/movies`, `/api/movies/{id}`, `/api/screenings?from=&to=`, `/api/screenings/{id}`, `/api/auditoriums` |
-| Seats | `GET /api/screenings/{id}/seats` (seat map, public), `POST /api/screenings/{id}/holds` and `DELETE /api/holds/{holdId}` (signed in) |
+| Seats | `GET /api/screenings/{id}/seats` (seat map, public), `POST /api/screenings/{id}/holds`, `GET /api/screenings/{id}/my-hold` and `DELETE /api/holds/{holdId}` (signed in) |
+| Orders and payment | `POST /api/holds/{holdId}/checkout`, `GET /api/orders/{id}` (signed in); `POST /api/payments/stripe/webhook` (Stripe only, signed); `POST /api/payments/simulated/{orderId}/pay` and `/cancel` (simulated gateway only) |
+| Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`) |
 | Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
@@ -143,19 +215,20 @@ api/                 ASP.NET Core API (src/) and integration tests (tests/)
 web/                 React + TypeScript single-page app
 docs/adr/            Architecture decision records
 docs/deployment.md   How to deploy (Render + Neon + Vercel, Railway, Fly.io)
-docker-compose.yml   Local stack: API + PostgreSQL + web + Mailpit
+docker-compose.yml   Local stack: API + PostgreSQL + web + Mailpit (+ Stripe CLI with `--profile stripe`)
 ```
 
 ## Decisions
 
 - [ADR 0001: ASP.NET Core (.NET 10) and PostgreSQL](docs/adr/0001-dotnet-and-postgresql.md)
 - [ADR 0002: One reservations table with a unique index to prevent double booking](docs/adr/0002-preventing-double-booking.md)
+- [ADR 0003: A 10-minute hold, a 30-minute payment page, and what happens in between](docs/adr/0003-hold-and-payment-window.md)
 
 ## Roadmap
 
 - [x] **1. Foundation**: monorepo, Docker Compose, CI, accounts with roles
 - [x] **2. Core** (done 28/11/2026, CI runs on first push): movies, hall, screenings, seat holds, concurrency tests, admin pages
-- [ ] **3. Checkout**: programme, real-time seat map (SignalR), Stripe test payments with idempotent webhooks
+- [x] **3. Purchase** (done 29/11/2026): billboard, live seat map (SignalR), holds with countdown, Stripe test payments (or simulated) with idempotent webhooks, late-payment sale-or-refund
 - [ ] **4. Tickets**: signed QR codes, "My tickets", email and PDF
 - [ ] **5. Door & box office**: mobile ticket scanning, occupancy dashboard
 - [ ] **6. Polish**: accessibility, Lighthouse ≥ 90, demo GIF

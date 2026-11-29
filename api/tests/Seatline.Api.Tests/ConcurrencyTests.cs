@@ -90,8 +90,9 @@ public sealed class ConcurrencyTests(SeatlineApiFactory factory)
         foreach (var hold in successes)
         {
             await using var scope = factory.Services.CreateAsyncScope();
-            Assert.True(await scope.ServiceProvider.GetRequiredService<SeatReservationService>()
-                .ConfirmHoldAsync(hold.HoldId, Ct));
+            Assert.Equal(
+                ConfirmOutcome.Sold,
+                await scope.ServiceProvider.GetRequiredService<SeatReservationService>().ConfirmHoldAsync(hold.HoldId, Ct));
         }
 
         clock.Stop();

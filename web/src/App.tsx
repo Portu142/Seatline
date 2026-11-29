@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { RequireAuth } from './auth/RequireAuth'
 import { Layout } from './components/Layout'
@@ -5,9 +6,14 @@ import { AccountPage } from './pages/AccountPage'
 import { HomePage } from './pages/HomePage'
 import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
+import { OrderPage } from './pages/OrderPage'
+import { SimulatedPaymentPage } from './pages/SimulatedPaymentPage'
 import { AdminLayout } from './pages/admin/AdminLayout'
 import { MoviesPage } from './pages/admin/MoviesPage'
 import { ScreeningsPage } from './pages/admin/ScreeningsPage'
+
+// The screening page carries the SignalR client; loading it on demand keeps the first page light.
+const ScreeningPage = lazy(() => import('./pages/ScreeningPage').then((module) => ({ default: module.ScreeningPage })))
 
 export function App() {
   return (
@@ -15,6 +21,30 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<HomePage />} />
         <Route path="login" element={<LoginPage />} />
+        <Route
+          path="screenings/:id"
+          element={
+            <Suspense fallback={null}>
+              <ScreeningPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="pay/simulated/:orderId"
+          element={
+            <RequireAuth>
+              <SimulatedPaymentPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="orders/:id"
+          element={
+            <RequireAuth>
+              <OrderPage />
+            </RequireAuth>
+          }
+        />
         <Route
           path="account"
           element={

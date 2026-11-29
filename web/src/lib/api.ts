@@ -21,10 +21,19 @@ export interface AuthResponse {
 
 export class ApiError extends Error {
   readonly status: number
+  /** The parsed problem-details body, when there was one (e.g. takenSeatIds on a hold conflict). */
+  readonly body: Record<string, unknown> | null
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, body: Record<string, unknown> | null = null) {
     super(message)
     this.status = status
+    this.body = body
+  }
+
+  /** Seat ids the hold endpoint reported as already taken (409), or an empty list. */
+  get takenSeatIds(): string[] {
+    const ids = this.body?.takenSeatIds
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
   }
 }
 
@@ -58,6 +67,7 @@ export const tokens = {
 
 async function parseError(response: Response): Promise<ApiError> {
   let message = response.statusText || 'Request failed'
+  let extensions: Record<string, unknown> | null = null
   try {
     const body = (await response.json()) as {
       title?: string
@@ -67,11 +77,12 @@ async function parseError(response: Response): Promise<ApiError> {
     // A ValidationProblem has no detail, only a generic title; its first field error is more useful.
     const firstError = body.errors ? Object.values(body.errors).flat().find(Boolean) : undefined
     message = body.detail ?? firstError ?? body.title ?? message
+    extensions = body
   } catch {
     // Body was not JSON (e.g. 429 from the rate limiter); keep the status text.
   }
   if (response.status === 429) message = t.errors.tooManyAttempts
-  return new ApiError(response.status, message)
+  return new ApiError(response.status, message, extensions)
 }
 
 async function rawRequest<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {

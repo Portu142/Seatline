@@ -25,3 +25,9 @@ services:
         sync: false
       - key: Cors__AllowedOrigins__0
         sync: false
+      - key: Stripe__SecretKey
+        sync: false
+      - key: Stripe__WebhookSecret
+        sync: false
+      - key: Web__BaseUrl
+        sync: false
