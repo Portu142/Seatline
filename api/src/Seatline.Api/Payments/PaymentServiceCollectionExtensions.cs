@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Stripe;
 
 namespace Seatline.Api.Payments;
 
@@ -34,7 +35,8 @@ public static class PaymentServiceCollectionExtensions
             : PaymentMode.Stripe);
         services.AddSingleton<IPaymentGateway>(sp => sp.GetRequiredService<PaymentMode>() == PaymentMode.Simulated
             ? ActivatorUtilities.CreateInstance<SimulatedPaymentGateway>(sp)
-            : throw new NotSupportedException("The Stripe gateway is not registered yet.")); // Task 6 replaces this branch
+            : ActivatorUtilities.CreateInstance<StripePaymentGateway>(
+                sp, new StripeClient(sp.GetRequiredService<IOptions<StripeOptions>>().Value.SecretKey)));
 
         return services;
     }

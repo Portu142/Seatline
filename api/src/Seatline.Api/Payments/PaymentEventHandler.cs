@@ -188,6 +188,11 @@ public sealed class PaymentEventHandler(
         {
             await gateway.RefundAsync(order.ProviderPaymentId, RefundKey(orderId), ct);
         }
+        catch (TransientPaymentException e)
+        {
+            logger.LogWarning(e, "Refunding order {OrderId} must wait; it stays Refunding and will be retried.", orderId);
+            return OrderStatus.Refunding;
+        }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             logger.LogError(e, "Refunding order {OrderId} failed; it stays Refunding and will be retried.", orderId);

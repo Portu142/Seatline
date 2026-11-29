@@ -8,6 +8,9 @@ public enum ExpireOutcome
     AlreadyCompleted,
 }
 
+/// <summary>A gateway call that failed for a reason expected to clear by itself; the caller retries later.</summary>
+public sealed class TransientPaymentException(string message, Exception inner) : Exception(message, inner);
+
 public interface IPaymentGateway
 {
     string Provider { get; }

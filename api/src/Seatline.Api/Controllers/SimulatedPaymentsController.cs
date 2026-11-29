@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
@@ -10,7 +9,7 @@ namespace Seatline.Api.Controllers;
 
 /// <summary>
 /// The buttons of the simulated payment page. Only mapped while the simulated gateway is active
-/// (see <see cref="SimulatedPaymentsConvention"/>); no real payment happens.
+/// (see <see cref="RemoveControllerConvention{TController}"/> in Program.cs); no real payment happens.
 /// </summary>
 [ApiController]
 [Route("api/payments/simulated")]
@@ -45,19 +44,4 @@ public sealed class SimulatedPaymentsController(PaymentEventHandler payments, Ap
 
     private ObjectResult NotFoundProblem() =>
         Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
-}
-
-/// <summary>Removes <see cref="SimulatedPaymentsController"/> when a real gateway (Stripe) is configured.</summary>
-public sealed class SimulatedPaymentsConvention : IApplicationModelConvention
-{
-    public void Apply(ApplicationModel application)
-    {
-        var simulated = application.Controllers
-            .Where(c => c.ControllerType.AsType() == typeof(SimulatedPaymentsController))
-            .ToList();
-        foreach (var controller in simulated)
-        {
-            application.Controllers.Remove(controller);
-        }
-    }
 }

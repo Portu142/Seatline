@@ -99,6 +99,8 @@ public sealed class PaymentSetupTests(SeatlineApiFactory factory)
         Assert.Equal(PaymentMode.Stripe, stripe.Services.GetRequiredService<PaymentMode>());
         Assert.False(PaymentServiceCollectionExtensions.IsSimulated(stripe.Services.GetRequiredService<IConfiguration>()));
         Assert.Contains(factory.Logs.Entries, e => e.Message == "Payments: Stripe (test mode)");
+        Assert.IsType<StripePaymentGateway>(stripe.Services.GetRequiredService<IPaymentGateway>());
+        Assert.Equal("stripe", stripe.Services.GetRequiredService<IPaymentGateway>().Provider);
     }
 
     [Fact]
