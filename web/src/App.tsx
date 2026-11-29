@@ -6,6 +6,8 @@ import { AccountPage } from './pages/AccountPage'
 import { HomePage } from './pages/HomePage'
 import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
+import { OrderPage } from './pages/OrderPage'
+import { SimulatedPaymentPage } from './pages/SimulatedPaymentPage'
 import { AdminLayout } from './pages/admin/AdminLayout'
 import { MoviesPage } from './pages/admin/MoviesPage'
 import { ScreeningsPage } from './pages/admin/ScreeningsPage'
@@ -25,6 +27,22 @@ export function App() {
             <Suspense fallback={null}>
               <ScreeningPage />
             </Suspense>
+          }
+        />
+        <Route
+          path="pay/simulated/:orderId"
+          element={
+            <RequireAuth>
+              <SimulatedPaymentPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="orders/:id"
+          element={
+            <RequireAuth>
+              <OrderPage />
+            </RequireAuth>
           }
         />
         <Route
