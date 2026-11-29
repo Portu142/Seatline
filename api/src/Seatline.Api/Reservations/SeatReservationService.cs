@@ -331,6 +331,168 @@ public sealed class SeatReservationService(
         return ConfirmOutcome.Sold;
     }
 
+    /// <summary>
+    /// Sells seats without a live hold: a payment that completed after its hold ran out. All or nothing, and only
+    /// while the screening is scheduled and has not started. A seat can be taken when it is free, held by an expired
+    /// hold, or held by <paramref name="userId"/> in a live hold: the payer's own hold is converted (deleted as a
+    /// whole and replaced), never an obstacle. The new rows are Sold and carry <paramref name="holdId"/>, so a later
+    /// <see cref="ConfirmHoldAsync"/> of that hold reports <see cref="ConfirmOutcome.AlreadySold"/>.
+    /// </summary>
+    public async Task<DirectSaleOutcome> SellDirectAsync(
+        Guid screeningId, Guid userId, Guid holdId, IReadOnlyList<Guid> seatIds, CancellationToken ct)
+    {
+        if (seatIds.Count == 0 || seatIds.Distinct().Count() != seatIds.Count)
+        {
+            throw new ArgumentException("A direct sale needs at least one seat, each listed once.", nameof(seatIds));
+        }
+
+        var now = clock.GetUtcNow();
+
+        // Same safety net as HoldAsync: every attempt is a fresh all-or-nothing transaction.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await SellDirectOnceAsync(screeningId, userId, holdId, seatIds, now, ct);
+            }
+            catch (Exception e) when (attempt < MaxHoldAttempts && PostgresErrors.IsRetryableConflict(e))
+            {
+                db.ChangeTracker.Clear();
+            }
+        }
+    }
+
+    private async Task<DirectSaleOutcome> SellDirectOnceAsync(
+        Guid screeningId,
+        Guid userId,
+        Guid holdId,
+        IReadOnlyList<Guid> seatIds,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        List<SeatStateChange> changes;
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            // The block-2 lock order, exactly as in HoldOnceAsync: 1. the payer's (user, screening) lock, so the
+            // payer's own holds cannot change under us; 2. seat locks ascending for every seat whose row is deleted
+            // or inserted; 3. the screening row FOR SHARE; 4. the rows.
+            await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(userId, screeningId), ct);
+
+            // The payer's holds this sale replaces: whatever is left of the paid hold, and any live hold of theirs on
+            // a requested seat (converted as a whole, like a hold replacing the previous one).
+            var ownHoldIds = await db.SeatReservations
+                .Where(r => r.ScreeningId == screeningId
+                    && r.UserId == userId
+                    && r.Status == ReservationStatus.Held
+                    && (r.HoldId == holdId || seatIds.Contains(r.SeatId)))
+                .Select(r => r.HoldId)
+                .Distinct()
+                .ToListAsync(ct);
+
+            // Other customers' expired holds on a requested seat, cleared as a whole (see HoldOnceAsync).
+            var expiredHoldIds = await db.SeatReservations
+                .Where(r => r.ScreeningId == screeningId
+                    && r.UserId != userId
+                    && seatIds.Contains(r.SeatId)
+                    && r.Status == ReservationStatus.Held
+                    && r.ExpiresAt <= now)
+                .Select(r => r.HoldId)
+                .Distinct()
+                .ToListAsync(ct);
+
+            var clearedHoldIds = ownHoldIds.Concat(expiredHoldIds).ToList();
+            var clearedSeats = clearedHoldIds.Count == 0
+                ? []
+                : await db.SeatReservations
+                    .Where(r => clearedHoldIds.Contains(r.HoldId))
+                    .Select(r => r.SeatId)
+                    .ToListAsync(ct);
+
+            await LockSeatsAsync(screeningId, seatIds.Concat(clearedSeats), ct);
+
+            var screening = await LockScreeningForShareAsync(screeningId, ct);
+            if (screening is null || screening.Status != ScreeningStatus.Scheduled)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return DirectSaleOutcome.ScreeningCancelled;
+            }
+
+            if (screening.StartsAt <= now)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return DirectSaleOutcome.ScreeningStarted;
+            }
+
+            // Both deletes return what they actually removed (the reads above ran before the seat locks).
+            var removed = new List<SeatReservation>();
+            if (ownHoldIds.Count > 0)
+            {
+                var holdIds = ownHoldIds.ToArray();
+                removed.AddRange(await db.SeatReservations
+                    .FromSql($"""
+                        DELETE FROM "SeatReservations"
+                        WHERE "HoldId" = ANY({holdIds}) AND "UserId" = {userId}
+                            AND "Status" = {nameof(ReservationStatus.Held)}
+                        RETURNING *
+                        """)
+                    .AsNoTracking()
+                    .ToListAsync(ct));
+            }
+
+            if (expiredHoldIds.Count > 0)
+            {
+                var holdIds = expiredHoldIds.ToArray();
+                removed.AddRange(await db.SeatReservations
+                    .FromSql($"""
+                        DELETE FROM "SeatReservations"
+                        WHERE "HoldId" = ANY({holdIds}) AND "Status" = {nameof(ReservationStatus.Held)}
+                            AND "ExpiresAt" <= {now}
+                        RETURNING *
+                        """)
+                    .AsNoTracking()
+                    .ToListAsync(ct));
+            }
+
+            // A seat still sold, or held live by someone else, makes this insert fail on the unique index.
+            db.SeatReservations.AddRange(seatIds.Select(seatId => new SeatReservation
+            {
+                Id = Guid.CreateVersion7(now),
+                ScreeningId = screeningId,
+                SeatId = seatId,
+                UserId = userId,
+                HoldId = holdId,
+                Status = ReservationStatus.Sold,
+                ExpiresAt = null,
+                CreatedAt = now,
+            }));
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+
+            // Converted or cleared seats that were not bought are free again. Expired rows are reported too:
+            // watchers may still draw them as held (see HoldOnceAsync).
+            changes =
+            [
+                .. seatIds.Select(seatId => new SeatStateChange(seatId, SeatStates.Sold)),
+                .. removed
+                    .Select(r => r.SeatId)
+                    .Except(seatIds)
+                    .Select(seatId => new SeatStateChange(seatId, SeatStates.Available)),
+            ];
+        }
+        catch (DbUpdateException e) when (PostgresErrors.IsUniqueViolation(e))
+        {
+            // Someone else holds or bought at least one seat. Undo everything, including the deletes.
+            await transaction.RollbackAsync(CancellationToken.None);
+            db.ChangeTracker.Clear();
+            return DirectSaleOutcome.SeatsTaken;
+        }
+
+        await NotifyAsync(screeningId, changes);
+        return DirectSaleOutcome.Sold;
+    }
+
     /// <summary>Takes the (screening, seat) advisory lock of every seat, ascending by key (step 2 of the lock order).</summary>
     private async Task LockSeatsAsync(Guid screeningId, IEnumerable<Guid> seatIds, CancellationToken ct)
     {

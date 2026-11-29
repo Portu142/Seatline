@@ -12,6 +12,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Controllers;
 using Seatline.Api.Data;
 using Seatline.Api.OpenApi;
 using Seatline.Api.Payments;
@@ -98,6 +99,17 @@ services.AddOptions<ScreeningOptions>()
 // --- Payments ---------------------------------------------------------------------------------
 services.AddPayments();
 services.AddScoped<CheckoutService>();
+services.AddScoped<PaymentEventHandler>();
+
+// The simulated payment endpoints exist only while the simulated gateway is active. Decided from the built
+// configuration (MVC options are resolved after Build), so test overrides of Stripe:SecretKey are honoured.
+services.AddOptions<Microsoft.AspNetCore.Mvc.MvcOptions>().Configure<IConfiguration>((mvc, config) =>
+{
+    if (!PaymentServiceCollectionExtensions.IsSimulated(config))
+    {
+        mvc.Conventions.Add(new SimulatedPaymentsConvention());
+    }
+});
 
 // --- Rate limiting (login / register / refresh per IP; holds per user) ------------------------
 services.AddRateLimiter(options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);

@@ -18,6 +18,12 @@ public static class AdvisoryLocks
     /// <summary>One hold change at a time per seat of a screening.</summary>
     public static long Seat(Guid screeningId, Guid seatId) => Key("seat", screeningId, seatId);
 
+    /// <summary>
+    /// One payment decision at a time per hold, across all of that hold's orders (taken by the payment event handler
+    /// after it locks the order row), so two orders of one hold can never both end up Paid.
+    /// </summary>
+    public static long HoldPayment(Guid holdId) => Key("hold-payment", holdId, Guid.Empty);
+
     /// <summary>Waits for the lock; it is released when the current transaction ends.</summary>
     public static async Task AcquireAsync(AppDbContext db, long key, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({key})", ct);
