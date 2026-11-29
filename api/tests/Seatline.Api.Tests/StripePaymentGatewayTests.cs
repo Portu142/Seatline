@@ -24,6 +24,7 @@ public sealed class StripePaymentGatewayTests
 
         Assert.Equal("payment", options.Mode);
         Assert.Equal("eur", options.Currency);
+        Assert.Equal(["card"], options.AllowedPaymentMethodTypes); // cards only (non-goal: async payment methods)
         Assert.Equal(AnOrder.Id.ToString(), options.ClientReferenceId);
         Assert.Equal(AnOrder.Id.ToString(), options.Metadata["orderId"]);
         Assert.Equal(now.AddMinutes(30).UtcDateTime, options.ExpiresAt);

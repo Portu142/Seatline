@@ -87,6 +87,10 @@ public sealed class StripePaymentGateway(
         {
             Mode = "payment",
             Currency = Currency,
+
+            // Cards only: asynchronous payment methods are a non-goal (their payment arrives after "completed").
+            // Stripe.net 53 replaced PaymentMethodTypes with this filter on the dynamically eligible methods.
+            AllowedPaymentMethodTypes = ["card"],
             ClientReferenceId = orderId,
             Metadata = new Dictionary<string, string> { ["orderId"] = orderId },
             ExpiresAt = now.Add(SessionLifetime).UtcDateTime,
