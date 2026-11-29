@@ -100,6 +100,7 @@ services.AddOptions<ScreeningOptions>()
 services.AddPayments();
 services.AddScoped<CheckoutService>();
 services.AddScoped<PaymentEventHandler>();
+services.AddScoped<OrderLifecycle>();
 
 // The simulated payment endpoints exist only while the simulated gateway is active. Decided from the built
 // configuration (MVC options are resolved after Build), so test overrides of Stripe:SecretKey are honoured.

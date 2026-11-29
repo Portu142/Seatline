@@ -1,13 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Data;
+using Seatline.Api.Payments;
 
 namespace Seatline.Api.Reservations;
 
 /// <summary>
 /// Periodically deletes holds whose time ran out. It is housekeeping only: holds already ignore expired
 /// rows when someone takes their seat and <c>ConfirmHoldAsync</c> refuses them, so a late or failed sweep
-/// never affects correctness. Watchers of the seat map are told which seats it freed.
+/// never affects correctness. Watchers of the seat map are told which seats it freed. Each tick also closes the payment
+/// pages of holds that are no longer live and finishes half-done refunds (see <see cref="OrderLifecycle"/>).
 /// </summary>
 public sealed class ExpiredHoldsSweeper(
     IServiceScopeFactory scopes,
@@ -61,6 +63,33 @@ public sealed class ExpiredHoldsSweeper(
         return freed;
     }
 
+    /// <summary>
+    /// One sweeper tick: deletes expired holds and tells watchers, then closes the payment pages of holds that are
+    /// no longer live, then finishes refunds left in Refunding. The order work runs after the hold transactions have
+    /// committed (never under a reservation lock). Each step fails on its own: it is logged and retried next tick.
+    /// </summary>
+    public async Task RunOnceAsync(CancellationToken ct)
+    {
+        try
+        {
+            var freed = await SweepOnceAsync(ct);
+            if (freed.Count > 0)
+            {
+                logger.LogInformation("Swept {Count} expired seat reservations.", freed.Count);
+                await NotifyAsync(freed, ct);
+            }
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(e, "Sweeping expired holds failed; retrying on the next tick.");
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        var orders = scope.ServiceProvider.GetRequiredService<OrderLifecycle>();
+        await orders.ExpirePendingOfExpiredHoldsAsync(ct); // both log their own failures and never throw
+        await orders.ResumeRefundsAsync(ct);
+    }
+
     /// <summary>Tells watchers about the freed seats, one message per screening. Failures are logged, not thrown.</summary>
     private async Task NotifyAsync(IReadOnlyList<(Guid ScreeningId, Guid SeatId)> freed, CancellationToken ct)
     {
@@ -89,12 +118,7 @@ public sealed class ExpiredHoldsSweeper(
             {
                 try
                 {
-                    var freed = await SweepOnceAsync(stoppingToken);
-                    if (freed.Count > 0)
-                    {
-                        logger.LogInformation("Swept {Count} expired seat reservations.", freed.Count);
-                        await NotifyAsync(freed, stoppingToken);
-                    }
+                    await RunOnceAsync(stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -102,7 +126,7 @@ public sealed class ExpiredHoldsSweeper(
                 }
                 catch (Exception e)
                 {
-                    logger.LogError(e, "Sweeping expired holds failed; retrying on the next tick.");
+                    logger.LogError(e, "Sweeper tick failed; retrying on the next tick.");
                 }
             }
         }

@@ -10,7 +10,8 @@ namespace Seatline.Api.Controllers;
 /// <summary>Seat maps and seat holds.</summary>
 [ApiController]
 [Route("api")]
-public sealed class HoldsController(SeatReservationService reservations, CheckoutService checkout) : ControllerBase
+public sealed class HoldsController(
+    SeatReservationService reservations, CheckoutService checkout, OrderLifecycle orders) : ControllerBase
 {
     /// <summary>Every seat of the screening: available, held or sold. Signed-in users see which holds are theirs.</summary>
     [HttpGet("screenings/{id:guid}/seats")]
@@ -40,6 +41,16 @@ public sealed class HoldsController(SeatReservationService reservations, Checkou
     public async Task<IActionResult> Hold(Guid id, CreateHoldRequest request, CancellationToken ct)
     {
         var result = await reservations.HoldAsync(id, User.GetUserId(), request.SeatIds, ct);
+        if (result is HoldResult.Success { ReplacedHoldIds: var replaced })
+        {
+            // The replaced holds' payment pages must close. The hold change has committed, so no reservation lock is
+            // held here. Best effort and not tied to the request: the sweeper closes anything missed.
+            foreach (var replacedHoldId in replaced)
+            {
+                await orders.ExpirePendingForHoldAsync(replacedHoldId, CancellationToken.None);
+            }
+        }
+
         return result switch
         {
             HoldResult.Success success => StatusCode(StatusCodes.Status201Created, success.Hold),
@@ -66,10 +77,18 @@ public sealed class HoldsController(SeatReservationService reservations, Checkou
     [Authorize]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> Release(Guid holdId, CancellationToken ct) =>
-        await reservations.ReleaseAsync(holdId, User.GetUserId(), ct)
-            ? NoContent()
-            : Problem(statusCode: StatusCodes.Status404NotFound, title: "Hold not found.");
+    public async Task<IActionResult> Release(Guid holdId, CancellationToken ct)
+    {
+        if (!await reservations.ReleaseAsync(holdId, User.GetUserId(), ct))
+        {
+            // Not the caller's hold (or already gone): its orders are not touched here; the sweeper handles them.
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "Hold not found.");
+        }
+
+        // After the release committed (no reservation lock held). Best effort, as for a replaced hold.
+        await orders.ExpirePendingForHoldAsync(holdId, CancellationToken.None);
+        return NoContent();
+    }
 
     private ObjectResult SeatsTaken(IReadOnlyList<SeatRefDto> taken)
     {

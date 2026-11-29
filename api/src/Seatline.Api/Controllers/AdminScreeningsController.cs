@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Controllers;
@@ -14,7 +15,12 @@ namespace Seatline.Api.Controllers;
 [Authorize(Policy = AuthPolicies.Admin)]
 [Route("api/admin/screenings")]
 public sealed class AdminScreeningsController(
-    AppDbContext db, TimeProvider clock, IOptions<ScreeningOptions> options) : ControllerBase
+    AppDbContext db,
+    TimeProvider clock,
+    IOptions<ScreeningOptions> options,
+    ISeatChangeNotifier notifier,
+    OrderLifecycle orders,
+    ILogger<AdminScreeningsController> logger) : ControllerBase
 {
     private readonly ScreeningOptions _options = options.Value;
     private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(options.Value.TimeZone);
@@ -151,9 +157,14 @@ public sealed class AdminScreeningsController(
             // Drop the holds first (only Held rows, so a sale can never be deleted here), then refuse if anything
             // was sold. Checking after the delete also catches a confirmation that committed in between:
             // the DELETE waits for it and then skips its now-Sold rows.
-            await db.SeatReservations
-                .Where(r => r.ScreeningId == id && r.Status == ReservationStatus.Held)
-                .ExecuteDeleteAsync(ct);
+            var freed = await db.SeatReservations
+                .FromSql($"""
+                    DELETE FROM "SeatReservations"
+                    WHERE "ScreeningId" = {id} AND "Status" = {nameof(ReservationStatus.Held)}
+                    RETURNING *
+                    """)
+                .AsNoTracking()
+                .ToListAsync(ct);
             if (await db.SeatReservations.AnyAsync(r => r.ScreeningId == id && r.Status == ReservationStatus.Sold, ct))
             {
                 await transaction.RollbackAsync(CancellationToken.None);
@@ -166,9 +177,35 @@ public sealed class AdminScreeningsController(
             screening.Status = ScreeningStatus.Cancelled;
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
+
+            // Only after the commit, and never under the screening lock: tell watchers the seats are free and close
+            // the screening's payment pages (a payment that completes anyway is refunded as "screening cancelled").
+            // Best effort and not tied to the request: the sweeper closes any page missed here.
+            await NotifyFreedAsync(id, [.. freed.Select(r => r.SeatId).Distinct()]);
+            await orders.ExpirePendingForScreeningAsync(id, CancellationToken.None);
         }
 
         return ToDto(screening, screening.Movie.Title);
+    }
+
+    private async Task NotifyFreedAsync(Guid screeningId, IReadOnlyList<Guid> seatIds)
+    {
+        if (seatIds.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await notifier.NotifyAsync(
+                screeningId,
+                [.. seatIds.Select(seatId => new SeatStateChange(seatId, SeatStates.Available))],
+                CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Notifying the seats freed by cancelling screening {ScreeningId} failed.", screeningId);
+        }
     }
 
     private ObjectResult Overlap(string detail) =>

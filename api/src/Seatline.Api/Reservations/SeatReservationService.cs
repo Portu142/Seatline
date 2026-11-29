@@ -95,6 +95,7 @@ public sealed class SeatReservationService(
         var holdId = Guid.CreateVersion7(now);
         var expiresAt = now.AddMinutes(_options.DurationMinutes);
         List<SeatStateChange> changes;
+        List<Guid> replacedHoldIds;
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         try
@@ -194,6 +195,9 @@ public sealed class SeatReservationService(
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
 
+            // The caller closes these holds' payment pages (OrderLifecycle), now that the change has committed.
+            replacedHoldIds = [.. replaced.Select(r => r.HoldId).Distinct()];
+
             // What watchers must redraw, taken only from rows this transaction removed. Seats of my live hold that
             // I keep stay held, so they are left out. Expired rows are always reported: a watcher may still draw
             // them as held (it is never told about an expiry), and once deleted here the sweeper will not report
@@ -226,7 +230,7 @@ public sealed class SeatReservationService(
         }
 
         await NotifyAsync(screeningId, changes);
-        return new HoldResult.Success(new HoldDto(holdId, screeningId, seats, expiresAt));
+        return new HoldResult.Success(new HoldDto(holdId, screeningId, seats, expiresAt), replacedHoldIds);
     }
 
     /// <summary>Releases one of the user's holds. False when it does not exist or belongs to someone else.</summary>
