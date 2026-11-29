@@ -28,7 +28,7 @@ export const en = {
     close: 'Close dialog',
   },
   home: {
-    title: '200 seats. One of them is yours.',
+    title: 'The seat you want, without the queue.',
     lede: 'Pick your seat on a live map of Hall 1, pay in seconds and walk in with a QR ticket that can’t be copied.',
     hall: 'Hall 1',
     key: 'Key',

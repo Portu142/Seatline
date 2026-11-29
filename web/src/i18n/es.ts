@@ -30,7 +30,7 @@ export const es: Messages = {
     close: 'Cerrar',
   },
   home: {
-    title: '200 butacas. Una es tuya.',
+    title: 'La butaca que quieres, sin colas.',
     lede: 'Elige tu butaca en el mapa en directo de la Sala 1, paga en segundos y entra con una entrada QR que no se puede copiar.',
     hall: 'Sala 1',
     key: 'Leyenda',
