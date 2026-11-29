@@ -110,18 +110,23 @@ public sealed class PaymentEventHandler(
             .ToListAsync(ct);
 
         // Lock order step 3, on a connection of its own (see remarks).
+        // From the sale onwards the caller's token is no longer honoured: once the child connection has committed the
+        // sale, a client disconnect must not leave the order Pending with its seats Sold (nothing would repair that
+        // with the simulated gateway, and the sweeper skips holds with Sold rows).
+        var uncancellable = CancellationToken.None;
         string? refundReason;
         await using (var scope = scopes.CreateAsyncScope())
         {
             var reservations = scope.ServiceProvider.GetRequiredService<SeatReservationService>();
-            var confirmed = await reservations.ConfirmHoldAsync(order.HoldId, ct);
+            var confirmed = await reservations.ConfirmHoldAsync(order.HoldId, uncancellable);
             refundReason = confirmed switch
             {
                 ConfirmOutcome.Sold => null,
-                ConfirmOutcome.AlreadySold => await AnotherPaidOrderOfHoldAsync(order, ct)
+                ConfirmOutcome.AlreadySold => await AnotherPaidOrderOfHoldAsync(order, uncancellable)
                     ? RefundReasons.DuplicatePayment
                     : null, // our own sale, committed by an earlier delivery that died before marking the order
-                _ => await reservations.SellDirectAsync(order.ScreeningId, order.UserId, order.HoldId, seatIds, ct) switch
+                _ => await reservations.SellDirectAsync(
+                        order.ScreeningId, order.UserId, order.HoldId, seatIds, uncancellable) switch
                 {
                     DirectSaleOutcome.Sold => null,
                     DirectSaleOutcome.SeatsTaken => RefundReasons.SeatsTaken,
@@ -144,8 +149,8 @@ public sealed class PaymentEventHandler(
             order.RefundReason = refundReason;
         }
 
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        await db.SaveChangesAsync(uncancellable);
+        await transaction.CommitAsync(uncancellable);
 
         if (refundReason is null)
         {

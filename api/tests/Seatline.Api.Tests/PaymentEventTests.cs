@@ -187,6 +187,46 @@ public sealed class PaymentEventTests(SeatlineApiFactory factory)
         Assert.Empty(gateway.Refunds);
     }
 
+    [Theory]
+    [InlineData(false)] // live hold: ConfirmHoldAsync sells it
+    [InlineData(true)] // expired hold: SellDirectAsync sells the seats
+    public async Task Paid_still_settles_when_the_caller_cancels_after_the_sale(bool expireFirst)
+    {
+        var screening = await NewScreeningAsync();
+        var gateway = new RecordingPaymentGateway();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        // The sale's seat notification runs right after the child connection commits the sale: the caller (e.g. a
+        // disconnecting client) gives up exactly there.
+        var notifier = new CancelOnSoldNotifier(screening.Id, cts);
+        using var host = factory.WithPayments(services =>
+        {
+            services.RemoveAll<IPaymentGateway>();
+            services.AddSingleton<IPaymentGateway>(gateway);
+            services.RemoveAll<ISeatChangeNotifier>();
+            services.AddSingleton<ISeatChangeNotifier>(notifier);
+        });
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = ClientOf(host, users[0].Client);
+        var hold = await HoldOkAsync(client, screening.Id, "J1", "J2");
+        var orderId = await CheckoutOkAsync(client, hold.HoldId);
+        if (expireFirst)
+        {
+            await ExpireHoldAsync(hold.HoldId);
+        }
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var status = await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+            .HandlePaidAsync(orderId, $"pi_{orderId:N}", cts.Token);
+
+        Assert.True(cts.IsCancellationRequested);
+        Assert.Equal(OrderStatus.Paid, status);
+        Assert.Equal(OrderStatus.Paid, (await OrderAsync(orderId)).Status);
+        var rows = await RowsAsync(screening.Id);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.Equal(ReservationStatus.Sold, r.Status));
+        Assert.Empty(gateway.Refunds);
+    }
+
     [Fact]
     public async Task Paid_after_a_sweep_with_free_seats_sells_them()
     {
@@ -510,6 +550,20 @@ public sealed class PaymentEventTests(SeatlineApiFactory factory)
 
         Assert.Empty(SimulatedRoutes(stripe));
         Assert.Equal(2, SimulatedRoutes(factory).Count);
+    }
+
+    /// <summary>Cancels the caller's token when a sale of the screening is broadcast, i.e. just after it commits.</summary>
+    private sealed class CancelOnSoldNotifier(Guid screeningId, CancellationTokenSource cts) : ISeatChangeNotifier
+    {
+        public Task NotifyAsync(Guid screening, IReadOnlyList<SeatStateChange> changes, CancellationToken ct)
+        {
+            if (screening == screeningId && changes.Any(c => c.State == SeatStates.Sold))
+            {
+                cts.Cancel();
+            }
+
+            return Task.CompletedTask;
+        }
     }
 
     private static List<string> SimulatedRoutes(WebApplicationFactory<Program> host) =>
