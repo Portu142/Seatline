@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Seatline.Api.Auth;
@@ -70,6 +71,10 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseSetting("Holds:SweepIntervalSeconds", "3600");
         builder.ConfigureLogging(logging => logging.AddProvider(Logs));
     }
+
+    /// <summary>A derived host on the same database with extra service registrations (e.g. a fake payment gateway).</summary>
+    public WebApplicationFactory<Program> WithPayments(Action<IServiceCollection> configure) =>
+        WithWebHostBuilder(builder => builder.ConfigureTestServices(configure));
 
     public async Task<AuthResponse> LoginAsync(string email, string password = DemoPassword)
     {

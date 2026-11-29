@@ -14,6 +14,7 @@ using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.OpenApi;
+using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -93,6 +94,9 @@ services.AddOptions<ScreeningOptions>()
     .BindConfiguration(ScreeningOptions.SectionName)
     .ValidateDataAnnotations()
     .ValidateOnStart();
+
+// --- Payments ---------------------------------------------------------------------------------
+services.AddPayments(builder.Configuration);
 
 // --- Rate limiting (login / register / refresh per IP; holds per user) ------------------------
 services.AddRateLimiter(options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);
@@ -176,6 +180,11 @@ app.MapHealthChecks("/health", new HealthCheckOptions
     },
 });
 app.MapControllers();
+
+app.Logger.LogInformation(
+    PaymentServiceCollectionExtensions.IsSimulated(app.Configuration)
+        ? "Payments: simulated gateway"
+        : "Payments: Stripe (test mode)");
 
 await DatabaseInitializer.InitializeAsync(app.Services);
 

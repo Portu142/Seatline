@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Catalog;
+using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Data;
@@ -20,6 +21,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<Screening> Screenings => Set<Screening>();
 
     public DbSet<SeatReservation> SeatReservations => Set<SeatReservation>();
+
+    public DbSet<Order> Orders => Set<Order>();
+
+    public DbSet<OrderSeat> OrderSeats => Set<OrderSeat>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -47,6 +52,43 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
         ConfigureCatalog(builder);
         ConfigureReservations(builder);
+        ConfigureOrders(builder);
+    }
+
+    private static void ConfigureOrders(ModelBuilder builder)
+    {
+        builder.Entity<Order>(order =>
+        {
+            order.ToTable("Orders");
+            order.HasKey(o => o.Id);
+            order.Property(o => o.Amount).HasColumnType("numeric(8,2)");
+            order.Property(o => o.Status).HasConversion<string>().HasMaxLength(16);
+            order.Property(o => o.Provider).HasMaxLength(16).IsRequired();
+            order.Property(o => o.ProviderSessionId).HasMaxLength(255);
+            order.Property(o => o.ProviderPaymentId).HasMaxLength(255);
+            order.Property(o => o.RefundReason).HasMaxLength(32);
+            order.HasIndex(o => o.ProviderSessionId).IsUnique().HasFilter("\"ProviderSessionId\" IS NOT NULL");
+            order.HasIndex(o => o.HoldId);
+            order.HasOne<AppUser>()
+                .WithMany()
+                .HasForeignKey(o => o.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            order.HasOne<Screening>()
+                .WithMany()
+                .HasForeignKey(o => o.ScreeningId)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.HasMany(o => o.Seats)
+                .WithOne()
+                .HasForeignKey(s => s.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<OrderSeat>(seat =>
+        {
+            seat.ToTable("OrderSeats");
+            seat.HasKey(s => new { s.OrderId, s.SeatId });
+            seat.Property(s => s.Row).HasMaxLength(1).IsRequired();
+        });
     }
 
     private static void ConfigureCatalog(ModelBuilder builder)
