@@ -1,0 +1,304 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { useAuth } from '../auth/useAuth'
+import { HoldPanel } from '../components/HoldPanel'
+import { SeatLegend, SeatMap } from '../components/SeatMap'
+import { locale, t } from '../i18n'
+import { ApiError } from '../lib/api'
+import { queryKeys } from '../lib/catalog'
+import { remainingSeconds } from '../lib/countdown'
+import { formatDay, formatTime, localDate } from '../lib/dates'
+import { purchaseApi, type MyHold, type SeatMap as SeatMapData, type SeatMapSeat } from '../lib/purchase'
+import {
+  MAX_SEATS,
+  applyTakenSeats,
+  clearSelection,
+  holdStillMine,
+  loadSelection,
+  saveSelection,
+  toggleSeat,
+} from '../lib/selection'
+import { useSeatUpdates, type SeatChange } from '../lib/useSeatUpdates'
+
+const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
+
+const seatOrder = (a: SeatMapSeat, b: SeatMapSeat) =>
+  a.row.length - b.row.length || a.row.localeCompare(b.row) || a.number - b.number
+
+/** Epoch milliseconds, refreshed every second while `active`. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [active])
+  return active ? now : 0
+}
+
+export function ScreeningPage() {
+  const { id = '' } = useParams()
+  // A new screening id starts from a clean page: selection, notices and hold tracking are per screening.
+  return <Screening key={id} id={id} />
+}
+
+function Screening({ id }: { id: string }) {
+  const { status: authStatus } = useAuth()
+  const signedIn = authStatus === 'authenticated'
+  const navigate = useNavigate()
+  const location = useLocation()
+  const queryClient = useQueryClient()
+
+  const screening = useQuery({ queryKey: queryKeys.screening(id), queryFn: () => purchaseApi.screening(id) })
+  const seatMap = useQuery({ queryKey: queryKeys.seatMap(id), queryFn: () => purchaseApi.seatMap(id) })
+  const myHold = useQuery({
+    queryKey: queryKeys.myHold(id),
+    queryFn: () => purchaseApi.myHold(id),
+    enabled: signedIn,
+  })
+
+  const [selected, setSelected] = useState<string[]>(() => loadSelection(id))
+  const [notice, setNotice] = useState<string | null>(null)
+  const [closedBySale, setClosedBySale] = useState(false)
+  /** Seats of the hold request in flight: their live "held" updates are ours, not someone else's. */
+  const pendingSeats = useRef<ReadonlySet<string>>(new Set())
+
+  const hold = signedIn ? (myHold.data ?? null) : null
+  const holdSeatIds = useMemo(() => new Set(hold?.seats.map((seat) => seat.id) ?? []), [hold])
+
+  // Track the live hold during render (no effect needed): adopt its seats when arriving with an empty
+  // selection (back from the payment page), and notice when a hold we had is gone.
+  const [trackedHoldId, setTrackedHoldId] = useState<string | null>(null)
+  if (hold && hold.holdId !== trackedHoldId) {
+    setTrackedHoldId(hold.holdId)
+    if (selected.length === 0) setSelected(hold.seats.map((seat) => seat.id))
+  } else if (signedIn && myHold.data === null && trackedHoldId) {
+    setTrackedHoldId(null)
+    setSelected([])
+    setNotice(t.screening.holdExpired)
+  }
+
+  useEffect(() => {
+    saveSelection(id, selected)
+  }, [id, selected])
+
+  const seats = useMemo(() => seatMap.data?.seats ?? [], [seatMap.data])
+  const seatsById = useMemo(() => new Map(seats.map((seat) => [seat.id, seat])), [seats])
+  const mine = useMemo(() => {
+    const ids = new Set(holdSeatIds)
+    // The map flags seats of my holds; trust it unless my-hold already said I have none.
+    if (signedIn && myHold.data !== null) for (const seat of seats) if (seat.heldByMe) ids.add(seat.id)
+    return ids
+  }, [holdSeatIds, seats, signedIn, myHold.data])
+  const selectedSet = useMemo(() => new Set(selected), [selected])
+
+  const seatName = useCallback(
+    (seatId: string) => {
+      const seat = seatsById.get(seatId)
+      return seat ? t.screening.seatName(seat.row, seat.number) : seatId
+    },
+    [seatsById],
+  )
+
+  // Seats in my selection that someone else now holds or bought leave the selection, with a notice.
+  // Runs whenever the map changes: on load (a selection restored after signing in) and on live updates.
+  useEffect(() => {
+    if (!seatMap.data) return
+    const taken = seatMap.data.seats
+      .filter((seat) => seat.state !== 'available' && !mine.has(seat.id) && !pendingSeats.current.has(seat.id))
+      .map((seat) => seat.id)
+    const result = applyTakenSeats(selected, taken)
+    if (result.dropped.length === 0) return
+    setSelected(result.selected)
+    setNotice(t.screening.taken(result.dropped.map((seatId) => seatName(seatId))))
+  }, [seatMap.data, mine, selected, seatName])
+
+  useSeatUpdates(
+    id,
+    (changes: SeatChange[]) => {
+      const byId = new Map(changes.map((change) => [change.id, change.state]))
+      queryClient.setQueryData<SeatMapData>(queryKeys.seatMap(id), (map) =>
+        map
+          ? {
+              ...map,
+              seats: map.seats.map((seat) => {
+                const state = byId.get(seat.id)
+                if (!state) return seat
+                const ours = holdSeatIds.has(seat.id) || pendingSeats.current.has(seat.id)
+                return { ...seat, state, heldByMe: state === 'held' && ours }
+              }),
+            }
+          : map,
+      )
+      if (signedIn && !holdStillMine(hold, changes)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.myHold(id) })
+      }
+    },
+    () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.seatMap(id) })
+      if (signedIn) void queryClient.invalidateQueries({ queryKey: queryKeys.myHold(id) })
+    },
+  )
+
+  const now = useNow(hold !== null)
+  const remaining = hold && now > 0 ? remainingSeconds(hold.expiresAt, now) : null
+
+  // The countdown reached zero: the hold is over for us even before the sweeper frees the seats.
+  const expiredHoldId = remaining === 0 ? hold?.holdId : undefined
+  useEffect(() => {
+    if (!expiredHoldId) return
+    queryClient.setQueryData<MyHold | null>(queryKeys.myHold(id), null)
+    void queryClient.invalidateQueries({ queryKey: queryKeys.seatMap(id) })
+  }, [expiredHoldId, id, queryClient])
+
+  const holdMutation = useMutation({
+    mutationFn: (seatIds: string[]) => purchaseApi.hold(id, seatIds),
+    onMutate: (seatIds) => {
+      pendingSeats.current = new Set(seatIds)
+      setNotice(null)
+    },
+    onSuccess: (created) => {
+      const next: MyHold = {
+        holdId: created.holdId,
+        seats: created.seats,
+        expiresAt: created.expiresAt,
+        pendingOrderId: null,
+        pendingPaymentUrl: null,
+      }
+      queryClient.setQueryData<MyHold | null>(queryKeys.myHold(id), next)
+      setTrackedHoldId(created.holdId)
+      setSelected(created.seats.map((seat) => seat.id))
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 401) {
+        navigate('/login', { state: { from: location.pathname } })
+      } else if (error instanceof ApiError && error.status === 409 && error.body && 'takenSeatIds' in error.body) {
+        const result = applyTakenSeats(selected, error.takenSeatIds)
+        setSelected(result.selected)
+        setNotice(t.screening.taken(result.dropped.map((seatId) => seatName(seatId))))
+      } else if (error instanceof ApiError && error.status === 409) {
+        setClosedBySale(true)
+        setNotice(null)
+      } else {
+        setNotice(t.screening.holdFailed)
+      }
+    },
+    onSettled: () => {
+      pendingSeats.current = new Set()
+      void queryClient.invalidateQueries({ queryKey: queryKeys.seatMap(id) })
+    },
+  })
+
+  const payMutation = useMutation({
+    mutationFn: (holdId: string) => purchaseApi.checkout(holdId),
+    onSuccess: (checkout) => {
+      // Coming back from the payment page, the page adopts the hold's seats; a paid order must not leave a
+      // stale selection behind for the next visit.
+      clearSelection(id)
+      window.location.assign(checkout.paymentUrl)
+    },
+    onError: (error) => {
+      setNotice(t.screening.payFailed)
+      // 404: the hold is gone; my-hold tells the page so and the selection resets.
+      if (error instanceof ApiError && error.status === 404) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.myHold(id) })
+      }
+    },
+  })
+
+  if (screening.isPending || seatMap.isPending) {
+    return (
+      <p role="status" className="py-12 text-ink-soft">
+        {t.screening.loading}
+      </p>
+    )
+  }
+  const loadError = screening.error ?? seatMap.error
+  if (loadError || !screening.data || !seatMap.data) {
+    const notFound = loadError instanceof ApiError && loadError.status === 404
+    return (
+      <div className="py-12">
+        <p role="alert" className="alert">
+          {notFound ? t.screening.notFound : t.screening.loadError(loadError?.message ?? '')}
+        </p>
+        <Link to="/" className="mt-6 inline-block text-sm font-medium underline underline-offset-4">
+          {t.screening.back}
+        </Link>
+      </div>
+    )
+  }
+
+  const show = screening.data
+  const cancelled = show.status === 'Cancelled'
+  const closed = cancelled || closedBySale
+  const chosenSeats = selected
+    .map((seatId) => seatsById.get(seatId))
+    .filter((seat): seat is SeatMapSeat => seat !== undefined)
+    .sort(seatOrder)
+  const heldExactly =
+    hold !== null && chosenSeats.length === holdSeatIds.size && chosenSeats.every((seat) => holdSeatIds.has(seat.id))
+
+  const onToggle = (seatId: string) => {
+    if (closed) return
+    const result = toggleSeat(selected, seatId)
+    setSelected(result.selected)
+    setNotice(result.limitReached ? t.screening.limit(MAX_SEATS) : null)
+  }
+
+  const onContinue = () => {
+    const seatIds = chosenSeats.map((seat) => seat.id)
+    if (!signedIn) {
+      saveSelection(id, seatIds)
+      navigate('/login', { state: { from: location.pathname } })
+      return
+    }
+    holdMutation.mutate(seatIds)
+  }
+
+  return (
+    <div className="pt-8 pb-0 sm:pt-12 lg:pb-16">
+      <Link to="/" className="text-sm font-medium text-ink-soft transition-colors hover:text-ink">
+        {t.screening.back}
+      </Link>
+      <header className="mt-3">
+        <h1 className="font-display text-[clamp(2.5rem,6vw,4.5rem)] break-words">{show.movieTitle}</h1>
+        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-ink-soft">
+          <span className="font-medium text-ink">
+            {formatDay(localDate(show.startsAt))}, {formatTime(show.startsAt)}
+          </span>
+          <span>{t.screening.hall}</span>
+          <span>{t.screening.perSeat(euro.format(show.price))}</span>
+        </p>
+      </header>
+
+      {(closed || notice) && (
+        <p role="alert" className="mt-6 alert">
+          {cancelled ? t.screening.cancelled : closedBySale ? t.screening.closed : notice}
+        </p>
+      )}
+
+      <div className="mt-8 lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-12">
+        <div className={closed ? 'opacity-60' : ''}>
+          <SeatMap seats={seats} selected={selectedSet} mine={mine} onToggle={onToggle} readOnly={closed} />
+          <SeatLegend />
+        </div>
+        <div className="sticky bottom-0 z-10 -mx-4 mt-8 border-t border-rule bg-paper px-4 py-4 sm:-mx-6 sm:px-6 lg:top-6 lg:bottom-auto lg:mx-0 lg:mt-0 lg:border-t-0 lg:bg-transparent lg:p-0">
+          <HoldPanel
+            seatNames={chosenSeats.map((seat) => t.screening.seatName(seat.row, seat.number))}
+            total={euro.format(chosenSeats.length * show.price)}
+            remaining={heldExactly ? remaining : null}
+            holdDiffers={hold !== null && !heldExactly}
+            anonymous={authStatus === 'anonymous'}
+            waiting={authStatus === 'loading'}
+            closed={closed}
+            holding={holdMutation.isPending}
+            paying={payMutation.isPending || payMutation.isSuccess}
+            onContinue={onContinue}
+            onPay={() => hold && payMutation.mutate(hold.holdId)}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
