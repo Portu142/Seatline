@@ -26,8 +26,26 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Seed__DemoPassword` | if seeding | Password shown in the README for reviewers |
 | `Swagger__Enabled` | no | Defaults to `true` (Swagger is part of the demo) |
 | `Database__MigrateOnStartup` | no | Defaults to `true`: migrations run when the container starts |
+| `Web__BaseUrl` | yes for payments | Public web URL (no trailing slash). Stripe and the simulated payment page send the customer back here |
+| `Stripe__SecretKey` | no | Stripe **test** key (`sk_test_...`). Empty = simulated payments. Any other prefix makes the API refuse to start |
+| `Stripe__WebhookSecret` | if key set | Signing secret (`whsec_...`) of the webhook endpoint below |
 
 The web needs one build-time variable: `VITE_API_URL` (the public API URL).
+
+## Payments (Stripe test mode)
+
+Without Stripe variables the API uses the simulated payment page: fine for a portfolio demo, no account needed.
+Seatline only ever uses Stripe **test mode**; to use it in a deployment:
+
+1. In the Stripe dashboard (test mode) copy the secret key (`sk_test_...`) into `Stripe__SecretKey`.
+2. Developers → Webhooks → *Add endpoint*: URL `https://<api-host>/api/payments/stripe/webhook`, events
+   `checkout.session.completed` and `checkout.session.expired`. Copy its signing secret (`whsec_...`) into
+   `Stripe__WebhookSecret`.
+3. Set `Web__BaseUrl` to the public web URL, so Checkout returns to `/orders/{id}` or back to the screening.
+4. Test card: `4242 4242 4242 4242`.
+
+The webhook answers 400 for a bad signature and 5xx on unexpected errors so Stripe retries; repeated deliveries are
+harmless (see [ADR 0003](adr/0003-hold-and-payment-window.md)).
 
 ## Option A (recommended): Render + Neon + Vercel
 

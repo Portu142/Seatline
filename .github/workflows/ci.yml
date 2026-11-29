@@ -45,7 +45,7 @@ jobs:
         run: docker build --tag seatline-api:ci api
 
   web:
-    name: Web · lint & build
+    name: Web · lint, test & build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -62,4 +62,5 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
+      - run: npm test
       - run: npm run build
