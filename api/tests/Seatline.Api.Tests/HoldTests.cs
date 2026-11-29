@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Seatline.Api.Catalog;
+using Seatline.Api.Data;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
 
@@ -673,6 +674,73 @@ public sealed class HoldTests(SeatlineApiFactory factory)
         {
             Assert.Equal(expected[i].OrderBy(c => c.Id), calls[i].OrderBy(c => c.Id));
         }
+    }
+
+    [Fact]
+    public async Task Seats_of_an_expired_hold_cleared_by_someone_else_are_not_reported_as_freed()
+    {
+        // A's expired hold covers I1 and I2. B asks for I1 and reads that hold before taking its seat locks.
+        // While B waits for the I2 lock, someone else clears A's hold and C takes I2. B must not then broadcast
+        // I2 as available: only rows its own deletes removed count as freed.
+        var notifier = new RecordingNotifier();
+        await using var host = WithNotifier(notifier);
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 3);
+        var now = DateTimeOffset.UtcNow;
+        var expiredHoldId = Guid.NewGuid();
+        SeatReservation Row(int user, Guid holdId, string label, DateTimeOffset expiresAt) => new()
+        {
+            Id = Guid.NewGuid(),
+            ScreeningId = screening.Id,
+            SeatId = S(label),
+            UserId = users[user].UserId,
+            HoldId = holdId,
+            Status = ReservationStatus.Held,
+            ExpiresAt = expiresAt,
+            CreatedAt = now.AddMinutes(-11),
+        };
+        await factory.WithDbAsync(async db =>
+        {
+            db.SeatReservations.AddRange(
+                Row(0, expiredHoldId, "I1", now.AddMinutes(-1)), Row(0, expiredHoldId, "I2", now.AddMinutes(-1)));
+            await db.SaveChangesAsync(Ct);
+        });
+
+        await using var blockerScope = factory.Services.CreateAsyncScope();
+        var blocker = blockerScope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var blockerTransaction = await blocker.Database.BeginTransactionAsync(Ct);
+        await AdvisoryLocks.AcquireAsync(blocker, AdvisoryLocks.Seat(screening.Id, S("I2")), Ct);
+
+        using var b = ClientOf(host, users[1].Client);
+        var holdByB = PostHoldAsync(b, screening.Id, Hold("I1"));
+        await WaitForAdvisoryLockWaiterAsync();
+
+        await blocker.SeatReservations.Where(r => r.HoldId == expiredHoldId).ExecuteDeleteAsync(Ct);
+        blocker.SeatReservations.Add(Row(2, Guid.NewGuid(), "I2", now.AddMinutes(10)));
+        await blocker.SaveChangesAsync(Ct);
+        await blockerTransaction.CommitAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.Created, (await holdByB).StatusCode);
+        var calls = notifier.CallsFor(screening.Id);
+        Assert.Equal([new SeatStateChange(S("I1"), SeatStates.Held)], Assert.Single(calls));
+    }
+
+    private async Task WaitForAdvisoryLockWaiterAsync()
+    {
+        for (var attempt = 0; attempt < 200; attempt++)
+        {
+            var waiting = await factory.WithDbAsync(db => db.Database
+                .SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+                .SingleAsync(Ct));
+            if (waiting > 0)
+            {
+                return;
+            }
+
+            await Task.Delay(25, Ct);
+        }
+
+        throw new TimeoutException("The hold never waited for the seat lock.");
     }
 
     [Fact]

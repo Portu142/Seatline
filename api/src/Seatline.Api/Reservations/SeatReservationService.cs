@@ -109,11 +109,10 @@ public sealed class SeatReservationService(
             // contenders queue instead of deadlocking.
             await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(userId, screeningId), ct);
 
-            var myRows = await db.SeatReservations
+            var mySeats = await db.SeatReservations
                 .Where(r => r.ScreeningId == screeningId && r.UserId == userId && r.Status == ReservationStatus.Held)
-                .Select(r => new { r.SeatId, r.ExpiresAt })
+                .Select(r => r.SeatId)
                 .ToListAsync(ct);
-            var mySeats = myRows.Select(r => r.SeatId).ToList();
 
             // Expired holds still occupy the unique index until the sweeper runs. Clear every expired hold that
             // touches a requested seat as a whole: deleting only some of its rows would let a confirmation that
@@ -153,19 +152,33 @@ public sealed class SeatReservationService(
                 return new HoldResult.Closed("This screening has already started.");
             }
 
+            // Both deletes return what they actually removed: the reads above ran before the seat locks, so a
+            // concurrent hold may already have cleared some of those rows (and re-taken their seats).
+            var clearedExpired = new List<SeatReservation>();
             if (expiredHoldIds.Count > 0)
             {
-                await db.SeatReservations
-                    .Where(r => expiredHoldIds.Contains(r.HoldId)
-                        && r.Status == ReservationStatus.Held
-                        && r.ExpiresAt <= now)
-                    .ExecuteDeleteAsync(ct);
+                var holdIds = expiredHoldIds.ToArray();
+                clearedExpired = await db.SeatReservations
+                    .FromSql($"""
+                        DELETE FROM "SeatReservations"
+                        WHERE "HoldId" = ANY({holdIds}) AND "Status" = {nameof(ReservationStatus.Held)}
+                            AND "ExpiresAt" <= {now}
+                        RETURNING *
+                        """)
+                    .AsNoTracking()
+                    .ToListAsync(ct);
             }
 
             // One hold per user and screening: the new one replaces the old one.
-            await db.SeatReservations
-                .Where(r => r.ScreeningId == screeningId && r.UserId == userId && r.Status == ReservationStatus.Held)
-                .ExecuteDeleteAsync(ct);
+            var replaced = await db.SeatReservations
+                .FromSql($"""
+                    DELETE FROM "SeatReservations"
+                    WHERE "ScreeningId" = {screeningId} AND "UserId" = {userId}
+                        AND "Status" = {nameof(ReservationStatus.Held)}
+                    RETURNING *
+                    """)
+                .AsNoTracking()
+                .ToListAsync(ct);
 
             db.SeatReservations.AddRange(seats.Select(seat => new SeatReservation
             {
@@ -181,14 +194,16 @@ public sealed class SeatReservationService(
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
 
-            // What watchers must redraw. Seats of my live hold that I keep stay held, so they are left out.
-            // Expired rows are always reported: a watcher may still draw them as held (it is never told about
-            // an expiry), and once deleted here the sweeper will not report them either.
-            var myLiveSeats = myRows.Where(r => r.ExpiresAt > now).Select(r => r.SeatId).ToHashSet();
+            // What watchers must redraw, taken only from rows this transaction removed. Seats of my live hold that
+            // I keep stay held, so they are left out. Expired rows are always reported: a watcher may still draw
+            // them as held (it is never told about an expiry), and once deleted here the sweeper will not report
+            // them either.
+            var myLiveSeats = replaced.Where(r => r.ExpiresAt > now).Select(r => r.SeatId).ToHashSet();
             changes =
             [
                 .. seats.Where(s => !myLiveSeats.Contains(s.Id)).Select(s => new SeatStateChange(s.Id, SeatStates.Held)),
-                .. mySeats.Concat(expiredSeats)
+                .. replaced.Concat(clearedExpired)
+                    .Select(r => r.SeatId)
                     .Except(seatIds)
                     .Select(seatId => new SeatStateChange(seatId, SeatStates.Available)),
             ];
