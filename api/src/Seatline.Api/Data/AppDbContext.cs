@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Catalog;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Data;
 
@@ -25,6 +26,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<Order> Orders => Set<Order>();
 
     public DbSet<OrderSeat> OrderSeats => Set<OrderSeat>();
+
+    public DbSet<Ticket> Tickets => Set<Ticket>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -53,6 +56,26 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         ConfigureCatalog(builder);
         ConfigureReservations(builder);
         ConfigureOrders(builder);
+        ConfigureTickets(builder);
+    }
+
+    private static void ConfigureTickets(ModelBuilder builder)
+    {
+        builder.Entity<Ticket>(ticket =>
+        {
+            ticket.ToTable("Tickets");
+            ticket.HasKey(t => t.Id);
+            ticket.Property(t => t.Row).HasMaxLength(1).IsRequired();
+            ticket.Property(t => t.Status).HasConversion<string>().HasMaxLength(16);
+
+            // Like seat reservations, the database refuses a second ticket for a seat of a screening.
+            ticket.HasIndex(t => new { t.ScreeningId, t.SeatId }).IsUnique();
+            ticket.HasIndex(t => t.OrderId);
+            ticket.HasOne<Order>()
+                .WithMany()
+                .HasForeignKey(t => t.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
     }
 
     private static void ConfigureOrders(ModelBuilder builder)

@@ -17,6 +17,7 @@ using Seatline.Api.Data;
 using Seatline.Api.OpenApi;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
+using Seatline.Api.Tickets;
 
 var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
@@ -102,6 +103,13 @@ services.AddPayments();
 services.AddScoped<CheckoutService>();
 services.AddScoped<PaymentEventHandler>();
 services.AddScoped<OrderLifecycle>();
+
+// --- Tickets ----------------------------------------------------------------------------------
+services.AddOptions<TicketOptions>()
+    .BindConfiguration(TicketOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+services.AddSingleton<TicketCodes>();
 
 // The simulated payment endpoints exist only while the simulated gateway is active, the Stripe webhook only while
 // Stripe is. Decided from the built configuration (MVC options are resolved after Build), so test overrides of

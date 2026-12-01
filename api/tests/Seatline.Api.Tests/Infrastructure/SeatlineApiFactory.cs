@@ -61,6 +61,7 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Default", _postgres.GetConnectionString());
         builder.UseSetting("Jwt:SigningKey", "integration-tests-signing-key-0123456789abcdef");
+        builder.UseSetting("Tickets:SigningKey", "integration-tests-ticket-signing-key-0123456789");
         builder.UseSetting("Seed:DemoUsers", "true");
         builder.UseSetting("Seed:DemoCatalog", "false");
         builder.UseSetting("Seed:DemoPassword", DemoPassword);

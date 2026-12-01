@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Data;
 using Seatline.Api.Reservations;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Payments;
 
@@ -104,10 +105,9 @@ public sealed class PaymentEventHandler(
         // Lock order step 2: decisions of every order of this hold queue here, so "is another order of this hold
         // Paid?" below cannot race a sibling that sold the hold but has not committed Paid yet.
         await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldPayment(order.HoldId), ct);
-        var seatIds = await db.OrderSeats.AsNoTracking()
-            .Where(s => s.OrderId == orderId)
-            .Select(s => s.SeatId)
-            .ToListAsync(ct);
+        // Tracked, so the locked order's Seats are filled in: they are sold below and become its tickets.
+        await db.OrderSeats.Where(s => s.OrderId == orderId).LoadAsync(ct);
+        var seatIds = order.Seats.Select(s => s.SeatId).ToList();
 
         // Lock order step 3, on a connection of its own (see remarks).
         // From the sale onwards the caller's token is no longer honoured: once the child connection has committed the
@@ -140,8 +140,13 @@ public sealed class PaymentEventHandler(
         order.ProviderPaymentId = paymentId;
         if (refundReason is null)
         {
+            var now = clock.GetUtcNow();
             order.Status = OrderStatus.Paid;
-            order.PaidAt = clock.GetUtcNow();
+            order.PaidAt = now;
+
+            // Saved with Paid in the same transaction: a Paid order always has its tickets, and a repeated delivery
+            // (which finds the order Paid above) never issues more.
+            db.Tickets.AddRange(Ticket.IssueFor(order, now));
         }
         else
         {

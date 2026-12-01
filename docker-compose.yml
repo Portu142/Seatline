@@ -30,6 +30,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Default: Host=db;Port=5432;Database=${POSTGRES_DB:-seatline};Username=${POSTGRES_USER:-seatline};Password=${POSTGRES_PASSWORD:-seatline}
       Jwt__SigningKey: ${JWT_SIGNING_KEY:-dev-only-signing-key-change-me-in-production-0123456789}
+      Tickets__SigningKey: ${TICKETS_SIGNING_KEY:-dev-only-ticket-signing-key-change-me-0123456789}
       Seed__DemoUsers: "true"
       Seed__DemoCatalog: "true"
       Seed__DemoPassword: ${DEMO_PASSWORD:-Seatline2026!}

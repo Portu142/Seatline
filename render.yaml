@@ -19,6 +19,8 @@ services:
         sync: false
       - key: Jwt__SigningKey
         generateValue: true
+      - key: Tickets__SigningKey
+        generateValue: true
       - key: Seed__DemoUsers
         value: "true"
       - key: Seed__DemoPassword
