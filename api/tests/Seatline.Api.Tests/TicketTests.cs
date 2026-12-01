@@ -199,10 +199,9 @@ public sealed class TicketTests(SeatlineApiFactory factory)
         await factory.WithDbAsync(db => db.Tickets.Where(t => t.OrderId == orderId).ExecuteDeleteAsync(Ct));
         Assert.Empty(await TicketsAsync(orderId));
 
-        var backfilled = await factory.WithDbAsync(db =>
-            TicketBackfill.RunAsync(db, TimeProvider.System, Ct));
+        var backfilled = await BackfillAsync();
 
-        Assert.True(backfilled >= 1);
+        Assert.True(backfilled.TicketedOrders >= 1);
         var tickets = await TicketsAsync(orderId);
         Assert.Equal(["F1", "F2"], tickets.Select(t => $"{t.Row}{t.Number}"));
         Assert.All(tickets, t =>
@@ -211,10 +210,16 @@ public sealed class TicketTests(SeatlineApiFactory factory)
             Assert.Equal(screeningId, t.ScreeningId);
         });
 
-        var again = await factory.WithDbAsync(db => TicketBackfill.RunAsync(db, TimeProvider.System, Ct));
+        var again = await BackfillAsync();
 
-        Assert.Equal(0, again);
+        Assert.Equal(new BackfillResult(0, 0), again);
         Assert.Equal(tickets.Select(t => t.Id), (await TicketsAsync(orderId)).Select(t => t.Id));
+    }
+
+    private async Task<BackfillResult> BackfillAsync()
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<TicketBackfill>().RunAsync(Ct);
     }
 
     [Theory]

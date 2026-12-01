@@ -308,6 +308,67 @@ public sealed class CheckoutTests(SeatlineApiFactory factory)
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Checkout_stores_the_purchase_language()
+    {
+        var screening = await NewScreeningAsync();
+        var (host, _) = NewHost();
+        var users = await TestUsers.CreateCustomersAsync(factory, 4);
+        var cases = new[] { ("es", "es"), ("fr", "en"), ("", "en"), (null, "en") };
+
+        for (var i = 0; i < cases.Length; i++)
+        {
+            var (sent, stored) = cases[i];
+            using var client = ClientOf(host, users[i].Client);
+            var hold = await HoldOkAsync(client, screening.Id, $"A{i + 1}");
+
+            var response = sent is null
+                ? await CheckoutAsync(client, hold.HoldId) // no body at all
+                : await client.PostAsJsonAsync($"/api/holds/{hold.HoldId}/checkout", new CheckoutRequest(sent), Ct);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var orderId = (await response.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!.OrderId;
+            Assert.Equal(stored, await LanguageOfAsync(orderId));
+        }
+    }
+
+    [Fact]
+    public async Task Checkout_reusing_a_pending_order_updates_its_language()
+    {
+        var screening = await NewScreeningAsync();
+        var (host, gateway) = NewHost();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = ClientOf(host, users[0].Client);
+        var hold = await HoldOkAsync(client, screening.Id, "B1");
+
+        var first = await CheckoutWithLanguageAsync(client, hold.HoldId, "en");
+        var second = await CheckoutWithLanguageAsync(client, hold.HoldId, "es");
+
+        Assert.Equal(first, second);
+        Assert.Single(gateway.Created);
+        Assert.Equal("es", await LanguageOfAsync(first.OrderId));
+
+        // Final once Paid: a later checkout of the same hold finds no Pending order to change.
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Equal(OrderStatus.Paid, await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                .HandlePaidAsync(first.OrderId, $"pi_{first.OrderId:N}", Ct));
+        }
+
+        await client.PostAsJsonAsync($"/api/holds/{hold.HoldId}/checkout", new CheckoutRequest("en"), Ct);
+        Assert.Equal("es", await LanguageOfAsync(first.OrderId));
+    }
+
+    private static async Task<CheckoutDto> CheckoutWithLanguageAsync(HttpClient client, Guid holdId, string language)
+    {
+        var response = await client.PostAsJsonAsync($"/api/holds/{holdId}/checkout", new CheckoutRequest(language), Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!;
+    }
+
+    private Task<string> LanguageOfAsync(Guid orderId) =>
+        factory.WithDbAsync(db => db.Orders.Where(o => o.Id == orderId).Select(o => o.Language).SingleAsync(Ct));
+
     /// <summary>Creates the page through the inner gateway, then runs a hook that removes the order (a lost race).</summary>
     private sealed class DeletingGateway(RecordingPaymentGateway inner, Func<Guid, Task> afterCreate) : IPaymentGateway
     {

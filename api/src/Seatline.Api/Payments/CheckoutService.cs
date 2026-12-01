@@ -35,8 +35,11 @@ public sealed class CheckoutService(
     IOptions<ScreeningOptions> screeningOptions,
     ILogger<CheckoutService> logger)
 {
-    public async Task<CheckoutResult> StartAsync(Guid holdId, Guid userId, CancellationToken ct)
+    /// <param name="language">The purchase language as sent; normalized to "en" or "es" (<see cref="OrderLanguages"/>).</param>
+    public async Task<CheckoutResult> StartAsync(Guid holdId, Guid userId, string? language, CancellationToken ct)
     {
+        var orderLanguage = OrderLanguages.Normalize(language);
+
         // Which screening is this hold on? (Needed for the owner lock; everything is re-checked under it.)
         var screeningId = await db.SeatReservations.AsNoTracking()
             .Where(r => r.HoldId == holdId && r.UserId == userId)
@@ -90,8 +93,17 @@ public sealed class CheckoutService(
                 .Where(o => o.HoldId == holdId && o.UserId == userId && o.Status == OrderStatus.Pending)
                 .OrderByDescending(o => o.CreatedAt)
                 .FirstOrDefaultAsync(ct);
+            if (pending is not null && pending.Language != orderLanguage)
+            {
+                // The latest request decides the language while the order is Pending (it is final once Paid; the
+                // Paid decision locks the order row, so it cannot interleave with this update).
+                pending.Language = orderLanguage;
+                await db.SaveChangesAsync(ct);
+            }
+
             if (pending?.PaymentUrl is { } url)
             {
+                await transaction.CommitAsync(ct);
                 return new CheckoutResult.Started(pending.Id, url);
             }
 
@@ -106,6 +118,7 @@ public sealed class CheckoutService(
                 Amount = seats.Count * screening.Price,
                 Status = OrderStatus.Pending,
                 Provider = gateway.Provider,
+                Language = orderLanguage,
                 CreatedAt = now,
                 Seats = [.. seats.Select(s => new OrderSeat { SeatId = s.SeatId, Row = s.Row, Number = s.Number })],
             };

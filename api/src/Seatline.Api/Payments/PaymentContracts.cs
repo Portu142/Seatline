@@ -2,6 +2,9 @@ using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Payments;
 
+/// <summary>Optional checkout body: <see cref="Language"/> is "en" or "es"; anything else, or no body, means "en".</summary>
+public sealed record CheckoutRequest(string? Language);
+
 public sealed record CheckoutDto(Guid OrderId, string PaymentUrl);
 
 public sealed record OrderScreeningDto(Guid Id, string MovieTitle, DateTimeOffset StartsAt, DateTimeOffset EndsAt);

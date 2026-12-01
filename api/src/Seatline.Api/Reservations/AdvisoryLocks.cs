@@ -30,6 +30,9 @@ public static class AdvisoryLocks
     /// </summary>
     public static long AuditoriumSchedule(Guid auditoriumId) => Key("auditorium-schedule", auditoriumId, Guid.Empty);
 
+    /// <summary>One startup backfill of tickets and confirmation emails at a time, across API instances.</summary>
+    public static long TicketBackfill() => Key("ticket-backfill", Guid.Empty, Guid.Empty);
+
     /// <summary>Waits for the lock; it is released when the current transaction ends.</summary>
     public static async Task AcquireAsync(AppDbContext db, long key, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({key})", ct);

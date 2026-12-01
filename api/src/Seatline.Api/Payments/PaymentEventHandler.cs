@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Seatline.Api.Data;
+using Seatline.Api.Emails;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
 
@@ -40,6 +42,9 @@ public sealed class PaymentEventHandler(
     IServiceScopeFactory scopes,
     IPaymentGateway gateway,
     TimeProvider clock,
+    TicketDocuments documents,
+    TicketEmailComposer emailComposer,
+    IOptions<EmailOptions> emailOptions,
     ILogger<PaymentEventHandler> logger)
 {
     public static string RefundKey(Guid orderId) => $"refund-{orderId}";
@@ -146,7 +151,13 @@ public sealed class PaymentEventHandler(
 
             // Saved with Paid in the same transaction: a Paid order always has its tickets, and a repeated delivery
             // (which finds the order Paid above) never issues more.
-            db.Tickets.AddRange(Ticket.IssueFor(order, now));
+            var tickets = Ticket.IssueFor(order, now);
+            db.Tickets.AddRange(tickets);
+
+            // The confirmation email's outbox row goes in the same transaction. Rendering is pure CPU (no network call
+            // under the order lock) and never throws: a failure stores the row without a body for the sender to retry.
+            var document = await documents.ForIssuedAsync(order, tickets, uncancellable);
+            db.OutgoingEmails.Add(emailComposer.Compose(document, emailOptions.Value.Enabled, now));
         }
         else
         {

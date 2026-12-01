@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Catalog;
+using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
@@ -28,6 +29,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<OrderSeat> OrderSeats => Set<OrderSeat>();
 
     public DbSet<Ticket> Tickets => Set<Ticket>();
+
+    public DbSet<OutgoingEmail> OutgoingEmails => Set<OutgoingEmail>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -57,6 +60,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         ConfigureReservations(builder);
         ConfigureOrders(builder);
         ConfigureTickets(builder);
+        ConfigureOutbox(builder);
     }
 
     private static void ConfigureTickets(ModelBuilder builder)
@@ -78,6 +82,30 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         });
     }
 
+    private static void ConfigureOutbox(ModelBuilder builder)
+    {
+        builder.Entity<OutgoingEmail>(email =>
+        {
+            email.ToTable("OutgoingEmails");
+            email.HasKey(e => e.Id);
+            email.Property(e => e.To).HasMaxLength(256).IsRequired();
+            email.Property(e => e.Subject).HasMaxLength(500);
+            email.Property(e => e.Language).HasMaxLength(2).IsRequired();
+            email.Property(e => e.Status).HasConversion<string>().HasMaxLength(16);
+            email.Property(e => e.LastError).HasMaxLength(2000);
+
+            // One confirmation per order.
+            email.HasIndex(e => e.OrderId).IsUnique();
+
+            // The sender's claim query: due Pending rows.
+            email.HasIndex(e => e.NextAttemptAt).HasFilter("\"Status\" = 'Pending'");
+            email.HasOne<Order>()
+                .WithMany()
+                .HasForeignKey(e => e.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
     private static void ConfigureOrders(ModelBuilder builder)
     {
         builder.Entity<Order>(order =>
@@ -91,6 +119,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             order.Property(o => o.PaymentUrl).HasMaxLength(2048);
             order.Property(o => o.ProviderPaymentId).HasMaxLength(255);
             order.Property(o => o.RefundReason).HasMaxLength(32);
+            order.Property(o => o.Language).HasMaxLength(2).IsRequired().HasDefaultValue(OrderLanguages.English);
             order.HasIndex(o => o.ProviderSessionId).IsUnique().HasFilter("\"ProviderSessionId\" IS NOT NULL");
             order.HasIndex(o => o.HoldId);
             order.HasOne<AppUser>()

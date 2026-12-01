@@ -14,17 +14,19 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
 {
     /// <summary>
     /// Starts the payment of a hold and returns where to pay. Calling it again for the same hold returns the same order.
+    /// The optional body carries the purchase language ("en" or "es"; anything else or no body means "en"), which the
+    /// confirmation email and the PDF use; a repeated checkout updates it while the order is still Pending.
     /// </summary>
     [HttpPost("holds/{holdId:guid}/checkout")]
     [ProducesResponseType<CheckoutDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
-    public async Task<IActionResult> Checkout(Guid holdId, CancellationToken ct)
+    public async Task<IActionResult> Checkout(Guid holdId, [FromBody] CheckoutRequest? request, CancellationToken ct)
     {
         try
         {
-            return await checkout.StartAsync(holdId, User.GetUserId(), ct) switch
+            return await checkout.StartAsync(holdId, User.GetUserId(), request?.Language, ct) switch
             {
                 CheckoutResult.Started started => Ok(new CheckoutDto(started.OrderId, started.PaymentUrl)),
                 CheckoutResult.NotFound => Problem(statusCode: StatusCodes.Status404NotFound, title: "Hold not found."),

@@ -14,6 +14,7 @@ using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Controllers;
 using Seatline.Api.Data;
+using Seatline.Api.Emails;
 using Seatline.Api.OpenApi;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
@@ -110,6 +111,17 @@ services.AddOptions<TicketOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 services.AddSingleton<TicketCodes>();
+services.AddSingleton<QrImages>();
+services.AddScoped<TicketDocuments>();
+services.AddScoped<TicketBackfill>();
+
+// --- Confirmation emails (transactional outbox) ------------------------------------------------
+services.AddOptions<EmailOptions>()
+    .BindConfiguration(EmailOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+services.AddSingleton<ITicketEmailRenderer, TicketEmailRenderer>();
+services.AddSingleton<TicketEmailComposer>();
 
 // The simulated payment endpoints exist only while the simulated gateway is active, the Stripe webhook only while
 // Stripe is. Decided from the built configuration (MVC options are resolved after Build), so test overrides of
