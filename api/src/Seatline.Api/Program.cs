@@ -20,6 +20,9 @@ using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
 
+// QuestPDF draws the ticket PDFs; the Community licence covers this portfolio project.
+QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+
 var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
 

@@ -84,14 +84,32 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
     /// <summary>Marks where the QR image of a ticket goes in the stored HTML: <c>{{qr:{ticketId:N}}}</c>.</summary>
     public static string QrPlaceholder(Guid ticketId) => $"{{{{qr:{ticketId:N}}}}}";
 
-    public RenderedEmail Render(TicketDocument doc)
+    /// <summary>
+    /// The order's show details worded as the email words them, so the PDF says the same thing: long date, time,
+    /// localized hall name, the order number and the words for "Order", "Row" and "Seat".
+    /// </summary>
+    internal sealed record ShowLabels(
+        string Date, string Time, string Hall, string OrderNumber, string Order, string Row, string Seat);
+
+    internal static ShowLabels Labels(TicketDocument doc)
     {
         // The API runs with invariant globalization, so day and month names come from the copy, not a culture.
         var copy = doc.Language == OrderLanguages.Spanish ? Spanish : English;
-        var date = copy.Date(doc.StartsAtLocal, copy.Days, copy.Months);
-        var time = doc.StartsAtLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
-        var hall = copy.HallName(doc.HallName);
-        var orderNumber = OrderNumber(doc.OrderId);
+        return new ShowLabels(
+            copy.Date(doc.StartsAtLocal, copy.Days, copy.Months),
+            doc.StartsAtLocal.ToString("HH:mm", CultureInfo.InvariantCulture),
+            copy.HallName(doc.HallName),
+            OrderNumber(doc.OrderId),
+            copy.Order,
+            copy.Row,
+            copy.Seat);
+    }
+
+    public RenderedEmail Render(TicketDocument doc)
+    {
+        var copy = doc.Language == OrderLanguages.Spanish ? Spanish : English;
+        var labels = Labels(doc);
+        var (date, time, hall, orderNumber) = (labels.Date, labels.Time, labels.Hall, labels.OrderNumber);
 
         return new RenderedEmail(
             copy.Subject(doc.MovieTitle),
@@ -99,7 +117,7 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
             Text(doc, copy, date, time, hall, orderNumber));
     }
 
-    private static string OrderNumber(Guid orderId) => orderId.ToString("N")[..8].ToUpperInvariant();
+    internal static string OrderNumber(Guid orderId) => orderId.ToString("N")[..8].ToUpperInvariant();
 
     /// <summary>
     /// Encodes the five characters that matter in HTML text and quoted attributes. Unlike WebUtility.HtmlEncode it

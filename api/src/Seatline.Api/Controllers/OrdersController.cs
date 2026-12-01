@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
 using Seatline.Api.Payments;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Controllers;
 
@@ -52,4 +54,20 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
         await OrderQueries.GetDtoAsync(db, id, User.GetUserId(), ct) is { } order
             ? order
             : Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
+
+    /// <summary>The PDF with one page per ticket of one of the caller's Paid orders. Any other order is a 404.</summary>
+    [HttpGet("orders/{id:guid}/tickets.pdf")]
+    [Produces("application/pdf")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> TicketsPdf(Guid id, [FromServices] TicketDocuments documents, CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        var owned = await db.Orders.AsNoTracking()
+            .AnyAsync(o => o.Id == id && o.UserId == userId && o.Status == OrderStatus.Paid, ct);
+        var document = owned ? await documents.LoadAsync(id, ct) : null;
+        return document is null
+            ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.")
+            : File(TicketPdf.Render(document), "application/pdf", TicketPdf.FileName(id));
+    }
 }
