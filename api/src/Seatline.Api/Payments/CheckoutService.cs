@@ -95,10 +95,14 @@ public sealed class CheckoutService(
                 .FirstOrDefaultAsync(ct);
             if (pending is not null && pending.Language != orderLanguage)
             {
-                // The latest request decides the language while the order is Pending (it is final once Paid; the
-                // Paid decision locks the order row, so it cannot interleave with this update).
-                pending.Language = orderLanguage;
-                await db.SaveChangesAsync(ct);
+                // The latest request decides the language while the order is Pending; it is final once Paid. The read
+                // above is not locked (no order row lock may be taken here, see PaymentEventHandler), so a Paid
+                // decision can commit in between: the update is guarded on Status = Pending. If the Paid transaction
+                // holds the row, the UPDATE waits for it and then re-checks the guard, changing nothing.
+                // (The tracked copy is left as read; nothing below saves it.)
+                await db.Orders
+                    .Where(o => o.Id == pending.Id && o.Status == OrderStatus.Pending)
+                    .ExecuteUpdateAsync(s => s.SetProperty(o => o.Language, orderLanguage), ct);
             }
 
             if (pending?.PaymentUrl is { } url)
