@@ -147,6 +147,27 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
         Assert.Equal("seatline-tickets-0123abcd.pdf", TicketPdf.FileName(orderId));
     }
 
+    [Theory]
+    [InlineData("words")]
+    [InlineData("unbroken")]
+    public void Render_keeps_one_page_per_ticket_for_a_200_character_title(string kind)
+    {
+        var title = kind == "words"
+            ? string.Join(' ', Enumerable.Repeat("Cinema", 29))[..200]
+            : new string('W', 200);
+        var tickets = Enumerable.Range(1, 8)
+            .Select(i => new TicketLine(Guid.CreateVersion7(), "C", i, $"SL1.{i}.sig", TicketStatus.Valid))
+            .ToList();
+        foreach (var language in new[] { "en", "es" })
+        {
+            var doc = new TicketDocument(
+                Guid.NewGuid(), language, "a@b.c", title, "Hall 1",
+                new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)), tickets);
+
+            Assert.Equal(8, PageCount(TicketPdf.Render(doc)));
+        }
+    }
+
     [Fact]
     public void Render_makes_one_page_per_ticket_in_both_languages()
     {

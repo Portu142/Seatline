@@ -55,7 +55,7 @@ public static class TicketPdf
                         column.Item().Padding(12).Column(body =>
                         {
                             body.Spacing(4);
-                            body.Item().Text(doc.MovieTitle).FontSize(18).ExtraBold();
+                            body.Item().Text(doc.MovieTitle).FontSize(18).ExtraBold().ClampLines(3);
                             body.Item().Text($"{labels.Date} · {labels.Time}").FontSize(11);
                             body.Item().Text(labels.Hall).FontSize(11);
                             body.Item().PaddingTop(6).Text($"{labels.Row} {ticket.Row} · {labels.Seat} {ticket.Number}")
