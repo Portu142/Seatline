@@ -22,7 +22,9 @@ and the same email can be opened from the order page.
 - "My tickets" page: upcoming and past screenings, QR full screen, PDF download.
 - Confirmation email with one QR per seat and the PDF attached, in the purchase language.
 - Reliable delivery: email stored in an outbox with the Paid transaction, sent by a
-  background worker with retries.
+  background worker with retries for about 30 minutes.
+- No email, no charge: if the tickets cannot be emailed after the retries, the purchase is
+  cancelled (tickets `Cancelled`, seats back on sale) and refunded automatically.
 - In-app email viewer on the order page that shows the stored email.
 - PDF with one page per ticket, styled like a printed cinema ticket.
 - Home-page copy that already promises an uncopyable QR ticket stays true.
@@ -30,7 +32,8 @@ and the same email can be opened from the order page.
 ## Non-goals
 
 - Scanning and marking tickets as used at the door (block 5). The ticket status exists
-  (`Valid`, `Used`, `Cancelled`) but only `Valid` is produced in this block.
+  (`Valid`, `Used`, `Cancelled`); this block produces `Valid`, and `Cancelled` only when
+  the tickets could not be emailed.
 - Ticket types and reduced prices, transfers, cancellations or refunds requested by the
   customer (later phases).
 - Wallet passes (Apple/Google), SMS.
@@ -43,6 +46,7 @@ and the same email can be opened from the order page.
 - A ticket code that encodes anything a customer could edit to get another valid ticket
   (seat, screening) without the signature failing.
 - Losing a confirmation email because the SMTP server was down or the API restarted.
+- Keeping a customer's money when their tickets could not be emailed.
 - The viewer showing something different from what was (or would be) sent.
 - Secrets (QR signing key, SMTP password) in code or committed config.
 
@@ -103,8 +107,8 @@ existing database initializer, after migrations) gives every `Paid` order withou
 its tickets and a `NotSent` outbox row. Only local databases have such orders today.
 
 **Cancelled screenings**: admin cancel already refuses (409) once any seat is sold, so a
-screening with tickets cannot be cancelled in this block. Tickets therefore only ever
-start as `Valid`.
+screening with tickets cannot be cancelled in this block. Tickets start as `Valid` and
+become `Cancelled` only through "No email, no charge" below.
 
 ### Ticket codes
 
@@ -149,11 +153,12 @@ New table `OutgoingEmails`: `Id`, `OrderId` (unique — one confirmation per ord
   rows are written with status `NotSent` and no worker runs. The viewer says the demo
   does not send email. `NotSent` is final: switching sending on later sends only emails
   of new purchases. *(My call.)*
-- **Rendering must never block a payment** *(my call)*: tickets are mandatory in the Paid
-  transaction, but if rendering the email throws (a bug), the order still becomes Paid and
-  the outbox row is stored with status `Failed` and the error in `LastError`, logged as an
-  error. The customer still has tickets and the PDF; the failure is visible, not silent.
-  The account email always exists (Identity requires a unique email).
+- **Rendering never blocks the Paid transaction, but no email means no charge** (decided
+  by Portu on 2026-12-02): tickets are mandatory in the Paid transaction. If rendering the
+  email throws, the order still becomes Paid and the outbox row is stored `Pending` with no
+  body and the error in `LastError`; the sender retries rendering on each attempt, within
+  the same retry window as sending (below). The account email always exists (Identity
+  requires a unique email).
 - **"Same document"** means the same content: the PDF is regenerated from the tickets each
   time and may differ in embedded metadata such as the creation timestamp.
 
@@ -164,12 +169,40 @@ New table `OutgoingEmails`: `Id`, `OrderId` (unique — one confirmation per ord
 1. Claim up to 10 due rows: `Pending`, `NextAttemptAt <= now`, lease empty or expired —
    set `LeaseUntil = now + 2 min` with `FOR UPDATE SKIP LOCKED`, commit. Several API
    instances never send the same row twice at once.
-2. For each row, outside any transaction: build the MIME message (HTML + text, inline QR
-   PNGs, PDF attachment `seatline-tickets-{orderId8}.pdf`) and send it through
-   `ISmtpSender` (MailKit).
-3. Success → `Sent`, `SentAt`. Failure → `Attempts + 1`, `LastError`, `NextAttemptAt` with
-   backoff 30 s, 2 min, 10 min, 30 min, 1 h…; after 8 attempts → `Failed` (logged as an
-   error). Lease cleared either way.
+2. For each row, outside any transaction: render it first if it has no body yet, then
+   build the MIME message (HTML + text, inline QR PNGs, PDF attachment
+   `seatline-tickets-{orderId8}.pdf`) and send it through `ISmtpSender` (MailKit).
+3. Success → `Sent`, `SentAt`. Failure (rendering or sending) → `Attempts + 1`,
+   `LastError`, `NextAttemptAt` with backoff **30 s, 2 min, 5 min, 10 min, 15 min** (about
+   30 minutes in total). Lease cleared either way.
+4. After the 5th failed retry (6 attempts in all) → `Failed`, logged as an error, and the
+   order is **cancelled and refunded** (below).
+
+"Sent" means the SMTP server accepted the message; a later bounce (e.g. a mistyped
+address) is not detected.
+
+### No email, no charge (decided by Portu)
+
+When the outbox row ends `Failed`, the sender calls a new
+`PaymentEventHandler.HandleEmailUndeliverableAsync(orderId)`:
+
+1. Lock the order. Only a `Paid` order is affected (anything else: no-op, so repeats are
+   harmless). This is the one allowed transition out of `Paid`.
+2. In the same order-locked transaction: tickets → `Cancelled`; order → `Refunding` with
+   reason `email_undeliverable`. The order's `Sold` seat rows are released (deleted) through
+   `SeatReservationService` on its own scope, following the existing rule (order lock
+   first, reservation locks inside the reservation service; never the other way round) and
+   only if the screening has not started — after it started the seats stay sold and only
+   the money goes back. Freed seats are broadcast as `available` after commit.
+3. Then the existing two-phase refund completes it (`refund-{orderId}` key, no network call
+   under the order lock, resumed by the sweeper if interrupted) → `Refunded`.
+
+While the retries run (up to ~30 minutes) the customer already sees the tickets, the QRs
+and the PDF (Portu's choice). If the order is then cancelled, they show as `Cancelled` and
+the order page says the purchase was cancelled because the tickets could not be emailed
+and the money was refunded. The PDF endpoint answers 404 for a refunded order.
+
+Sending switched off (`NotSent`) never triggers this: there is no email to fail.
 
 Configuration: `Email:Enabled`, `Email:From`, `Email:FromName` ("Seatline"),
 `Email:PollSeconds`, `Smtp:Host`, `Smtp:Port`, `Smtp:Username`, `Smtp:Password`,
@@ -218,14 +251,20 @@ API (real PostgreSQL):
 - Paid writes exactly one outbox row in the same transaction (no row if the transaction
   rolls back); language follows the order.
 - Sender: sends a due row through a fake `ISmtpSender` with the QR images and the PDF;
-  failure schedules the backoff; 8 failures → `Failed`; two senders running at once send a
-  row once; `Email:Enabled = false` → `NotSent`, nothing sent.
+  failure schedules the 30 s / 2 / 5 / 10 / 15 min backoff; the 6th failure → `Failed`;
+  two senders running at once send a row once; `Email:Enabled = false` → `NotSent`, nothing
+  sent, never refunded.
+- No email, no charge: a row that ends `Failed` cancels the tickets, frees the seats (if
+  the screening hasn't started), refunds exactly once with reason `email_undeliverable`;
+  a render failure that later succeeds sends normally; repeating the undeliverable event
+  changes nothing.
 - One end-to-end test with a real SMTP server in a container (Mailpit via Testcontainers,
   like the existing PostgreSQL container; CI runners have Docker) receiving the message
   with the PDF attachment.
 - Backfill: a Paid order without tickets gets them and a `NotSent` row once; running the
   initializer again changes nothing.
-- A render failure still leaves the order Paid with tickets and a `Failed` outbox row.
+- A render failure still leaves the order Paid with tickets and a `Pending` outbox row that
+  the sender retries.
 - Endpoints: owner-only (another user → 404), PDF starts with `%PDF`, email viewer HTML
   contains a `data:image/png` per ticket.
 
