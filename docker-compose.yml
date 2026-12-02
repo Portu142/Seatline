@@ -2,7 +2,7 @@
 # Containers restart on their own whenever Docker starts (e.g. when you open Ubuntu/WSL again).
 #   API + Swagger  -> http://localhost:8080/swagger
 #   Web            -> http://localhost:4173
-#   Mailpit (SMTP) -> http://localhost:8025   (used from block 4, ticket emails)
+#   Mailpit (SMTP) -> http://localhost:8025   (ticket emails)
 name: seatline
 
 services:
@@ -41,11 +41,14 @@ services:
       Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:-}
       Web__BaseUrl: http://localhost:4173
       # Ticket emails go to Mailpit (read them at http://localhost:8025).
-      Email__Enabled: "true"
-      Email__From: tickets@seatline.dev
+      Email__Enabled: ${EMAIL_ENABLED:-true}
+      Email__From: ${EMAIL_FROM:-tickets@seatline.dev}
       Email__FromName: Seatline
-      Smtp__Host: mailpit
-      Smtp__Port: "1025"
+      Smtp__Host: ${SMTP_HOST:-mailpit}
+      Smtp__Port: ${SMTP_PORT:-1025}
+      Smtp__Username: ${SMTP_USERNAME:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+      Smtp__UseSsl: ${SMTP_USE_SSL:-false}
     ports:
       - "8080:8080"
     depends_on:
