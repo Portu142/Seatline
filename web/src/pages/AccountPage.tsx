@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import { t } from '../i18n'
 import { authApi, apiFetch, type AreaResponse } from '../lib/api'
 import { useAuth } from '../auth/useAuth'
@@ -56,7 +57,11 @@ export function AccountPage() {
         </p>
       )}
 
-      <p className="mt-8 text-sm text-ink-soft">{t.account.ticketsSoon}</p>
+      <p className="mt-8">
+        <Link to="/tickets" className="btn-primary inline-block">
+          {t.account.ticketsLink}
+        </Link>
+      </p>
     </div>
   )
 }

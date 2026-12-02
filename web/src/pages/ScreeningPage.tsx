@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { useAuth } from '../auth/useAuth'
 import { HoldPanel } from '../components/HoldPanel'
 import { SeatLegend, SeatMap } from '../components/SeatMap'
-import { locale, t } from '../i18n'
+import { language, locale, t } from '../i18n'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
 import { remainingSeconds } from '../lib/countdown'
@@ -216,7 +216,7 @@ function Screening({ id }: { id: string }) {
   })
 
   const payMutation = useMutation({
-    mutationFn: (holdId: string) => purchaseApi.checkout(holdId),
+    mutationFn: (holdId: string) => purchaseApi.checkout(holdId, language),
     onSuccess: (checkout, holdId) => {
       // Coming back from the payment page, the page adopts the hold's seats; a paid order must not leave a
       // stale selection behind for the next visit. The marker lets the page say so if the hold ran out meanwhile.

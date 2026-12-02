@@ -100,6 +100,9 @@ export const queryKeys = {
   seatMap: (id: string) => ['seat-map', id] as const,
   myHold: (id: string) => ['my-hold', id] as const,
   order: (id: string) => ['order', id] as const,
+  tickets: ['tickets'] as const,
+  ticketQr: (id: string) => ['ticket-qr', id] as const,
+  orderEmail: (id: string) => ['order-email', id] as const,
 }
 
 const json = (method: string, body?: unknown): RequestInit => ({

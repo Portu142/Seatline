@@ -1,3 +1,4 @@
+import type { Language } from '../i18n'
 import { apiFetch } from './api'
 
 export type SeatState = 'available' | 'held' | 'sold'
@@ -42,7 +43,8 @@ export interface MyHold {
 
 export type OrderStatus = 'Pending' | 'Paid' | 'Expired' | 'Refunding' | 'Refunded'
 
-export type RefundReason = 'seats_taken' | 'screening_cancelled' | 'screening_started' | 'duplicate_payment'
+export type RefundReason =
+  'seats_taken' | 'screening_cancelled' | 'screening_started' | 'duplicate_payment' | 'email_undeliverable'
 
 export interface Order {
   id: string
@@ -83,7 +85,9 @@ export const purchaseApi = {
   /** Resolves to null when the user has no active hold (the API answers 204). */
   myHold: async (screeningId: string): Promise<MyHold | null> =>
     (await apiFetch<MyHold | undefined>(`/api/screenings/${screeningId}/my-hold`)) ?? null,
-  checkout: (holdId: string) => apiFetch<Checkout>(`/api/holds/${holdId}/checkout`, { method: 'POST' }),
+  /** The language goes on the order: the confirmation email and the PDF are written in it. */
+  checkout: (holdId: string, language: Language) =>
+    apiFetch<Checkout>(`/api/holds/${holdId}/checkout`, { method: 'POST', body: JSON.stringify({ language }) }),
   order: (id: string) => apiFetch<Order>(`/api/orders/${id}`),
   simulatedPay: (orderId: string) => apiFetch<Order>(`/api/payments/simulated/${orderId}/pay`, { method: 'POST' }),
   simulatedCancel: (orderId: string) => apiFetch<void>(`/api/payments/simulated/${orderId}/cancel`, { method: 'POST' }),

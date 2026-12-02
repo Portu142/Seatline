@@ -14,9 +14,14 @@ using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Controllers;
 using Seatline.Api.Data;
+using Seatline.Api.Emails;
 using Seatline.Api.OpenApi;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
+using Seatline.Api.Tickets;
+
+// QuestPDF draws the ticket PDFs; the Community licence covers this portfolio project.
+QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
 
 var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
@@ -102,6 +107,39 @@ services.AddPayments();
 services.AddScoped<CheckoutService>();
 services.AddScoped<PaymentEventHandler>();
 services.AddScoped<OrderLifecycle>();
+
+// --- Tickets ----------------------------------------------------------------------------------
+services.AddOptions<TicketOptions>()
+    .BindConfiguration(TicketOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+services.AddSingleton<TicketCodes>();
+services.AddSingleton<QrImages>();
+services.AddScoped<TicketDocuments>();
+services.AddScoped<TicketBackfill>();
+
+// --- Confirmation emails (transactional outbox) ------------------------------------------------
+services.AddSingleton<IValidateOptions<EmailOptions>, EmailOptionsValidator>();
+services.AddOptions<EmailOptions>()
+    .BindConfiguration(EmailOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+services.AddSingleton<ITicketEmailRenderer, TicketEmailRenderer>();
+services.AddSingleton<TicketEmailComposer>();
+services.AddSingleton<IValidateOptions<SmtpOptions>, SmtpOptionsValidator>();
+services.AddOptions<SmtpOptions>()
+    .BindConfiguration(SmtpOptions.SectionName)
+    .ValidateOnStart();
+services.AddSingleton<ISmtpSender, MailKitSmtpSender>();
+services.AddSingleton<TicketEmailMessageBuilder>();
+services.AddScoped<IEmailUndeliverableHandler>(sp => sp.GetRequiredService<PaymentEventHandler>());
+
+// The outbox sender runs only while sending is switched on. Decided when the hosted services are resolved (after
+// Build), from the final configuration, so test overrides of Email:Enabled are honoured.
+services.AddSingleton<EmailOutboxSender>();
+services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<IOptions<EmailOptions>>().Value.Enabled
+    ? sp.GetRequiredService<EmailOutboxSender>()
+    : new EmailSendingDisabled());
 
 // The simulated payment endpoints exist only while the simulated gateway is active, the Stripe webhook only while
 // Stripe is. Decided from the built configuration (MVC options are resolved after Build), so test overrides of

@@ -2,7 +2,7 @@
 # Containers restart on their own whenever Docker starts (e.g. when you open Ubuntu/WSL again).
 #   API + Swagger  -> http://localhost:8080/swagger
 #   Web            -> http://localhost:4173
-#   Mailpit (SMTP) -> http://localhost:8025   (used from block 4, ticket emails)
+#   Mailpit (SMTP) -> http://localhost:8025   (ticket emails)
 name: seatline
 
 services:
@@ -30,6 +30,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Default: Host=db;Port=5432;Database=${POSTGRES_DB:-seatline};Username=${POSTGRES_USER:-seatline};Password=${POSTGRES_PASSWORD:-seatline}
       Jwt__SigningKey: ${JWT_SIGNING_KEY:-dev-only-signing-key-change-me-in-production-0123456789}
+      Tickets__SigningKey: ${TICKETS_SIGNING_KEY:-dev-only-ticket-signing-key-change-me-0123456789}
       Seed__DemoUsers: "true"
       Seed__DemoCatalog: "true"
       Seed__DemoPassword: ${DEMO_PASSWORD:-Seatline2026!}
@@ -39,11 +40,22 @@ services:
       Stripe__SecretKey: ${STRIPE_SECRET_KEY:-}
       Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:-}
       Web__BaseUrl: http://localhost:4173
+      # Ticket emails go to Mailpit (read them at http://localhost:8025).
+      Email__Enabled: ${EMAIL_ENABLED:-true}
+      Email__From: ${EMAIL_FROM:-tickets@seatline.dev}
+      Email__FromName: Seatline
+      Smtp__Host: ${SMTP_HOST:-mailpit}
+      Smtp__Port: ${SMTP_PORT:-1025}
+      Smtp__Username: ${SMTP_USERNAME:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+      Smtp__UseSsl: ${SMTP_USE_SSL:-false}
     ports:
       - "8080:8080"
     depends_on:
       db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
 
   # Forwards Stripe test webhooks to the API. Off by default: `docker compose --profile stripe up -d`.
   stripe-cli:

@@ -35,8 +35,11 @@ public sealed class CheckoutService(
     IOptions<ScreeningOptions> screeningOptions,
     ILogger<CheckoutService> logger)
 {
-    public async Task<CheckoutResult> StartAsync(Guid holdId, Guid userId, CancellationToken ct)
+    /// <param name="language">The purchase language as sent; normalized to "en" or "es" (<see cref="OrderLanguages"/>).</param>
+    public async Task<CheckoutResult> StartAsync(Guid holdId, Guid userId, string? language, CancellationToken ct)
     {
+        var orderLanguage = OrderLanguages.Normalize(language);
+
         // Which screening is this hold on? (Needed for the owner lock; everything is re-checked under it.)
         var screeningId = await db.SeatReservations.AsNoTracking()
             .Where(r => r.HoldId == holdId && r.UserId == userId)
@@ -49,6 +52,7 @@ public sealed class CheckoutService(
 
         Order order;
         string description;
+        Guid? languageChange = null;
         await using (var transaction = await db.Database.BeginTransactionAsync(ct))
         {
             // The same per-(user, screening) lock the hold changes take, so a double click cannot create two orders
@@ -90,8 +94,19 @@ public sealed class CheckoutService(
                 .Where(o => o.HoldId == holdId && o.UserId == userId && o.Status == OrderStatus.Pending)
                 .OrderByDescending(o => o.CreatedAt)
                 .FirstOrDefaultAsync(ct);
+            // The latest request decides the language while the order is Pending; it is final once Paid. It is changed
+            // only after this transaction has committed: the guarded UPDATE row-locks the order, and no order row lock
+            // may be taken while the owner lock is held (the Paid decision holds the order row and then waits for this
+            // lock, see PaymentEventHandler). (The tracked copy is left as read; nothing below saves it.)
+            if (pending is not null && pending.Language != orderLanguage)
+            {
+                languageChange = pending.Id;
+            }
+
             if (pending?.PaymentUrl is { } url)
             {
+                await transaction.CommitAsync(ct);
+                await SetPendingLanguageAsync(languageChange, orderLanguage, ct);
                 return new CheckoutResult.Started(pending.Id, url);
             }
 
@@ -106,6 +121,7 @@ public sealed class CheckoutService(
                 Amount = seats.Count * screening.Price,
                 Status = OrderStatus.Pending,
                 Provider = gateway.Provider,
+                Language = orderLanguage,
                 CreatedAt = now,
                 Seats = [.. seats.Select(s => new OrderSeat { SeatId = s.SeatId, Row = s.Row, Number = s.Number })],
             };
@@ -117,6 +133,8 @@ public sealed class CheckoutService(
 
             await transaction.CommitAsync(ct);
         }
+
+        await SetPendingLanguageAsync(languageChange, orderLanguage, ct);
 
         PaymentPage page;
         try
@@ -162,6 +180,23 @@ public sealed class CheckoutService(
         }
 
         throw new PaymentUnavailableException(new InvalidOperationException("The order was closed during checkout."));
+    }
+
+    /// <summary>
+    /// Sets the language of a Pending order, with no reservation lock held. The read that chose the order was not
+    /// locked, so a Paid decision can commit in between: the update is guarded on Status = Pending. If the Paid
+    /// transaction holds the row, the UPDATE waits for it and then re-checks the guard, changing nothing.
+    /// </summary>
+    private async Task SetPendingLanguageAsync(Guid? orderId, string language, CancellationToken ct)
+    {
+        if (orderId is not { } id)
+        {
+            return;
+        }
+
+        await db.Orders
+            .Where(o => o.Id == id && o.Status == OrderStatus.Pending)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Language, language), ct);
     }
 
     /// <summary>The caller's live hold on the screening, or null when they have none.</summary>

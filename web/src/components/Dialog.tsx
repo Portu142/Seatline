@@ -6,10 +6,12 @@ interface DialogProps {
   onClose: () => void
   title: string
   children: ReactNode
+  /** `wide` for content that needs room, such as an email body. */
+  size?: 'normal' | 'wide'
 }
 
 /** Modal built on the native <dialog>: focus is trapped, Escape closes, focus returns to the trigger. */
-export function Dialog({ open, onClose, title, children }: DialogProps) {
+export function Dialog({ open, onClose, title, children, size = 'normal' }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const pressedOnBackdrop = useRef(false)
   const titleId = useId()
@@ -45,7 +47,7 @@ export function Dialog({ open, onClose, title, children }: DialogProps) {
         pressedOnBackdrop.current = false
         if (startedOnBackdrop && event.target === ref.current) onClose()
       }}
-      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-md border border-rule bg-paper p-0 text-ink shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45)]"
+      className={`m-auto w-[calc(100%-2rem)] ${size === 'wide' ? 'max-w-3xl' : 'max-w-lg'} rounded-md border border-rule bg-paper p-0 text-ink shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45)]`}
     >
       <div className="p-6">
         <div className="flex items-start justify-between gap-4">

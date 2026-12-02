@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Seatline.Api.Data;
+using Seatline.Api.Emails;
 using Seatline.Api.Reservations;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Payments;
 
@@ -33,13 +36,23 @@ namespace Seatline.Api.Payments;
 /// <c>refund-{orderId}</c> outside the lock, then commit Refunded. A failure in between leaves Refunding, which the
 /// next Paid delivery or <see cref="ResumeRefundAsync"/> completes; the key makes the repeat safe.
 /// </para>
+/// <para>
+/// The one transition out of Paid is <see cref="HandleEmailUndeliverableAsync"/> ("no email, no charge"). It commits
+/// tickets Cancelled + Refunding under the order row and hold-payment locks first; only then, without the order row
+/// lock, <see cref="ReleaseUndeliverableSeatsAsync"/> re-takes the hold-payment lock and releases the seats through
+/// <see cref="SeatReservationService.ReleaseSoldSeatsAsync"/> (reservation locks inside it); then the two-phase refund.
+/// A seat is therefore never back on sale while a live ticket for it exists.
+/// </para>
 /// </remarks>
 public sealed class PaymentEventHandler(
     AppDbContext db,
     IServiceScopeFactory scopes,
     IPaymentGateway gateway,
     TimeProvider clock,
-    ILogger<PaymentEventHandler> logger)
+    TicketDocuments documents,
+    TicketEmailComposer emailComposer,
+    IOptions<EmailOptions> emailOptions,
+    ILogger<PaymentEventHandler> logger) : IEmailUndeliverableHandler
 {
     public static string RefundKey(Guid orderId) => $"refund-{orderId}";
 
@@ -80,6 +93,125 @@ public sealed class PaymentEventHandler(
     /// <summary>Completes the refund of a <see cref="OrderStatus.Refunding"/> order; any other order is left as is.</summary>
     public async Task ResumeRefundAsync(Guid orderId, CancellationToken ct) => await CompleteRefundAsync(orderId, ct);
 
+    /// <summary>
+    /// "No email, no charge": the order's confirmation email could not be delivered, so a Paid order is cancelled and
+    /// refunded. Its tickets become Cancelled and the order Refunding (reason
+    /// <see cref="RefundReasons.EmailUndeliverable"/>) in one committed step; then its seats go back on sale unless the
+    /// screening has started (<see cref="ReleaseUndeliverableSeatsAsync"/>); then the usual two-phase refund completes
+    /// it. Any other order is left as is, so repeated or concurrent reports are harmless: only the call that moves the
+    /// order out of Paid releases seats and calls the gateway. Whatever it cannot finish (release, refund) the sweeper
+    /// finishes.
+    /// </summary>
+    public async Task HandleEmailUndeliverableAsync(Guid orderId, CancellationToken ct)
+    {
+        if (!await CancelUndeliverableAsync(orderId, ct))
+        {
+            return;
+        }
+
+        try
+        {
+            await ReleaseUndeliverableSeatsAsync(orderId, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // The order is already cancelled, so the money must not wait for the seats: refund now and let the
+            // sweeper release the seats (OrderLifecycle.ReleaseUndeliverableSeatsAsync).
+            logger.LogError(e, "Releasing the seats of cancelled order {OrderId} failed; the sweeper retries it.", orderId);
+        }
+
+        await CompleteRefundAsync(orderId, ct);
+    }
+
+    /// <summary>
+    /// Puts the seats of an order cancelled by "no email, no charge" back on sale, unless the screening has started or
+    /// another order of the same hold is Paid (it adopted the still-sold seats: releasing them would sell them twice).
+    /// Idempotent by hold; called right after the cancellation and by the sweeper until no sold seat of the hold is left.
+    /// </summary>
+    /// <remarks>
+    /// Holds no order row lock. It re-takes the hold-payment lock (lock order step 2, transaction-scoped) so no Paid
+    /// decision of a sibling order runs meanwhile, and the reservation locks are taken inside
+    /// <see cref="SeatReservationService.ReleaseSoldSeatsAsync"/> on a connection of its own (step 3).
+    /// </remarks>
+    public async Task ReleaseUndeliverableSeatsAsync(Guid orderId, CancellationToken ct)
+    {
+        var order = await db.Orders.AsNoTracking()
+            .Where(o => o.Id == orderId)
+            .Select(o => new { o.HoldId, o.ScreeningId, o.Status, o.RefundReason })
+            .FirstOrDefaultAsync(ct);
+        if (order is null
+            || order.RefundReason != RefundReasons.EmailUndeliverable
+            || order.Status is not (OrderStatus.Refunding or OrderStatus.Refunded))
+        {
+            return;
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldPayment(order.HoldId), ct);
+
+        // Read under the lock: a sibling's Paid decision has either committed (and is seen here) or not started.
+        if (await db.Orders.AnyAsync(o => o.HoldId == order.HoldId && o.Status == OrderStatus.Paid, ct))
+        {
+            await transaction.CommitAsync(ct);
+            logger.LogInformation(
+                "Seats of cancelled order {OrderId} stay sold: another order of its hold is Paid.", orderId);
+            return;
+        }
+
+        bool released;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            released = await scope.ServiceProvider.GetRequiredService<SeatReservationService>()
+                .ReleaseSoldSeatsAsync(order.ScreeningId, order.HoldId, ct);
+        }
+
+        await transaction.CommitAsync(ct);
+        if (released)
+        {
+            logger.LogInformation("Seats of cancelled order {OrderId} are back on sale.", orderId);
+        }
+    }
+
+    /// <summary>
+    /// Step 1 of the "no email, no charge" refund, under the order lock: tickets Cancelled and the order Refunding,
+    /// committed together before any seat is released, so a seat is never on sale while a live ticket exists for it.
+    /// True when the order was Paid.
+    /// </summary>
+    private async Task<bool> CancelUndeliverableAsync(Guid orderId, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+        // Lock order step 1.
+        var order = await LockOrderAsync(orderId, ct);
+        if (order is null)
+        {
+            logger.LogWarning("Undeliverable email reported for unknown order {OrderId}; ignored.", orderId);
+            return false;
+        }
+
+        if (order.Status != OrderStatus.Paid)
+        {
+            // Already cancelled by an earlier report, or never sold: nothing to do.
+            await transaction.CommitAsync(ct);
+            return false;
+        }
+
+        // Lock order step 2: a Paid decision of another order of this hold waits until this one has committed, so it
+        // reads this order either as Paid (and refunds itself as a duplicate) or as Refunding (and keeps the seats).
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldPayment(order.HoldId), ct);
+
+        await db.Tickets
+            .Where(t => t.OrderId == orderId && t.Status != TicketStatus.Cancelled)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TicketStatus.Cancelled), ct);
+        order.Status = OrderStatus.Refunding;
+        order.RefundReason = RefundReasons.EmailUndeliverable;
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        logger.LogWarning(
+            "The tickets of order {OrderId} could not be emailed; tickets cancelled, refunding.", orderId);
+        return true;
+    }
+
     /// <summary>The locked decision of a Paid event (the spec's "Payment events → Paid").</summary>
     private async Task<OrderStatus> DecidePaidAsync(Guid orderId, string paymentId, CancellationToken ct)
     {
@@ -104,10 +236,9 @@ public sealed class PaymentEventHandler(
         // Lock order step 2: decisions of every order of this hold queue here, so "is another order of this hold
         // Paid?" below cannot race a sibling that sold the hold but has not committed Paid yet.
         await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldPayment(order.HoldId), ct);
-        var seatIds = await db.OrderSeats.AsNoTracking()
-            .Where(s => s.OrderId == orderId)
-            .Select(s => s.SeatId)
-            .ToListAsync(ct);
+        // Tracked, so the locked order's Seats are filled in: they are sold below and become its tickets.
+        await db.OrderSeats.Where(s => s.OrderId == orderId).LoadAsync(ct);
+        var seatIds = order.Seats.Select(s => s.SeatId).ToList();
 
         // Lock order step 3, on a connection of its own (see remarks).
         // From the sale onwards the caller's token is no longer honoured: once the child connection has committed the
@@ -140,8 +271,19 @@ public sealed class PaymentEventHandler(
         order.ProviderPaymentId = paymentId;
         if (refundReason is null)
         {
+            var now = clock.GetUtcNow();
             order.Status = OrderStatus.Paid;
-            order.PaidAt = clock.GetUtcNow();
+            order.PaidAt = now;
+
+            // Saved with Paid in the same transaction: a Paid order always has its tickets, and a repeated delivery
+            // (which finds the order Paid above) never issues more.
+            var tickets = Ticket.IssueFor(order, now);
+            db.Tickets.AddRange(tickets);
+
+            // The confirmation email's outbox row goes in the same transaction. Rendering is pure CPU (no network call
+            // under the order lock) and never throws: a failure stores the row without a body for the sender to retry.
+            var document = await documents.ForIssuedAsync(order, tickets, uncancellable);
+            db.OutgoingEmails.Add(emailComposer.Compose(document, emailOptions.Value.Enabled, now));
         }
         else
         {

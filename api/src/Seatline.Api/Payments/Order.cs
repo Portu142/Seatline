@@ -40,7 +40,21 @@ public sealed class Order
 
     public DateTimeOffset? ClosedAt { get; set; }
 
+    /// <summary>The purchase language (<see cref="OrderLanguages"/>), used by the email and the PDF. Updated while
+    /// Pending, final once Paid.</summary>
+    public string Language { get; set; } = OrderLanguages.English;
+
     public List<OrderSeat> Seats { get; set; } = [];
+}
+
+public static class OrderLanguages
+{
+    public const string English = "en";
+    public const string Spanish = "es";
+
+    /// <summary>"es" (any case, surrounding spaces ignored) is Spanish; anything else, or nothing, is English.</summary>
+    public static string Normalize(string? language) =>
+        string.Equals(language?.Trim(), Spanish, StringComparison.OrdinalIgnoreCase) ? Spanish : English;
 }
 
 public static class RefundReasons
@@ -49,6 +63,7 @@ public static class RefundReasons
     public const string ScreeningCancelled = "screening_cancelled";
     public const string ScreeningStarted = "screening_started";
     public const string DuplicatePayment = "duplicate_payment";
+    public const string EmailUndeliverable = "email_undeliverable";
 }
 
 public static class PaymentProviders

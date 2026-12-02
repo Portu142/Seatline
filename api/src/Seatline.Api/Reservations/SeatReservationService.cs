@@ -497,6 +497,55 @@ public sealed class SeatReservationService(
         return DirectSaleOutcome.Sold;
     }
 
+    /// <summary>
+    /// Puts the seats sold to a hold back on sale (its order was cancelled: "no email, no charge"). Deletes the hold's
+    /// <c>Sold</c> rows, only while the screening has not started; after that the seats stay sold. Returns true when
+    /// rows were deleted, false when the screening had started or nothing was left to release (a repeat). The freed
+    /// seats are reported as available after the commit.
+    /// </summary>
+    public async Task<bool> ReleaseSoldSeatsAsync(Guid screeningId, Guid holdId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var sold = await db.SeatReservations.AsNoTracking()
+            .Where(r => r.ScreeningId == screeningId && r.HoldId == holdId && r.Status == ReservationStatus.Sold)
+            .Select(r => new { r.UserId, r.SeatId })
+            .ToListAsync(ct);
+        if (sold.Count == 0)
+        {
+            return false;
+        }
+
+        List<SeatReservation> deleted;
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        {
+            // The block-2 lock order, as in ReleaseAsync: owner lock, seat locks ascending, the screening row FOR
+            // SHARE, then the rows. Sold rows never gain seats, so the seats read above cover every row deleted below.
+            await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(sold[0].UserId, screeningId), ct);
+            await LockSeatsAsync(screeningId, sold.Select(r => r.SeatId), ct);
+            var screening = await LockScreeningForShareAsync(screeningId, ct);
+            if (screening is null || screening.StartsAt <= now)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return false;
+            }
+
+            deleted = await db.SeatReservations
+                .FromSql($"""
+                    DELETE FROM "SeatReservations"
+                    WHERE "ScreeningId" = {screeningId} AND "HoldId" = {holdId}
+                        AND "Status" = {nameof(ReservationStatus.Sold)}
+                    RETURNING *
+                    """)
+                .AsNoTracking()
+                .ToListAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+
+        await NotifyAsync(
+            screeningId, [.. deleted.Select(r => new SeatStateChange(r.SeatId, SeatStates.Available))]);
+        return deleted.Count > 0;
+    }
+
     /// <summary>Takes the (screening, seat) advisory lock of every seat, ascending by key (step 2 of the lock order).</summary>
     private async Task LockSeatsAsync(Guid screeningId, IEnumerable<Guid> seatIds, CancellationToken ct)
     {

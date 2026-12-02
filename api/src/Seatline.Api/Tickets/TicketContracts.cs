@@ -1,0 +1,15 @@
+namespace Seatline.Api.Tickets;
+
+public sealed record TicketScreeningDto(
+    Guid Id, string MovieTitle, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string HallName);
+
+/// <summary><see cref="Status"/> is the <see cref="TicketStatus"/> name.</summary>
+public sealed record TicketDto(
+    Guid Id, Guid OrderId, string Status, string Row, int Number, TicketScreeningDto Screening);
+
+/// <summary>
+/// The stored confirmation email as the in-app viewer shows it. <see cref="Html"/> carries each QR as a
+/// <c>data:image/png;base64</c> URI; <see cref="Status"/> is the <see cref="Emails.OutgoingEmailStatus"/> name.
+/// </summary>
+public sealed record OrderEmailDto(
+    string To, string Subject, string Html, string Status, DateTimeOffset? SentAt, string AttachmentName);

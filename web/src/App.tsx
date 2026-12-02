@@ -14,6 +14,7 @@ import { ScreeningsPage } from './pages/admin/ScreeningsPage'
 
 // The screening page carries the SignalR client; loading it on demand keeps the first page light.
 const ScreeningPage = lazy(() => import('./pages/ScreeningPage').then((module) => ({ default: module.ScreeningPage })))
+const TicketsPage = lazy(() => import('./pages/TicketsPage').then((module) => ({ default: module.TicketsPage })))
 
 export function App() {
   return (
@@ -42,6 +43,16 @@ export function App() {
           element={
             <RequireAuth>
               <OrderPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="tickets"
+          element={
+            <RequireAuth>
+              <Suspense fallback={null}>
+                <TicketsPage />
+              </Suspense>
             </RequireAuth>
           }
         />

@@ -308,6 +308,187 @@ public sealed class CheckoutTests(SeatlineApiFactory factory)
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Checkout_stores_the_purchase_language()
+    {
+        var screening = await NewScreeningAsync();
+        var (host, _) = NewHost();
+        var users = await TestUsers.CreateCustomersAsync(factory, 4);
+        var cases = new[] { ("es", "es"), ("fr", "en"), ("", "en"), (null, "en") };
+
+        for (var i = 0; i < cases.Length; i++)
+        {
+            var (sent, stored) = cases[i];
+            using var client = ClientOf(host, users[i].Client);
+            var hold = await HoldOkAsync(client, screening.Id, $"A{i + 1}");
+
+            var response = sent is null
+                ? await CheckoutAsync(client, hold.HoldId) // no body at all
+                : await client.PostAsJsonAsync($"/api/holds/{hold.HoldId}/checkout", new CheckoutRequest(sent), Ct);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var orderId = (await response.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!.OrderId;
+            Assert.Equal(stored, await LanguageOfAsync(orderId));
+        }
+    }
+
+    [Fact]
+    public async Task Checkout_reusing_a_pending_order_updates_its_language()
+    {
+        var screening = await NewScreeningAsync();
+        var (host, gateway) = NewHost();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = ClientOf(host, users[0].Client);
+        var hold = await HoldOkAsync(client, screening.Id, "B1");
+
+        var first = await CheckoutWithLanguageAsync(client, hold.HoldId, "en");
+        var second = await CheckoutWithLanguageAsync(client, hold.HoldId, "es");
+
+        Assert.Equal(first, second);
+        Assert.Single(gateway.Created);
+        Assert.Equal("es", await LanguageOfAsync(first.OrderId));
+
+        // Final once Paid: a later checkout of the same hold finds no Pending order to change.
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Equal(OrderStatus.Paid, await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                .HandlePaidAsync(first.OrderId, $"pi_{first.OrderId:N}", Ct));
+        }
+
+        await client.PostAsJsonAsync($"/api/holds/{hold.HoldId}/checkout", new CheckoutRequest("en"), Ct);
+        Assert.Equal("es", await LanguageOfAsync(first.OrderId));
+    }
+
+    [Fact]
+    public async Task Checkout_does_not_change_the_language_of_an_order_paid_meanwhile()
+    {
+        var screening = await NewScreeningAsync();
+        var gateway = new RecordingPaymentGateway();
+        var payInBetween = new PayBeforeLanguageUpdate(factory.ConnectionString);
+        using var host = factory.WithPayments(services =>
+        {
+            services.RemoveAll<IPaymentGateway>();
+            services.AddSingleton<IPaymentGateway>(gateway);
+            services.ConfigureDbContext<Data.AppDbContext>(options => options.AddInterceptors(payInBetween));
+        });
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = ClientOf(host, users[0].Client);
+        var hold = await HoldOkAsync(client, screening.Id, "B3");
+        var first = await CheckoutWithLanguageAsync(client, hold.HoldId, "en");
+
+        // The second checkout reads the order while Pending; the Paid decision commits before its language update.
+        payInBetween.OrderId = first.OrderId;
+        await CheckoutWithLanguageAsync(client, hold.HoldId, "es");
+
+        Assert.True(payInBetween.Fired);
+        var order = await factory.WithDbAsync(db => db.Orders.AsNoTracking().SingleAsync(o => o.Id == first.OrderId, Ct));
+        Assert.Equal(OrderStatus.Paid, order.Status);
+        Assert.Equal("en", order.Language);
+    }
+
+    [Fact]
+    public async Task Checkout_updates_the_language_after_releasing_the_owner_lock()
+    {
+        var screening = await NewScreeningAsync();
+        var gateway = new RecordingPaymentGateway();
+        var probe = new OwnerLockProbe(factory.ConnectionString);
+        using var host = factory.WithPayments(services =>
+        {
+            services.RemoveAll<IPaymentGateway>();
+            services.AddSingleton<IPaymentGateway>(gateway);
+            services.ConfigureDbContext<Data.AppDbContext>(options => options.AddInterceptors(probe));
+        });
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = ClientOf(host, users[0].Client);
+        var hold = await HoldOkAsync(client, screening.Id, "B4");
+        var first = await CheckoutWithLanguageAsync(client, hold.HoldId, "en");
+
+        // When the language UPDATE (which row-locks the order) runs, the owner lock must already be free.
+        probe.LockKey = AdvisoryLocks.HoldOwner(users[0].UserId, screening.Id);
+        await CheckoutWithLanguageAsync(client, hold.HoldId, "es");
+
+        Assert.True(probe.OwnerLockWasFree);
+        Assert.Equal("es", await LanguageOfAsync(first.OrderId));
+    }
+
+    /// <summary>Just before checkout updates an order's language, tries <see cref="LockKey"/> on its own connection.</summary>
+    private sealed class OwnerLockProbe(string connectionString)
+        : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public long? LockKey { get; set; }
+
+        public bool? OwnerLockWasFree { get; private set; }
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>>
+            NonQueryExecutingAsync(
+                System.Data.Common.DbCommand command,
+                Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+                Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+                CancellationToken cancellationToken = default)
+        {
+            if (LockKey is { } key && OwnerLockWasFree is null
+                && command.CommandText.StartsWith("UPDATE \"Orders\"", StringComparison.Ordinal)
+                && command.CommandText.Contains("\"Language\"", StringComparison.Ordinal))
+            {
+                await using var connection = new Npgsql.NpgsqlConnection(connectionString);
+                await connection.OpenAsync(cancellationToken);
+                await using var tryLock = new Npgsql.NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection);
+                tryLock.Parameters.AddWithValue("key", key);
+                OwnerLockWasFree = (bool)(await tryLock.ExecuteScalarAsync(cancellationToken))!;
+                if (OwnerLockWasFree == true)
+                {
+                    await using var unlock = new Npgsql.NpgsqlCommand("SELECT pg_advisory_unlock(@key)", connection);
+                    unlock.Parameters.AddWithValue("key", key);
+                    await unlock.ExecuteScalarAsync(cancellationToken);
+                }
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>Marks <see cref="OrderId"/> Paid on its own connection just before checkout updates its language.</summary>
+    private sealed class PayBeforeLanguageUpdate(string connectionString)
+        : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public Guid? OrderId { get; set; }
+
+        public bool Fired { get; private set; }
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>>
+            NonQueryExecutingAsync(
+                System.Data.Common.DbCommand command,
+                Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+                Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+                CancellationToken cancellationToken = default)
+        {
+            if (OrderId is { } orderId && !Fired
+                && command.CommandText.StartsWith("UPDATE \"Orders\"", StringComparison.Ordinal)
+                && command.CommandText.Contains("\"Language\"", StringComparison.Ordinal))
+            {
+                Fired = true;
+                await using var connection = new Npgsql.NpgsqlConnection(connectionString);
+                await connection.OpenAsync(cancellationToken);
+                await using var paid = new Npgsql.NpgsqlCommand(
+                    """UPDATE "Orders" SET "Status" = 'Paid', "PaidAt" = now() WHERE "Id" = @id""", connection);
+                paid.Parameters.AddWithValue("id", orderId);
+                await paid.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            return result;
+        }
+    }
+
+    private static async Task<CheckoutDto> CheckoutWithLanguageAsync(HttpClient client, Guid holdId, string language)
+    {
+        var response = await client.PostAsJsonAsync($"/api/holds/{holdId}/checkout", new CheckoutRequest(language), Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!;
+    }
+
+    private Task<string> LanguageOfAsync(Guid orderId) =>
+        factory.WithDbAsync(db => db.Orders.Where(o => o.Id == orderId).Select(o => o.Language).SingleAsync(Ct));
+
     /// <summary>Creates the page through the inner gateway, then runs a hook that removes the order (a lost race).</summary>
     private sealed class DeletingGateway(RecordingPaymentGateway inner, Func<Guid, Task> afterCreate) : IPaymentGateway
     {

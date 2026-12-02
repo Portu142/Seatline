@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Data;
 
@@ -41,6 +42,13 @@ public static partial class DatabaseInitializer
             var db = sp.GetRequiredService<AppDbContext>();
             await db.Database.MigrateAsync(ct);
             LogMigrated(logger);
+        }
+
+        // Orders paid before tickets and emails existed get theirs. Idempotent, so it runs on every start.
+        var backfilled = await sp.GetRequiredService<TicketBackfill>().RunAsync(ct);
+        if (backfilled.TicketedOrders > 0 || backfilled.Emails > 0)
+        {
+            LogBackfilled(logger, backfilled.TicketedOrders, backfilled.Emails);
         }
 
         var roleManager = sp.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
@@ -120,6 +128,10 @@ public static partial class DatabaseInitializer
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Database migrations applied")]
     private static partial void LogMigrated(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Backfill: issued tickets for {Orders} paid orders and stored {Emails} unsent confirmation emails")]
+    private static partial void LogBackfilled(ILogger logger, int orders, int emails);
 
     [LoggerMessage(Level = LogLevel.Information,
         Message = "Seeded demo catalog: {Movies} movies and {Screenings} screenings created")]

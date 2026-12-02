@@ -12,8 +12,8 @@ that can't be forged or used twice.
 
 1. **Two people can never buy the same seat**, even if they click at the same millisecond.
    See [how it is prevented](#how-double-booking-is-prevented) below.
-2. **Tickets can't be faked or reused** *(block 4)*. Each QR carries an HMAC signature, and validation at the door
-   marks the ticket as used in a single atomic update.
+2. **Tickets can't be faked or reused.** Each QR carries an HMAC signature (live since block 4), and validation at the
+   door will mark the ticket as used in a single atomic update (block 5). See [Tickets and email](#tickets-and-email).
 
 ## How double booking is prevented
 
@@ -100,6 +100,31 @@ sequenceDiagram
 
 Full reasoning and alternatives: [ADR 0003](docs/adr/0003-hold-and-payment-window.md).
 
+## Tickets and email
+
+Paying produces one ticket per seat, and an email with those tickets, without ever losing the email or keeping money
+for tickets nobody received.
+
+- **Signed codes.** A ticket's QR holds `SL1.{ticketId}.{signature}`: the signature is an HMAC-SHA256 of the ticket id
+  with a server-only key (`Tickets__SigningKey`), checked in constant time. The code carries nothing to edit; seat,
+  screening and status are looked up in the database.
+- **Created with the payment.** Tickets and the confirmation email are inserted in the same transaction that marks the
+  order `Paid`. The unique index on `(ScreeningId, SeatId)` ignores `Cancelled` tickets, so freed seats can be resold.
+- **My tickets.** `/tickets` lists upcoming and past screenings with each QR (full screen for the door) and a PDF with
+  one page per ticket. The order page also shows the tickets, the PDF and **"See the email we sent you"**, which opens
+  the stored email, so the demo can show it even though its accounts use fake addresses.
+- **Transactional outbox.** The email is stored with the `Paid` transaction and a background worker sends it. Failed
+  sends are retried after 30 s, 2 min, 5 min, 10 min and 15 min. "Sent" means the SMTP server accepted it.
+- **No email, no charge.** If the 6th attempt fails, the tickets are cancelled and the order goes to `Refunding`
+  (committed first), the seats are released afterwards in a separate step under the per-hold lock (skipped if another
+  order of that hold is `Paid`), and the usual two-phase refund (`refund-{orderId}`) returns the money. A sweep repairs
+  a missed call or seats still sold, so a crash cannot leave a half-cancelled order.
+- **Sending is optional.** With `Email__Enabled=false` (the default outside docker-compose) rows are `NotSent`, the
+  viewer explains that the demo does not send email, and nobody is refunded. docker-compose enables sending to
+  [Mailpit](http://localhost:8025).
+
+Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md).
+
 ## Try it
 
 | Role | Email | Can |
@@ -124,6 +149,19 @@ Live demo: *coming with the first deployment.*
      and put it in `.env` as `STRIPE_WEBHOOK_SECRET`.
   4. `docker compose --profile stripe up -d` (the `stripe-cli` service forwards webhooks to the API).
   5. Buy a ticket and pay with test card `4242 4242 4242 4242`, any future date and any CVC.
+
+### Tickets and email locally
+
+Buy a seat as the customer (simulated payment is fine), then open **My tickets** (`/tickets`) in the app and the
+confirmation email in Mailpit at http://localhost:8025 (PDF attached). The same email is on the order page under
+"See the email we sent you".
+
+| Setting | Meaning |
+|---|---|
+| `Tickets__SigningKey` | Required, at least 32 characters. docker-compose has a development default (`TICKETS_SIGNING_KEY`) |
+| `Email__Enabled` | `true` sends through SMTP; `false` (default outside docker-compose) stores the email as `NotSent` |
+| `Email__From`, `Email__FromName`, `Email__PollSeconds` | Sender address, display name, outbox poll interval (5 s) |
+| `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__UseSsl` | SMTP server; docker-compose uses `mailpit:1025` without auth |
 
 
 ## Run it locally
@@ -179,7 +217,8 @@ image on the host network and start the stack: `docker build --network host -t s
 | Delivery | Docker (chiseled .NET image with tzdata), Docker Compose, GitHub Actions, Dependabot |
 | Live updates | SignalR (`@microsoft/signalr` client) |
 | Payments | Stripe Checkout (test mode) + signed idempotent webhook, or a simulated gateway when no keys are set |
-| Coming next | HMAC-signed QR tickets, Playwright E2E |
+| Tickets | HMAC-signed QR codes (QRCoder), PDF (QuestPDF), email outbox + MailKit SMTP, Mailpit locally |
+| Coming next | Door scanning, Playwright E2E |
 
 ## How auth works
 
@@ -198,6 +237,7 @@ image on the host network and start the stack: `docker build --network host -t s
 | Catalog (public) | `GET /api/movies`, `/api/movies/{id}`, `/api/screenings?from=&to=`, `/api/screenings/{id}`, `/api/auditoriums` |
 | Seats | `GET /api/screenings/{id}/seats` (seat map, public), `POST /api/screenings/{id}/holds`, `GET /api/screenings/{id}/my-hold` and `DELETE /api/holds/{holdId}` (signed in) |
 | Orders and payment | `POST /api/holds/{holdId}/checkout`, `GET /api/orders/{id}` (signed in); `POST /api/payments/stripe/webhook` (Stripe only, signed); `POST /api/payments/simulated/{orderId}/pay` and `/cancel` (simulated gateway only) |
+| Tickets and email | `GET /api/tickets`, `GET /api/tickets/{id}/qr.svg`, `GET /api/orders/{id}/tickets.pdf`, `GET /api/orders/{id}/email` (signed in, owner only, 404 otherwise) |
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`) |
 | Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` |
 
@@ -223,13 +263,14 @@ docker-compose.yml   Local stack: API + PostgreSQL + web + Mailpit (+ Stripe CLI
 - [ADR 0001: ASP.NET Core (.NET 10) and PostgreSQL](docs/adr/0001-dotnet-and-postgresql.md)
 - [ADR 0002: One reservations table with a unique index to prevent double booking](docs/adr/0002-preventing-double-booking.md)
 - [ADR 0003: A 10-minute hold, a 30-minute payment page, and what happens in between](docs/adr/0003-hold-and-payment-window.md)
+- [ADR 0004: Ticket email through a transactional outbox, and no email means no charge](docs/adr/0004-ticket-email-outbox.md)
 
 ## Roadmap
 
 - [x] **1. Foundation**: monorepo, Docker Compose, CI, accounts with roles
 - [x] **2. Core** (done 28/11/2026, CI runs on first push): movies, hall, screenings, seat holds, concurrency tests, admin pages
 - [x] **3. Purchase** (done 29/11/2026): billboard, live seat map (SignalR), holds with countdown, Stripe test payments (or simulated) with idempotent webhooks, late-payment sale-or-refund
-- [ ] **4. Tickets**: signed QR codes, "My tickets", email and PDF
+- [x] **4. Tickets** (done 2/12/2026): signed QR codes, "My tickets", PDF, transactional email outbox with retries and an in-app viewer, no email no charge
 - [ ] **5. Door & box office**: mobile ticket scanning, occupancy dashboard
 - [ ] **6. Polish**: accessibility, Lighthouse ≥ 90, demo GIF
 
