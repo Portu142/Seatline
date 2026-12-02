@@ -30,6 +30,12 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Web__BaseUrl` | yes for payments | Public web URL (no trailing slash). Stripe and the simulated payment page send the customer back here |
 | `Stripe__SecretKey` | no | Stripe **test** key (`sk_test_...`). Empty = simulated payments. Any other prefix makes the API refuse to start |
 | `Stripe__WebhookSecret` | if key set | Signing secret (`whsec_...`) of the webhook endpoint below |
+| `Email__Enabled` | no | `false` by default outside docker-compose: tickets are issued and the email is stored (viewer on the order page) but not sent, status `NotSent`, never refunded |
+| `Email__From`, `Email__FromName` | if enabled | Sender address (on a domain your SMTP provider has verified) and display name (`Seatline`) |
+| `Email__PollSeconds` | no | How often the outbox worker looks for due emails (default 5) |
+| `Smtp__Host`, `Smtp__Port` | if enabled | SMTP server, e.g. `smtp.resend.com` and `587` |
+| `Smtp__Username`, `Smtp__Password` | if the server needs auth | Secrets: enter them in the dashboard, never commit them |
+| `Smtp__UseSsl` | no | `true` to use TLS (STARTTLS or implicit, depending on the port) |
 
 The web needs one build-time variable: `VITE_API_URL` (the public API URL).
 
@@ -47,6 +53,23 @@ Seatline only ever uses Stripe **test mode**; to use it in a deployment:
 
 The webhook answers 400 for a bad signature and 5xx on unexpected errors so Stripe retries; repeated deliveries are
 harmless (see [ADR 0003](adr/0003-hold-and-payment-window.md)).
+
+## Ticket emails
+
+Every paid order stores its confirmation email (with the tickets' QR codes) in an outbox in the same transaction that
+marks it `Paid`. What happens next depends on `Email__Enabled`:
+
+- **`false` (the default outside docker-compose, and the right choice for a demo without a domain):** the row is saved as
+  `NotSent` and no worker runs. The customer still sees the tickets, can download the PDF and open the stored email from
+  the order page, which explains that this demo does not send email. Nobody is refunded for this.
+- **`true`:** a background worker sends the email over SMTP. Failures are retried after 30 s, 2 min, 5 min, 10 min and
+  15 min; if the 6th attempt also fails the purchase is cancelled and refunded automatically ("no email, no charge",
+  see [ADR 0004](adr/0004-ticket-email-outbox.md)). "Sent" means the SMTP server accepted the message.
+
+To turn sending on you need an SMTP provider and a verified sending domain (for example Resend's SMTP relay). Set
+`Email__Enabled=true`, `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password` and `Smtp__UseSsl`
+in the Render dashboard (`render.yaml` already lists them). Only purchases made after the switch are emailed.
+Locally, docker-compose already points the API at Mailpit (UI at http://localhost:8025).
 
 ## Option A (recommended): Render + Neon + Vercel
 
@@ -94,6 +117,7 @@ Use Neon for the database (Fly's managed Postgres is paid).
 
 - [ ] `Jwt__SigningKey` is unique to production (never the dev key from `appsettings.Development.json`)
 - [ ] `Tickets__SigningKey` is unique to production too (changing it later invalidates every issued ticket QR)
+- [ ] Decide on ticket emails: `Email__Enabled=false` (demo, nothing is sent) or a verified domain plus SMTP credentials
 - [ ] CORS lists only the real web origin
 - [ ] `/health` returns `Healthy`
 - [ ] Demo accounts work and are listed in the README

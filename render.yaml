@@ -33,3 +33,20 @@ services:
         sync: false
       - key: Web__BaseUrl
         sync: false
+      # Ticket emails. Sending is off until a provider and a verified domain exist; the in-app viewer still works.
+      - key: Email__Enabled
+        value: "false"
+      - key: Email__From
+        sync: false
+      - key: Email__FromName
+        value: Seatline
+      - key: Smtp__Host
+        sync: false
+      - key: Smtp__Port
+        value: "587"
+      - key: Smtp__Username
+        sync: false
+      - key: Smtp__Password
+        sync: false
+      - key: Smtp__UseSsl
+        value: "true"
