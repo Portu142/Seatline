@@ -87,7 +87,8 @@ function ScreeningGroup({ group, onShowQr }: { group: TicketGroup; onShowQr: (ti
       <header>
         <h3 className="font-display text-3xl">{screening.movieTitle}</h3>
         <p className="mt-1 text-sm text-ink-soft">
-          {formatDay(localDate(screening.startsAt))} · {formatTime(screening.startsAt)} · {screening.hallName}
+          {formatDay(localDate(screening.startsAt))} · {formatTime(screening.startsAt)} ·{' '}
+          {t.screeningForm.hallName(screening.hallName)}
         </p>
       </header>
 
