@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
+using MailKit;
+using MailKit.Net.Smtp;
+using MailKit.Security;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -8,6 +11,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using MimeKit;
 using Seatline.Api.Catalog;
@@ -49,7 +54,7 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
     }
 
     /// <summary>A host with sending switched on, a fake clock, a recording SMTP sender and undeliverable handler.</summary>
-    private Sender NewSender(ITicketEmailRenderer? renderer = null)
+    private Sender NewSender(ITicketEmailRenderer? renderer = null, ISmtpSender? smtpOverride = null)
     {
         var clock = new FakeTimeProvider(NextEpoch(new DateTimeOffset(2020, 1, 1, 12, 0, 0, TimeSpan.Zero)));
         var smtp = new RecordingSmtpSender();
@@ -64,7 +69,7 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
                 services.RemoveAll<IPaymentGateway>();
                 services.AddSingleton<IPaymentGateway>(new RecordingPaymentGateway());
                 services.RemoveAll<ISmtpSender>();
-                services.AddSingleton<ISmtpSender>(smtp);
+                services.AddSingleton(smtpOverride ?? smtp);
                 services.RemoveAll<IEmailUndeliverableHandler>();
                 services.AddSingleton<IEmailUndeliverableHandler>(undeliverable);
                 if (renderer is not null)
@@ -331,6 +336,68 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task Batch_outliving_its_lease_leaves_the_rest_for_the_next_claim()
+    {
+        var sender = NewSender();
+        using var host = sender.Host;
+        var orders = new List<Guid> { await PayAsync(host, "C10"), await PayAsync(host, "C11") };
+
+        // The first send is so slow that less than the safety margin of the batch's lease is left afterwards.
+        var first = true;
+        sender.Smtp.OnSend = () =>
+        {
+            if (first)
+            {
+                first = false;
+                sender.Clock.Advance(EmailRetry.Lease - EmailRetry.LeaseMargin);
+            }
+        };
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+
+        // The second row was not started: still Pending, untouched, its lease running out on its own.
+        var rows = new List<OutgoingEmail>();
+        foreach (var orderId in orders)
+        {
+            rows.Add(await EmailAsync(orderId));
+        }
+
+        var waiting = Assert.Single(rows, r => r.Status == OutgoingEmailStatus.Pending);
+        Assert.Single(rows, r => r.Status == OutgoingEmailStatus.Sent);
+        Assert.Equal(0, waiting.Attempts);
+        Assert.NotNull(waiting.LeaseUntil);
+        Assert.Single(sender.Smtp.Sent);
+
+        // Nobody else can take it while that lease lives; once it expires the next claim sends it, once.
+        var other = ActivatorUtilities.CreateInstance<EmailOutboxSender>(host.Services);
+        Assert.Equal(0, await other.SendDueAsync(Ct));
+        sender.Clock.Advance(waiting.LeaseUntil.Value - sender.Clock.GetUtcNow());
+        Assert.Equal(1, await other.SendDueAsync(Ct));
+
+        Assert.Equal(2, sender.Smtp.Sent.Count);
+        Assert.Equal(OutgoingEmailStatus.Sent, (await EmailAsync(waiting.OrderId)).Status);
+        Assert.Single(sender.Smtp.Sent, m => m.To.Mailboxes.Single().Address == waiting.To);
+    }
+
+    [Fact]
+    public async Task Failed_disconnect_after_acceptance_counts_as_sent()
+    {
+        var client = new DisconnectFailingSmtpClient();
+        var smtp = new SeamedMailKitSmtpSender(client);
+        var sender = NewSender(smtpOverride: smtp);
+        using var host = sender.Host;
+        var orderId = await PayAsync(host, "C13");
+
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+
+        Assert.Equal(1, client.Accepted);
+        Assert.True(client.DisconnectAttempted);
+        var row = await EmailAsync(orderId);
+        Assert.Equal(OutgoingEmailStatus.Sent, row.Status);
+        Assert.Equal(0, row.Attempts);
+        Assert.Null(row.LastError);
+    }
+
+    [Fact]
     public async Task NotSent_rows_are_never_sent()
     {
         var sender = NewSender();
@@ -361,6 +428,40 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
     }
 
     /// <summary>Records every message; fails or waits on demand. Thread-safe (two senders share it).</summary>
+    /// <summary>The real MailKit sender, talking to <paramref name="client"/> instead of a new connection.</summary>
+    private sealed class SeamedMailKitSmtpSender(SmtpClient client) : MailKitSmtpSender(
+        Options.Create(new SmtpOptions { Host = "smtp.test", Port = 25 }), NullLogger<MailKitSmtpSender>.Instance)
+    {
+        protected override SmtpClient CreateClient() => client;
+    }
+
+    /// <summary>An SMTP server that accepts the message and then drops the connection before QUIT is answered.</summary>
+    private sealed class DisconnectFailingSmtpClient : SmtpClient
+    {
+        private int _accepted;
+
+        public int Accepted => Volatile.Read(ref _accepted);
+
+        public bool DisconnectAttempted { get; private set; }
+
+        public override Task ConnectAsync(
+            string host, int port = 0, SecureSocketOptions options = SecureSocketOptions.Auto, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public override Task<SendResult> SendAsync(
+            FormatOptions options, ISendRequest request, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _accepted);
+            return Task.FromResult(new SendResult("250 OK", [], []));
+        }
+
+        public override Task DisconnectAsync(bool quit, CancellationToken cancellationToken = default)
+        {
+            DisconnectAttempted = true;
+            throw new IOException("Connection reset by peer (test double).");
+        }
+    }
+
     internal sealed class RecordingSmtpSender : ISmtpSender
     {
         private readonly ConcurrentQueue<MimeMessage> _sent = new();

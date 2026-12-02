@@ -19,6 +19,16 @@ public static class EmailRetry
     /// <summary>How long a claimed row is reserved for the sender that claimed it.</summary>
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
 
+    /// <summary>Longest an SMTP exchange (connect, authenticate, send) may take before it counts as failed.</summary>
+    public static readonly TimeSpan SmtpDeadline = TimeSpan.FromSeconds(45);
+
+    /// <summary>
+    /// A claimed row is only started while at least this much of its lease is left (more than
+    /// <see cref="SmtpDeadline"/> plus rendering), so its lease cannot run out mid-send and let another instance send
+    /// it too. A row with less left is skipped and claimed again once its lease has expired.
+    /// </summary>
+    public static readonly TimeSpan LeaseMargin = TimeSpan.FromMinutes(1);
+
     /// <summary>Rows claimed per poll.</summary>
     public const int BatchSize = 10;
 }

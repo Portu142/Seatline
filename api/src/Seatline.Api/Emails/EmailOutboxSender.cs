@@ -20,13 +20,25 @@ public sealed partial class EmailOutboxSender(
     IOptions<EmailOptions> options,
     ILogger<EmailOutboxSender> logger) : BackgroundService
 {
-    /// <summary>Claims the due rows and sends them one by one. Returns how many the SMTP server accepted.</summary>
+    /// <summary>
+    /// Claims the due rows and sends them one by one. Returns how many the SMTP server accepted. A row is only started
+    /// while at least <see cref="EmailRetry.LeaseMargin"/> of its lease is left, so a slow batch never sends a row
+    /// whose lease could expire mid-send (another instance would claim and send it too); the rest of the batch is left
+    /// alone and claimed again once its lease has expired.
+    /// </summary>
     public async Task<int> SendDueAsync(CancellationToken ct)
     {
         var claimed = await ClaimAsync(ct);
         var sent = 0;
-        foreach (var email in claimed)
+        for (var i = 0; i < claimed.Count; i++)
         {
+            var email = claimed[i];
+            if (clock.GetUtcNow() >= email.LeaseUntil!.Value - EmailRetry.LeaseMargin)
+            {
+                LogBatchLeaseRunningOut(logger, claimed.Count - i);
+                break;
+            }
+
             try
             {
                 if (await SendOneAsync(email, ct))
@@ -246,6 +258,10 @@ public sealed partial class EmailOutboxSender(
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Recording the outcome of outbox row {EmailId} (order {OrderId}) failed; it is retried when its lease runs out")]
     private static partial void LogRecordFailed(ILogger logger, Guid emailId, Guid orderId, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "The lease of this email batch is running out; {Count} claimed rows are left for the next claim")]
+    private static partial void LogBatchLeaseRunningOut(ILogger logger, int count);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Email outbox poll failed; retrying on the next poll")]
     private static partial void LogPollFailed(ILogger logger, Exception exception);
