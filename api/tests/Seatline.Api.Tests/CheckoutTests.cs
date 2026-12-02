@@ -386,6 +386,67 @@ public sealed class CheckoutTests(SeatlineApiFactory factory)
         Assert.Equal("en", order.Language);
     }
 
+    [Fact]
+    public async Task Checkout_updates_the_language_after_releasing_the_owner_lock()
+    {
+        var screening = await NewScreeningAsync();
+        var gateway = new RecordingPaymentGateway();
+        var probe = new OwnerLockProbe(factory.ConnectionString);
+        using var host = factory.WithPayments(services =>
+        {
+            services.RemoveAll<IPaymentGateway>();
+            services.AddSingleton<IPaymentGateway>(gateway);
+            services.ConfigureDbContext<Data.AppDbContext>(options => options.AddInterceptors(probe));
+        });
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = ClientOf(host, users[0].Client);
+        var hold = await HoldOkAsync(client, screening.Id, "B4");
+        var first = await CheckoutWithLanguageAsync(client, hold.HoldId, "en");
+
+        // When the language UPDATE (which row-locks the order) runs, the owner lock must already be free.
+        probe.LockKey = AdvisoryLocks.HoldOwner(users[0].UserId, screening.Id);
+        await CheckoutWithLanguageAsync(client, hold.HoldId, "es");
+
+        Assert.True(probe.OwnerLockWasFree);
+        Assert.Equal("es", await LanguageOfAsync(first.OrderId));
+    }
+
+    /// <summary>Just before checkout updates an order's language, tries <see cref="LockKey"/> on its own connection.</summary>
+    private sealed class OwnerLockProbe(string connectionString)
+        : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public long? LockKey { get; set; }
+
+        public bool? OwnerLockWasFree { get; private set; }
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>>
+            NonQueryExecutingAsync(
+                System.Data.Common.DbCommand command,
+                Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+                Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+                CancellationToken cancellationToken = default)
+        {
+            if (LockKey is { } key && OwnerLockWasFree is null
+                && command.CommandText.StartsWith("UPDATE \"Orders\"", StringComparison.Ordinal)
+                && command.CommandText.Contains("\"Language\"", StringComparison.Ordinal))
+            {
+                await using var connection = new Npgsql.NpgsqlConnection(connectionString);
+                await connection.OpenAsync(cancellationToken);
+                await using var tryLock = new Npgsql.NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection);
+                tryLock.Parameters.AddWithValue("key", key);
+                OwnerLockWasFree = (bool)(await tryLock.ExecuteScalarAsync(cancellationToken))!;
+                if (OwnerLockWasFree == true)
+                {
+                    await using var unlock = new Npgsql.NpgsqlCommand("SELECT pg_advisory_unlock(@key)", connection);
+                    unlock.Parameters.AddWithValue("key", key);
+                    await unlock.ExecuteScalarAsync(cancellationToken);
+                }
+            }
+
+            return result;
+        }
+    }
+
     /// <summary>Marks <see cref="OrderId"/> Paid on its own connection just before checkout updates its language.</summary>
     private sealed class PayBeforeLanguageUpdate(string connectionString)
         : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
