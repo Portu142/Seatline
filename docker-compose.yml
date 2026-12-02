@@ -40,11 +40,19 @@ services:
       Stripe__SecretKey: ${STRIPE_SECRET_KEY:-}
       Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:-}
       Web__BaseUrl: http://localhost:4173
+      # Ticket emails go to Mailpit (read them at http://localhost:8025).
+      Email__Enabled: "true"
+      Email__From: tickets@seatline.dev
+      Email__FromName: Seatline
+      Smtp__Host: mailpit
+      Smtp__Port: "1025"
     ports:
       - "8080:8080"
     depends_on:
       db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
 
   # Forwards Stripe test webhooks to the API. Off by default: `docker compose --profile stripe up -d`.
   stripe-cli:

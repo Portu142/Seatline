@@ -70,6 +70,9 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
 
         // Tests sweep explicitly (SweepOnceAsync); a background tick would race them for the same rows.
         builder.UseSetting("Holds:SweepIntervalSeconds", "3600");
+
+        // Same for the email sender (hosts with Email:Enabled): tests call SendDueAsync themselves.
+        builder.UseSetting("Email:PollSeconds", "3600");
         builder.ConfigureLogging(logging => logging.AddProvider(Logs));
     }
 

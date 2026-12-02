@@ -125,6 +125,20 @@ services.AddOptions<EmailOptions>()
     .ValidateOnStart();
 services.AddSingleton<ITicketEmailRenderer, TicketEmailRenderer>();
 services.AddSingleton<TicketEmailComposer>();
+services.AddSingleton<IValidateOptions<SmtpOptions>, SmtpOptionsValidator>();
+services.AddOptions<SmtpOptions>()
+    .BindConfiguration(SmtpOptions.SectionName)
+    .ValidateOnStart();
+services.AddSingleton<ISmtpSender, MailKitSmtpSender>();
+services.AddSingleton<TicketEmailMessageBuilder>();
+services.AddScoped<IEmailUndeliverableHandler, LoggingEmailUndeliverableHandler>();
+
+// The outbox sender runs only while sending is switched on. Decided when the hosted services are resolved (after
+// Build), from the final configuration, so test overrides of Email:Enabled are honoured.
+services.AddSingleton<EmailOutboxSender>();
+services.AddSingleton<IHostedService>(sp => sp.GetRequiredService<IOptions<EmailOptions>>().Value.Enabled
+    ? sp.GetRequiredService<EmailOutboxSender>()
+    : new EmailSendingDisabled());
 
 // The simulated payment endpoints exist only while the simulated gateway is active, the Stripe webhook only while
 // Stripe is. Decided from the built configuration (MVC options are resolved after Build), so test overrides of
