@@ -66,9 +66,9 @@ public sealed class ExpiredHoldsSweeper(
 
     /// <summary>
     /// One sweeper tick: deletes expired holds and tells watchers, then closes the payment pages of holds that are
-    /// no longer live, then cancels Paid orders whose email failed, then finishes refunds left in Refunding. The order
-    /// work runs after the hold transactions have committed (never under a reservation lock). Each step fails on its
-    /// own: it is logged and retried next tick.
+    /// no longer live, then cancels Paid orders whose email failed and releases the seats such orders still hold, then
+    /// finishes refunds left in Refunding. The order work runs after the hold transactions have committed (never under
+    /// a reservation lock). Each step fails on its own: it is logged and retried next tick.
     /// </summary>
     public async Task RunOnceAsync(CancellationToken ct)
     {
@@ -88,8 +88,9 @@ public sealed class ExpiredHoldsSweeper(
 
         await using var scope = scopes.CreateAsyncScope();
         var orders = scope.ServiceProvider.GetRequiredService<OrderLifecycle>();
-        await orders.ExpirePendingOfExpiredHoldsAsync(ct); // all three log their own failures and never throw
+        await orders.ExpirePendingOfExpiredHoldsAsync(ct); // all four log their own failures and never throw
         await orders.CancelUndeliverableAsync(ct);
+        await orders.ReleaseUndeliverableSeatsAsync(ct);
         await orders.ResumeRefundsAsync(ct);
     }
 

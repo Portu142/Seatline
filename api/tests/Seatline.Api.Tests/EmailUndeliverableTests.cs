@@ -97,6 +97,42 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
     private static int RefundsOf(Host host, Guid orderId) =>
         host.Gateway.Refunds.Count(r => r.IdempotencyKey == $"refund-{orderId}" && r.PaymentId == $"pi_{orderId:N}");
 
+    /// <summary>
+    /// Makes every delete of this hold's reservation rows fail (a real database error inside the release) until the
+    /// returned handle is disposed. Scoped to the hold, so other tests sharing the database are unaffected.
+    /// </summary>
+    private async Task<IAsyncDisposable> FailReleaseOfHoldAsync(Guid holdId)
+    {
+        // Identifiers and a Guid literal from the test itself (DDL cannot take parameters).
+        var name = $"test_fail_release_{holdId:N}";
+        var arm = $"""
+            CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF OLD."HoldId" = '{holdId}' THEN RAISE EXCEPTION 'release failed (test)'; END IF;
+                RETURN OLD;
+            END $$;
+            CREATE TRIGGER {name} BEFORE DELETE ON "SeatReservations" FOR EACH ROW EXECUTE FUNCTION {name}();
+            """;
+        await factory.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(arm, Ct));
+        return new Disarm(factory, name);
+    }
+
+    private sealed class Disarm(SeatlineApiFactory factory, string name) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            var disarm = $"""DROP TRIGGER IF EXISTS {name} ON "SeatReservations"; DROP FUNCTION IF EXISTS {name}();""";
+            await factory.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(disarm));
+        }
+    }
+
+    private static async Task<OrderStatus> PaidAsync(Host host, Guid orderId)
+    {
+        await using var scope = host.App.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+            .HandlePaidAsync(orderId, $"pi_{orderId:N}", Ct);
+    }
+
     private Task StartScreeningAsync(Guid screeningId)
     {
         var started = factory.NextSlot().AddYears(-20);
@@ -326,6 +362,119 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
         await SweepAsync(host);
         Assert.Equal(1, RefundsOf(host, orderId));
         Assert.Equal(0, RefundsOf(host, deliveredId));
+    }
+
+    [Fact]
+    public async Task Failed_release_refunds_with_tickets_cancelled_and_the_sweep_frees_the_seats_later()
+    {
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var orderId = await BuyAsync(host, screening.Id, pay: true, "A7", "A8");
+        var holdId = (await OrderAsync(orderId)).HoldId;
+
+        await using (await FailReleaseOfHoldAsync(holdId))
+        {
+            await UndeliverableAsync(host, orderId);
+
+            // The cancellation committed before the release was tried: no live ticket, money back, seats still sold.
+            var order = await OrderAsync(orderId);
+            Assert.Equal(OrderStatus.Refunded, order.Status);
+            Assert.Equal(RefundReasons.EmailUndeliverable, order.RefundReason);
+            Assert.Equal(1, RefundsOf(host, orderId));
+            Assert.All(await TicketsAsync(orderId), t => Assert.Equal(TicketStatus.Cancelled, t.Status));
+            Assert.Equal(2, (await RowsAsync(screening.Id)).Count(r => r.Status == ReservationStatus.Sold));
+            Assert.False(await factory.WithDbAsync(db => db.Tickets.AnyAsync(
+                t => t.ScreeningId == screening.Id && t.Status == TicketStatus.Valid, Ct)));
+
+            await SweepAsync(host); // still failing: retried, nothing breaks
+            Assert.Equal(2, (await RowsAsync(screening.Id)).Count(r => r.Status == ReservationStatus.Sold));
+        }
+
+        var callsBefore = host.Notifier.CallsFor(screening.Id).Count;
+        await SweepAsync(host);
+
+        Assert.Empty(await RowsAsync(screening.Id));
+        var call = Assert.Single(host.Notifier.CallsFor(screening.Id).Skip(callsBefore));
+        Assert.All(call, c => Assert.Equal(SeatStates.Available, c.State));
+        Assert.Equal(1, RefundsOf(host, orderId));
+
+        var resold = await BuyAsync(host, screening.Id, pay: true, "A7");
+        Assert.Equal(TicketStatus.Valid, Assert.Single(await TicketsAsync(resold)).Status);
+    }
+
+    [Fact]
+    public async Task Sibling_paid_during_the_release_gap_keeps_the_seats()
+    {
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = host.App.CreateClient();
+        client.DefaultRequestHeaders.Authorization = users[0].Client.DefaultRequestHeaders.Authorization;
+        users[0].Client.Dispose();
+        var holdResponse = await client.PostAsJsonAsync(
+            $"/api/screenings/{screening.Id}/holds", new CreateHoldRequest([S("B7"), S("B8")]), Ct);
+        var hold = (await holdResponse.Content.ReadFromJsonAsync<HoldDto>(Ct))!;
+        async Task<Guid> CheckoutAsync()
+        {
+            var response = await client.PostAsync($"/api/holds/{hold.HoldId}/checkout", null, Ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!.OrderId;
+        }
+
+        // Two orders of one hold: the first page was closed, the second one paid and its email then failed.
+        var sibling = await CheckoutAsync();
+        await using (var scope = host.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>().HandleExpiredAsync(sibling, Ct);
+        }
+
+        var cancelled = await CheckoutAsync();
+        Assert.Equal(OrderStatus.Paid, await PaidAsync(host, cancelled));
+
+        await using (await FailReleaseOfHoldAsync(hold.HoldId))
+        {
+            await UndeliverableAsync(host, cancelled);
+
+            // In the gap (cancelled order refunded, seats still sold) the sibling's payment arrives and keeps them.
+            Assert.Equal(OrderStatus.Paid, await PaidAsync(host, sibling));
+        }
+
+        await SweepAsync(host);
+        await using (var scope = host.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                .ReleaseUndeliverableSeatsAsync(cancelled, Ct);
+        }
+
+        // No double sale: the seats stay sold to the sibling, whose tickets are the only live ones.
+        Assert.Equal(2, (await RowsAsync(screening.Id)).Count(r => r.Status == ReservationStatus.Sold));
+        Assert.Equal(OrderStatus.Paid, (await OrderAsync(sibling)).Status);
+        Assert.Equal(0, RefundsOf(host, sibling));
+        var live = await factory.WithDbAsync(db => db.Tickets.AsNoTracking()
+            .Where(t => t.ScreeningId == screening.Id && t.Status == TicketStatus.Valid).ToListAsync(Ct));
+        Assert.Equal(2, live.Count);
+        Assert.All(live, t => Assert.Equal(sibling, t.OrderId));
+        Assert.Equal(OrderStatus.Refunded, (await OrderAsync(cancelled)).Status);
+        Assert.Equal(1, RefundsOf(host, cancelled));
+    }
+
+    [Fact]
+    public async Task Late_paid_event_for_a_cancelled_order_changes_nothing()
+    {
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var orderId = await BuyAsync(host, screening.Id, pay: true, "C7");
+        await UndeliverableAsync(host, orderId);
+        var before = await OrderAsync(orderId);
+
+        Assert.Equal(OrderStatus.Refunded, await PaidAsync(host, orderId));
+
+        var after = await OrderAsync(orderId);
+        Assert.Equal(OrderStatus.Refunded, after.Status);
+        Assert.Equal(before.ClosedAt, after.ClosedAt);
+        Assert.Equal(TicketStatus.Cancelled, Assert.Single(await TicketsAsync(orderId)).Status);
+        Assert.Empty(await RowsAsync(screening.Id));
+        Assert.Equal(1, RefundsOf(host, orderId));
     }
 
     [Fact]

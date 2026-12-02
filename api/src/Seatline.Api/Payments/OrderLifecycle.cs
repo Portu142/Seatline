@@ -129,6 +129,49 @@ public sealed class OrderLifecycle(
         }
     }
 
+    /// <summary>
+    /// Releases the seats of orders cancelled by "no email, no charge" that are still sold: the release right after
+    /// the cancellation failed or the process died before it. Skips holds another order of which is Paid and
+    /// screenings that have started (those seats stay sold for good, so they are not looked at again).
+    /// </summary>
+    public async Task ReleaseUndeliverableSeatsAsync(CancellationToken ct)
+    {
+        List<Guid> orderIds;
+        try
+        {
+            var now = clock.GetUtcNow();
+            orderIds = await db.Orders.AsNoTracking()
+                .Where(o => o.RefundReason == RefundReasons.EmailUndeliverable
+                    && (o.Status == OrderStatus.Refunding || o.Status == OrderStatus.Refunded)
+                    && db.SeatReservations.Any(r => r.HoldId == o.HoldId && r.Status == ReservationStatus.Sold)
+                    && !db.Orders.Any(p => p.HoldId == o.HoldId && p.Status == OrderStatus.Paid)
+                    && db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt > now))
+                .OrderBy(o => o.CreatedAt)
+                .Select(o => o.Id)
+                .ToListAsync(ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(e, "Finding the seats of cancelled orders to release did not work; retrying on the next sweep.");
+            return;
+        }
+
+        foreach (var orderId in orderIds)
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                    .ReleaseUndeliverableSeatsAsync(orderId, ct);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                logger.LogError(
+                    e, "Releasing the seats of cancelled order {OrderId} failed; retrying on the next sweep.", orderId);
+            }
+        }
+    }
+
     private IQueryable<Order> PendingOrders() =>
         db.Orders.AsNoTracking().Where(o => o.Status == OrderStatus.Pending);
 
