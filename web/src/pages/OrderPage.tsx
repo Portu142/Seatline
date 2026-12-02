@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { EmailViewerDialog } from '../components/EmailViewerDialog'
@@ -10,7 +10,7 @@ import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type Order } from '../lib/purchase'
 import { clearPayingHold } from '../lib/selection'
-import { seatOrder as ticketSeatOrder, ticketsApi, type Ticket } from '../lib/tickets'
+import { EMAIL_WATCH_MS, emailSettled, seatOrder as ticketSeatOrder, ticketsApi, type Ticket } from '../lib/tickets'
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
 
@@ -18,6 +18,8 @@ const POLL_MS = 2000
 const POLL_LIMIT_MS = 60_000
 
 const settling = (status: Order['status'] | undefined) => status === 'Pending' || status === 'Refunding'
+/** Paid, or on its way to Refunded: a refund that outlives the first minute's polling still shows up. */
+const watchable = (status: Order['status'] | undefined) => status === 'Paid' || status === 'Refunding'
 
 const seatOrder = (a: Order['seats'][number], b: Order['seats'][number]) =>
   a.row.length - b.row.length || a.row.localeCompare(b.row) || a.number - b.number
@@ -51,6 +53,26 @@ function OrderView({ id }: { id: string }) {
     const timer = window.setTimeout(() => setGaveUp(true), Math.max(0, POLL_LIMIT_MS - (Date.now() - startedAt)))
     return () => window.clearTimeout(timer)
   }, [status, startedAt])
+
+  // Until the confirmation email is Sent (or NotSent) a paid order can still be cancelled and refunded because the
+  // email couldn't be delivered: reload the order, its tickets and the email status now and then so that shows.
+  const queryClient = useQueryClient()
+  const email = useQuery({
+    queryKey: queryKeys.orderEmail(id),
+    queryFn: () => ticketsApi.orderEmail(id),
+    enabled: watchable(status),
+    retry: false,
+  })
+  const watchingEmail = watchable(status) && !emailSettled(email.data?.status)
+  useEffect(() => {
+    if (!watchingEmail) return
+    const timer = window.setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.order(id) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.tickets })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.orderEmail(id) })
+    }, EMAIL_WATCH_MS)
+    return () => window.clearInterval(timer)
+  }, [watchingEmail, id, queryClient])
 
   if (order.isPending) {
     return (

@@ -85,3 +85,17 @@ export function downloadBlob(blob: Blob, fileName: string) {
 export function ticketsPdfName(orderId: string): string {
   return `seatline-tickets-${orderId.replaceAll('-', '').slice(0, 8)}.pdf`
 }
+
+/** Sent or NotSent: the confirmation email can no longer cancel the order (only a Failed email refunds it). */
+export const emailSettled = (status: EmailStatus | undefined) => status === 'Sent' || status === 'NotSent'
+
+/** While the email body isn't stored yet, the viewer asks again this often, for at most this long. */
+export const EMAIL_PREPARING_POLL_MS = 3000
+export const EMAIL_PREPARING_LIMIT_MS = 120_000
+
+/** How often a paid order whose email isn't settled is reloaded, so an email_undeliverable refund shows up. */
+export const EMAIL_WATCH_MS = 60_000
+
+/** The next poll for a not-yet-stored email body, or false once the viewer has waited long enough. */
+export const preparingPollInterval = (startedAt: number, now: number): number | false =>
+  now - startedAt < EMAIL_PREPARING_LIMIT_MS ? EMAIL_PREPARING_POLL_MS : false

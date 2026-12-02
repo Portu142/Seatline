@@ -1,12 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { Dialog } from './Dialog'
 import { PdfDownloadButton } from './PdfDownloadButton'
 import { t } from '../i18n'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
-import { ticketsApi } from '../lib/tickets'
-
-const PREPARING_POLL_MS = 3000
+import { EMAIL_PREPARING_LIMIT_MS, preparingPollInterval, ticketsApi } from '../lib/tickets'
 
 interface EmailViewerDialogProps {
   orderId: string
@@ -26,13 +25,25 @@ export function EmailViewerDialog({ orderId, open, onClose }: EmailViewerDialogP
 const notStoredYet = (error: unknown) => error instanceof ApiError && error.status === 404
 
 function EmailBody({ orderId }: { orderId: string }) {
+  // Opening the dialog again starts a new waiting window.
+  const [startedAt] = useState(() => Date.now())
+  const [gaveUp, setGaveUp] = useState(false)
   const email = useQuery({
     queryKey: queryKeys.orderEmail(orderId),
     queryFn: () => ticketsApi.orderEmail(orderId),
-    // 404 means the body isn't stored yet (rendering is retried by the sender): ask again shortly.
+    // 404 means the body isn't stored yet (rendering is retried by the sender): ask again shortly, for a while.
     retry: (count, error) => !notStoredYet(error) && count < 2,
-    refetchInterval: (query) => (notStoredYet(query.state.error) ? PREPARING_POLL_MS : false),
+    refetchInterval: (query) =>
+      notStoredYet(query.state.error) && !gaveUp ? preparingPollInterval(startedAt, Date.now()) : false,
   })
+
+  const preparing = email.isError && notStoredYet(email.error)
+  useEffect(() => {
+    if (!preparing) return
+    const left = Math.max(0, EMAIL_PREPARING_LIMIT_MS - (Date.now() - startedAt))
+    const timer = window.setTimeout(() => setGaveUp(true), left)
+    return () => window.clearTimeout(timer)
+  }, [preparing, startedAt])
 
   if (email.isPending) {
     return (
@@ -42,9 +53,9 @@ function EmailBody({ orderId }: { orderId: string }) {
     )
   }
   if (email.isError) {
-    return notStoredYet(email.error) ? (
+    return preparing ? (
       <p role="status" className="text-ink-soft">
-        {t.emailViewer.preparing}
+        {gaveUp ? t.emailViewer.notAvailableYet : t.emailViewer.preparing}
       </p>
     ) : (
       <p role="alert" className="alert">
@@ -54,11 +65,15 @@ function EmailBody({ orderId }: { orderId: string }) {
   }
 
   const data = email.data
+  const statusNote = {
+    NotSent: t.emailViewer.notSent,
+    Pending: t.emailViewer.stillSending,
+    Failed: t.emailViewer.failed,
+    Sent: null,
+  }[data.status]
   return (
     <div>
-      {data.status === 'NotSent' && (
-        <p className="mb-4 rounded border-l-4 border-ticket bg-paper-2 px-3 py-2 text-sm">{t.emailViewer.notSent}</p>
-      )}
+      {statusNote && <p className="mb-4 rounded border-l-4 border-ticket bg-paper-2 px-3 py-2 text-sm">{statusNote}</p>}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-ink-soft">{t.emailViewer.to}</dt>
         <dd className="font-medium break-all">{data.to}</dd>

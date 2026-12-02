@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'vitest'
-import { groupByScreening, type Ticket } from './tickets'
+import {
+  EMAIL_PREPARING_LIMIT_MS,
+  EMAIL_PREPARING_POLL_MS,
+  emailSettled,
+  groupByScreening,
+  preparingPollInterval,
+  type Ticket,
+} from './tickets'
 
 const now = Date.parse('2026-12-02T12:00:00Z')
 
@@ -46,5 +53,24 @@ describe('groupByScreening', () => {
 
   test('returns empty groups for no tickets', () => {
     expect(groupByScreening([], now)).toEqual({ upcoming: [], past: [] })
+  })
+})
+
+describe('emailSettled', () => {
+  test('only Sent and NotSent are final for the order', () => {
+    expect(emailSettled('Sent')).toBe(true)
+    expect(emailSettled('NotSent')).toBe(true)
+    expect(emailSettled('Pending')).toBe(false)
+    expect(emailSettled('Failed')).toBe(false)
+    expect(emailSettled(undefined)).toBe(false)
+  })
+})
+
+describe('preparingPollInterval', () => {
+  test('polls for about two minutes, then stops', () => {
+    expect(preparingPollInterval(now, now)).toBe(EMAIL_PREPARING_POLL_MS)
+    expect(preparingPollInterval(now, now + EMAIL_PREPARING_LIMIT_MS - 1)).toBe(EMAIL_PREPARING_POLL_MS)
+    expect(preparingPollInterval(now, now + EMAIL_PREPARING_LIMIT_MS)).toBe(false)
+    expect(EMAIL_PREPARING_LIMIT_MS).toBe(120_000)
   })
 })
