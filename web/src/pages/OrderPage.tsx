@@ -1,11 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { EmailViewerDialog } from '../components/EmailViewerDialog'
+import { PdfDownloadButton } from '../components/PdfDownloadButton'
+import { QrDialog } from '../components/QrDialog'
+import { TicketRow } from '../components/TicketRow'
 import { locale, t } from '../i18n'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type Order } from '../lib/purchase'
 import { clearPayingHold } from '../lib/selection'
+import { seatOrder as ticketSeatOrder, ticketsApi, type Ticket } from '../lib/tickets'
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
 
@@ -97,6 +102,7 @@ function OrderView({ id }: { id: string }) {
               <dd className="font-medium">{euro.format(data.amount)}</dd>
             </dl>
           </div>
+          <OrderTickets orderId={data.id} />
           <Link to="/" className="btn-secondary mt-8 inline-block">
             {t.order.billboard}
           </Link>
@@ -122,6 +128,59 @@ function OrderView({ id }: { id: string }) {
           </Link>
         </>
       )}
+    </section>
+  )
+}
+
+/** The paid order's tickets with their QRs, the PDF and the confirmation email. */
+function OrderTickets({ orderId }: { orderId: string }) {
+  const [qrTicket, setQrTicket] = useState<Ticket | null>(null)
+  const [emailOpen, setEmailOpen] = useState(false)
+  const tickets = useQuery({ queryKey: queryKeys.tickets, queryFn: ticketsApi.list })
+
+  // One order is one screening, so its tickets only need the seat order.
+  const mine = useMemo(
+    () => tickets.data?.filter((ticket) => ticket.orderId === orderId).sort(ticketSeatOrder) ?? null,
+    [tickets.data, orderId],
+  )
+
+  // A list cached before this purchase may not hold its tickets yet; wait for the refetch.
+  const loading = tickets.isPending || (mine?.length === 0 && tickets.isFetching)
+
+  return (
+    <section className="mt-10" aria-labelledby="order-tickets-heading">
+      <h2 id="order-tickets-heading" className="font-display text-3xl">
+        {t.order.yourTickets}
+      </h2>
+
+      {loading ? (
+        <p role="status" className="mt-3 text-ink-soft">
+          {t.order.ticketsLoading}
+        </p>
+      ) : tickets.isError ? (
+        <p role="alert" className="alert mt-3">
+          {t.order.ticketsError(tickets.error.message)}
+        </p>
+      ) : (
+        mine &&
+        mine.length > 0 && (
+          <ul className="mt-3 divide-y divide-rule border-y border-rule">
+            {mine.map((ticket) => (
+              <TicketRow key={ticket.id} ticket={ticket} onShowQr={setQrTicket} />
+            ))}
+          </ul>
+        )
+      )}
+
+      <div className="mt-6 flex flex-wrap items-start gap-3">
+        <PdfDownloadButton orderId={orderId} />
+        <button type="button" className="btn-secondary" onClick={() => setEmailOpen(true)}>
+          {t.order.seeEmail}
+        </button>
+      </div>
+
+      <QrDialog ticket={qrTicket} onClose={() => setQrTicket(null)} />
+      <EmailViewerDialog orderId={orderId} open={emailOpen} onClose={() => setEmailOpen(false)} />
     </section>
   )
 }

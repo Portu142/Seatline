@@ -42,7 +42,8 @@ export const ticketsApi = {
   orderEmail: (orderId: string) => apiFetch<OrderEmail>(`/api/orders/${orderId}/email`),
 }
 
-const seatOrder = (a: Ticket, b: Ticket) =>
+/** Row then number, with row "AA" after "Z". */
+export const seatOrder = (a: Ticket, b: Ticket) =>
   a.row.length - b.row.length || a.row.localeCompare(b.row) || a.number - b.number
 
 /**

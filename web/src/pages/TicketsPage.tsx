@@ -1,18 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
+import { PdfDownloadButton } from '../components/PdfDownloadButton'
 import { QrDialog } from '../components/QrDialog'
+import { TicketRow } from '../components/TicketRow'
 import { t } from '../i18n'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
-import {
-  downloadBlob,
-  groupByScreening,
-  ticketsApi,
-  ticketsPdfName,
-  type Ticket,
-  type TicketGroup,
-} from '../lib/tickets'
+import { groupByScreening, ticketsApi, type Ticket, type TicketGroup } from '../lib/tickets'
 
 export function TicketsPage() {
   const [qrTicket, setQrTicket] = useState<Ticket | null>(null)
@@ -101,71 +96,13 @@ function ScreeningGroup({ group, onShowQr }: { group: TicketGroup; onShowQr: (ti
       {orderIds.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-3">
           {orderIds.map((orderId) => (
-            <PdfButton key={orderId} orderId={orderId} labelled={orderIds.length > 1} />
+            <PdfDownloadButton key={orderId} orderId={orderId}>
+              {t.tickets.downloadPdf}
+              {orderIds.length > 1 && ` (${orderId.replaceAll('-', '').slice(0, 8)})`}
+            </PdfDownloadButton>
           ))}
         </div>
       )}
     </article>
-  )
-}
-
-function TicketRow({ ticket, onShowQr }: { ticket: Ticket; onShowQr: (ticket: Ticket) => void }) {
-  const seat = t.tickets.seat(ticket.row, ticket.number)
-  const cancelled = ticket.status === 'Cancelled'
-
-  return (
-    <li className="flex flex-wrap items-center justify-between gap-3 py-3">
-      <div className="flex items-baseline gap-3">
-        <span className={cancelled ? 'text-ink-soft line-through' : 'font-medium text-ink'}>{seat}</span>
-        <span
-          className={`rounded-sm px-2 py-0.5 text-xs font-semibold ${
-            ticket.status === 'Valid' ? 'bg-stub text-[#1c2754]' : 'bg-rule text-ink-soft'
-          }`}
-        >
-          {t.tickets.status[ticket.status]}
-        </span>
-      </div>
-      {!cancelled && (
-        <button
-          type="button"
-          className="btn-primary"
-          aria-label={t.tickets.showQrFor(seat)}
-          onClick={() => onShowQr(ticket)}
-        >
-          {t.tickets.showQr}
-        </button>
-      )}
-    </li>
-  )
-}
-
-function PdfButton({ orderId, labelled }: { orderId: string; labelled: boolean }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function download() {
-    setBusy(true)
-    setError(null)
-    try {
-      downloadBlob(await ticketsApi.orderPdf(orderId), ticketsPdfName(orderId))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div>
-      <button type="button" className="btn-secondary" disabled={busy} onClick={() => void download()}>
-        {busy ? t.tickets.downloading : t.tickets.downloadPdf}
-        {labelled && ` (${orderId.replaceAll('-', '').slice(0, 8)})`}
-      </button>
-      {error && (
-        <p role="alert" className="alert mt-2">
-          {t.tickets.pdfError(error)}
-        </p>
-      )}
-    </div>
   )
 }
