@@ -158,10 +158,8 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
             html.Append(CultureInfo.InvariantCulture, $"""
                 <tr><td style="padding:8px 0;">
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:2px solid {Ink};border-radius:12px;">
-                <tr>
-                <td style="padding:16px;font-size:20px;font-weight:800;vertical-align:middle;"><span style="background:{TicketYellow};padding:2px 8px;border-radius:4px;">{E(seat)}</span></td>
-                <td width="180" style="padding:12px;text-align:right;vertical-align:middle;"><img src="{QrPlaceholder(ticket.Id)}" width="160" height="160" alt="{E($"{copy.QrAlt} {seat}")}" style="display:block;margin-left:auto;width:160px;height:160px;"></td>
-                </tr>
+                <tr><td align="center" style="padding:16px 12px 8px;font-size:20px;font-weight:800;text-align:center;"><span style="background:{TicketYellow};padding:2px 8px;border-radius:4px;">{E(seat)}</span></td></tr>
+                <tr><td align="center" style="padding:0 12px 16px;text-align:center;"><img src="{QrPlaceholder(ticket.Id)}" width="160" height="160" alt="{E($"{copy.QrAlt} {seat}")}" style="display:block;margin:0 auto;width:160px;max-width:100%;height:auto;"></td></tr>
                 </table>
                 </td></tr>
 

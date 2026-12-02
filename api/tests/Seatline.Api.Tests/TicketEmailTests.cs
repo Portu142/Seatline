@@ -116,6 +116,34 @@ public sealed partial class TicketEmailTests(SeatlineApiFactory factory)
     [GeneratedRegex(@"\{\{qr:([0-9a-f]{32})\}\}")]
     private static partial Regex QrPlaceholderPattern();
 
+    /// <summary>A fixed width in an attribute (<c>width="180"</c>) or a style (<c>width:180px</c>, <c>min-width:…</c>); not max-width.</summary>
+    [GeneratedRegex(@"(?<![\w-])(?:min-)?width\s*(?:=\s*""|:\s*)(\d+)(?:px)?")]
+    private static partial Regex FixedWidthPattern();
+
+    [GeneratedRegex(@"<img\b[^>]*>")]
+    private static partial Regex ImgTagPattern();
+
+    [Fact]
+    public void Email_fits_a_phone_screen()
+    {
+        var rendered = new TicketEmailRenderer().Render(Document("es", "Película", Guid.CreateVersion7(), Guid.CreateVersion7()));
+
+        // Outside the QR images nothing forces a width a 320 px phone cannot show (the QR scales down, see below).
+        var withoutImages = ImgTagPattern().Replace(rendered.HtmlBody, "");
+        var widths = FixedWidthPattern().Matches(withoutImages).Select(m => int.Parse(m.Groups[1].Value)).ToList();
+        Assert.All(widths, w => Assert.True(w <= 280, $"fixed width {w}px"));
+
+        // The QR sits under the seat label, never beside it, and shrinks with the screen while keeping 160 px when it fits.
+        var images = ImgTagPattern().Matches(rendered.HtmlBody).Select(m => m.Value).ToList();
+        Assert.Equal(2, images.Count);
+        Assert.All(images, img =>
+        {
+            Assert.Contains("width:160px;max-width:100%;height:auto;", img);
+            Assert.Contains("margin:0 auto", img);
+        });
+        Assert.DoesNotContain("<td width=", rendered.HtmlBody);
+    }
+
     [Fact]
     public async Task Paying_writes_one_outbox_row_with_the_tickets()
     {
