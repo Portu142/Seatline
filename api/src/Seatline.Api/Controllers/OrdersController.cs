@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
+using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Tickets;
 
@@ -69,5 +70,39 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
         return document is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.")
             : File(TicketPdf.Render(document), "application/pdf", TicketPdf.FileName(id));
+    }
+
+    /// <summary>
+    /// The confirmation email stored for one of the caller's orders, with each QR placeholder replaced by a
+    /// <c>data:image/png;base64</c> URI. A 404 until the order has an outbox row with a rendered body (also for orders
+    /// of other users).
+    /// </summary>
+    [HttpGet("orders/{id:guid}/email")]
+    [ProducesResponseType<OrderEmailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<OrderEmailDto>> Email(
+        Guid id, [FromServices] TicketDocuments documents, [FromServices] QrImages qr, CancellationToken ct)
+    {
+        var userId = User.GetUserId();
+        var email = await db.OutgoingEmails.AsNoTracking()
+            .Where(e => e.OrderId == id && db.Orders.Any(o => o.Id == id && o.UserId == userId))
+            .Select(e => new { e.To, e.Subject, e.HtmlBody, e.Status, e.SentAt })
+            .FirstOrDefaultAsync(ct);
+        if (email is not { Subject: { } subject, HtmlBody: { } html })
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "Email not found.");
+        }
+
+        var document = await documents.LoadAsync(id, ct);
+        if (document is not null)
+        {
+            foreach (var ticket in document.Tickets)
+            {
+                var image = $"data:image/png;base64,{Convert.ToBase64String(qr.Png(ticket.Code))}";
+                html = html.Replace(TicketEmailRenderer.QrPlaceholder(ticket.Id), image, StringComparison.Ordinal);
+            }
+        }
+
+        return new OrderEmailDto(email.To, subject, html, email.Status.ToString(), email.SentAt, TicketPdf.FileName(id));
     }
 }
