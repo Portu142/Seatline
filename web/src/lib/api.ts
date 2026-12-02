@@ -85,13 +85,18 @@ async function parseError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message, extensions)
 }
 
-async function rawRequest<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
+async function rawResponse(path: string, init: RequestInit = {}, token?: string | null): Promise<Response> {
   const headers = new Headers(init.headers)
   if (init.body !== undefined) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
   const response = await fetch(`${API_URL}${path}`, { ...init, headers })
   if (!response.ok) throw await parseError(response)
+  return response
+}
+
+async function rawRequest<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
+  const response = await rawResponse(path, init, token)
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
@@ -122,16 +127,31 @@ export function refreshSession(): Promise<AuthResponse | null> {
   return refreshInFlight
 }
 
-/** Authenticated request: retries once with a refreshed access token on 401. */
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Runs an authenticated request, retrying once with a refreshed access token on 401. */
+async function withRefresh<T>(send: (token: string | null) => Promise<T>): Promise<T> {
   try {
-    return await rawRequest<T>(path, init, accessToken)
+    return await send(accessToken)
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401 || !tokens.refreshToken) throw error
     const session = await refreshSession()
     if (!session) throw error
-    return rawRequest<T>(path, init, session.accessToken)
+    return send(session.accessToken)
   }
+}
+
+/** Authenticated JSON request: retries once with a refreshed access token on 401. */
+export function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return withRefresh((token) => rawRequest<T>(path, init, token))
+}
+
+/** Authenticated GET of a text body (e.g. an SVG), with the same token refresh as `apiFetch`. */
+export function apiFetchText(path: string): Promise<string> {
+  return withRefresh(async (token) => (await rawResponse(path, {}, token)).text())
+}
+
+/** Authenticated GET of a binary body (e.g. a PDF), with the same token refresh as `apiFetch`. */
+export function apiFetchBlob(path: string): Promise<Blob> {
+  return withRefresh(async (token) => (await rawResponse(path, {}, token)).blob())
 }
 
 export const authApi = {

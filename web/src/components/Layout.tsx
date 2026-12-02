@@ -32,6 +32,9 @@ export function Layout() {
           </Link>
           {user ? (
             <>
+              <NavLink to="/tickets" className={navLink}>
+                {t.layout.myTickets}
+              </NavLink>
               <NavLink to="/account" className={navLink}>
                 {t.layout.account}
               </NavLink>
