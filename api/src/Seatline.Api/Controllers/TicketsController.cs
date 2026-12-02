@@ -11,7 +11,7 @@ namespace Seatline.Api.Controllers;
 [ApiController]
 [Route("api/tickets")]
 [Authorize]
-public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImages qr) : ControllerBase
+public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImages qr, TimeProvider clock) : ControllerBase
 {
     /// <summary>
     /// The caller's tickets: those of screenings that have not ended first (soonest first), then the past ones
@@ -22,7 +22,7 @@ public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImag
     public async Task<ActionResult<TicketDto[]>> Mine(CancellationToken ct)
     {
         var userId = User.GetUserId();
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.GetUtcNow();
         var rows = await db.Tickets.AsNoTracking()
             .Where(t => db.Orders.Any(o => o.Id == t.OrderId && o.UserId == userId))
             .Join(db.Screenings, t => t.ScreeningId, s => s.Id, (t, s) => new { Ticket = t, Screening = s })
