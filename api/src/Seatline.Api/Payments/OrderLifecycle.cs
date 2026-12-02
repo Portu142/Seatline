@@ -1,14 +1,16 @@
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Data;
+using Seatline.Api.Emails;
 using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Payments;
 
 /// <summary>
 /// Closes payment pages whose seats are no longer held (hold released, replaced, expired, swept or converted by a
-/// late payment; screening cancelled) and finishes refunds left half-done. Best effort: no method throws (except on
-/// cancellation); every failure is logged and the sweeper retries on its next tick, because a Pending order with no
-/// live hold, or a Refunding order, is found again there.
+/// late payment; screening cancelled), cancels Paid orders whose email failed and finishes refunds left half-done.
+/// Best effort: no method throws (except on cancellation); every failure is logged and the sweeper retries on its next
+/// tick, because a Pending order with no live hold, a Paid order with a Failed email, or a Refunding order, is found
+/// again there.
 /// </summary>
 /// <remarks>
 /// This class takes no lock itself. It only reads candidates, asks the gateway to close each page (a network call,
@@ -84,6 +86,45 @@ public sealed class OrderLifecycle(
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
                 logger.LogError(e, "Resuming the refund of order {OrderId} failed; retrying on the next sweep.", orderId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Cancels and refunds every Paid order whose confirmation email ended Failed ("no email, no charge"). The sender
+    /// reports each one as it gives up, but if that report failed nothing else would ever repeat it; this makes the
+    /// refund happen eventually. The handler locks the order and re-checks that it is still Paid.
+    /// </summary>
+    public async Task CancelUndeliverableAsync(CancellationToken ct)
+    {
+        List<Guid> orderIds;
+        try
+        {
+            orderIds = await db.Orders.AsNoTracking()
+                .Where(o => o.Status == OrderStatus.Paid
+                    && db.OutgoingEmails.Any(e => e.OrderId == o.Id && e.Status == OutgoingEmailStatus.Failed))
+                .OrderBy(o => o.CreatedAt)
+                .Select(o => o.Id)
+                .ToListAsync(ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(e, "Finding the orders whose email failed did not work; retrying on the next sweep.");
+            return;
+        }
+
+        foreach (var orderId in orderIds)
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                    .HandleEmailUndeliverableAsync(orderId, ct);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                logger.LogError(
+                    e, "Cancelling order {OrderId} (email undeliverable) failed; retrying on the next sweep.", orderId);
             }
         }
     }

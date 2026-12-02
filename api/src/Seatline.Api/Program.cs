@@ -131,7 +131,7 @@ services.AddOptions<SmtpOptions>()
     .ValidateOnStart();
 services.AddSingleton<ISmtpSender, MailKitSmtpSender>();
 services.AddSingleton<TicketEmailMessageBuilder>();
-services.AddScoped<IEmailUndeliverableHandler, LoggingEmailUndeliverableHandler>();
+services.AddScoped<IEmailUndeliverableHandler>(sp => sp.GetRequiredService<PaymentEventHandler>());
 
 // The outbox sender runs only while sending is switched on. Decided when the hosted services are resolved (after
 // Build), from the final configuration, so test overrides of Email:Enabled are honoured.

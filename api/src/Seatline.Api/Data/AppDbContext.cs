@@ -72,8 +72,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             ticket.Property(t => t.Row).HasMaxLength(1).IsRequired();
             ticket.Property(t => t.Status).HasConversion<string>().HasMaxLength(16);
 
-            // Like seat reservations, the database refuses a second ticket for a seat of a screening.
-            ticket.HasIndex(t => new { t.ScreeningId, t.SeatId }).IsUnique();
+            // Like seat reservations, the database refuses a second live ticket for a seat of a screening. Cancelled
+            // tickets ("no email, no charge") are left out, so a seat put back on sale can be sold and ticketed again.
+            ticket.HasIndex(t => new { t.ScreeningId, t.SeatId })
+                .IsUnique()
+                .HasFilter($"\"Status\" <> '{nameof(TicketStatus.Cancelled)}'");
             ticket.HasIndex(t => t.OrderId);
             ticket.HasOne<Order>()
                 .WithMany()

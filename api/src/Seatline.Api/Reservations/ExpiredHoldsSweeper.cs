@@ -9,7 +9,8 @@ namespace Seatline.Api.Reservations;
 /// Periodically deletes holds whose time ran out. It is housekeeping only: holds already ignore expired
 /// rows when someone takes their seat and <c>ConfirmHoldAsync</c> refuses them, so a late or failed sweep
 /// never affects correctness. Watchers of the seat map are told which seats it freed. Each tick also closes the payment
-/// pages of holds that are no longer live and finishes half-done refunds (see <see cref="OrderLifecycle"/>).
+/// pages of holds that are no longer live, cancels Paid orders whose email failed and finishes half-done refunds (see
+/// <see cref="OrderLifecycle"/>).
 /// </summary>
 public sealed class ExpiredHoldsSweeper(
     IServiceScopeFactory scopes,
@@ -65,8 +66,9 @@ public sealed class ExpiredHoldsSweeper(
 
     /// <summary>
     /// One sweeper tick: deletes expired holds and tells watchers, then closes the payment pages of holds that are
-    /// no longer live, then finishes refunds left in Refunding. The order work runs after the hold transactions have
-    /// committed (never under a reservation lock). Each step fails on its own: it is logged and retried next tick.
+    /// no longer live, then cancels Paid orders whose email failed, then finishes refunds left in Refunding. The order
+    /// work runs after the hold transactions have committed (never under a reservation lock). Each step fails on its
+    /// own: it is logged and retried next tick.
     /// </summary>
     public async Task RunOnceAsync(CancellationToken ct)
     {
@@ -86,7 +88,8 @@ public sealed class ExpiredHoldsSweeper(
 
         await using var scope = scopes.CreateAsyncScope();
         var orders = scope.ServiceProvider.GetRequiredService<OrderLifecycle>();
-        await orders.ExpirePendingOfExpiredHoldsAsync(ct); // both log their own failures and never throw
+        await orders.ExpirePendingOfExpiredHoldsAsync(ct); // all three log their own failures and never throw
+        await orders.CancelUndeliverableAsync(ct);
         await orders.ResumeRefundsAsync(ct);
     }
 

@@ -2247,7 +2247,8 @@ namespace Seatline.Api.Data.Migrations
                     b.HasIndex("OrderId");
 
                     b.HasIndex("ScreeningId", "SeatId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"Status\" <> 'Cancelled'");
 
                     b.ToTable("Tickets", (string)null);
                 });
