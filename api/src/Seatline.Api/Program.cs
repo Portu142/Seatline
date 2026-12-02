@@ -119,6 +119,7 @@ services.AddScoped<TicketDocuments>();
 services.AddScoped<TicketBackfill>();
 
 // --- Confirmation emails (transactional outbox) ------------------------------------------------
+services.AddSingleton<IValidateOptions<EmailOptions>, EmailOptionsValidator>();
 services.AddOptions<EmailOptions>()
     .BindConfiguration(EmailOptions.SectionName)
     .ValidateDataAnnotations()

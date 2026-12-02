@@ -19,7 +19,11 @@ public sealed class SmtpOptions
 
     public string? Password { get; init; }
 
-    /// <summary>True: TLS from the first byte (port 465). False: STARTTLS when the server offers it, plain otherwise.</summary>
+    /// <summary>
+    /// True: TLS required, implicit on port 465 and STARTTLS on any other port (587). False: STARTTLS when the server
+    /// offers it, plain otherwise, except that STARTTLS is required whenever a username is set
+    /// (<see cref="MailKitSmtpSender.SocketOptionsFor"/>).
+    /// </summary>
     public bool UseSsl { get; init; }
 }
 
