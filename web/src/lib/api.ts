@@ -167,9 +167,3 @@ export const authApi = {
     }),
   me: () => apiFetch<User>('/api/auth/me'),
 }
-
-export interface AreaResponse {
-  area: string
-  message: string
-  user: string
-}

@@ -14,6 +14,7 @@ using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Controllers;
 using Seatline.Api.Data;
+using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.OpenApi;
 using Seatline.Api.Payments;
@@ -118,6 +119,10 @@ services.AddSingleton<QrImages>();
 services.AddScoped<TicketDocuments>();
 services.AddScoped<TicketBackfill>();
 
+// --- Door ------------------------------------------------------------------------------------
+services.AddScoped<DoorValidation>();
+services.AddSingleton<IOccupancyNotifier, NullOccupancyNotifier>();
+
 // --- Confirmation emails (transactional outbox) ------------------------------------------------
 services.AddSingleton<IValidateOptions<EmailOptions>, EmailOptionsValidator>();
 services.AddOptions<EmailOptions>()
@@ -150,7 +155,7 @@ services.AddOptions<Microsoft.AspNetCore.Mvc.MvcOptions>().Configure<IConfigurat
             new RemoveControllerConvention<StripeWebhookController>()
         : new RemoveControllerConvention<SimulatedPaymentsController>()));
 
-// --- Rate limiting (login / register / refresh per IP; holds per user) ------------------------
+// --- Rate limiting (login / register / refresh per IP; holds and door scans per user) ----------
 services.AddRateLimiter(options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);
 services.AddOptions<RateLimiterOptions>().Configure<IConfiguration>((options, config) =>
 {
@@ -173,6 +178,18 @@ services.AddOptions<RateLimiterOptions>().Configure<IConfiguration>((options, co
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = holdsPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+            }));
+
+    var doorScansPerMinute = config.GetValue("RateLimiting:DoorRequestsPerMinute", 120);
+    options.AddPolicy(DoorValidation.RateLimitPolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.User.TryGetUserId(out var userId)
+                ? $"user:{userId}"
+                : $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = doorScansPerMinute,
                 Window = TimeSpan.FromMinutes(1),
             }));
 });

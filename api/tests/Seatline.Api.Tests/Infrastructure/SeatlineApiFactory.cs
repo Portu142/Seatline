@@ -67,6 +67,7 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseSetting("Seed:DemoPassword", DemoPassword);
         builder.UseSetting("RateLimiting:AuthRequestsPerMinute", "10000");
         builder.UseSetting("RateLimiting:HoldRequestsPerMinute", "10000");
+        builder.UseSetting("RateLimiting:DoorRequestsPerMinute", "10000");
 
         // Tests sweep explicitly (SweepOnceAsync); a background tick would race them for the same rows.
         builder.UseSetting("Holds:SweepIntervalSeconds", "3600");

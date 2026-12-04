@@ -1,17 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { t } from '../i18n'
-import { authApi, apiFetch, type AreaResponse } from '../lib/api'
-import { useAuth } from '../auth/useAuth'
+import { authApi } from '../lib/api'
 
 export function AccountPage() {
-  const { hasRole } = useAuth()
   const me = useQuery({ queryKey: ['me'], queryFn: authApi.me })
-  const door = useQuery({
-    queryKey: ['door-status'],
-    queryFn: () => apiFetch<AreaResponse>('/api/door/status'),
-    enabled: hasRole('validator', 'admin'),
-  })
 
   return (
     <div className="max-w-2xl py-12">
@@ -49,12 +42,6 @@ export function AccountPage() {
             </dd>
           </div>
         </dl>
-      )}
-
-      {door.data && (
-        <p className="mt-6 text-sm">
-          <span className="font-semibold text-ink">{t.account.doorArea}</span> {door.data.message}
-        </p>
       )}
 
       <p className="mt-8">

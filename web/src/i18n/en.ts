@@ -186,7 +186,6 @@ export const en = {
     name: 'Name',
     email: 'Email',
     role: 'Role',
-    doorArea: 'Door area:',
     ticketsLink: 'See your tickets',
   },
   tickets: {

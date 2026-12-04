@@ -191,7 +191,6 @@ export const es: Messages = {
     name: 'Nombre',
     email: 'Correo electrónico',
     role: 'Rol',
-    doorArea: 'Zona de acceso:',
     ticketsLink: 'Ver tus entradas',
   },
   tickets: {

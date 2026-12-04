@@ -6,7 +6,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Seatline.Api.Catalog;
+using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
@@ -475,6 +477,88 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
         Assert.Equal(TicketStatus.Cancelled, Assert.Single(await TicketsAsync(orderId)).Status);
         Assert.Empty(await RowsAsync(screening.Id));
         Assert.Equal(1, RefundsOf(host, orderId));
+    }
+
+    private async Task<TicketVerdictDto> ScanAsync(Host host, Guid screeningId, Guid ticketId, Guid staffId)
+    {
+        await using var scope = host.App.Services.CreateAsyncScope();
+        var code = scope.ServiceProvider.GetRequiredService<TicketCodes>().Create(ticketId);
+        var verdict = await scope.ServiceProvider.GetRequiredService<DoorValidation>()
+            .ValidateAsync(screeningId, code, staffId, Ct);
+        return verdict ?? throw new InvalidOperationException("The screening was not found.");
+    }
+
+    [Fact]
+    public async Task Order_with_a_used_ticket_is_not_cancelled_or_refunded()
+    {
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var orderId = await BuyAsync(host, screening.Id, pay: true, "I1", "I2");
+        var validator = await factory.LoginAsync("validator@seatline.dev");
+        var tickets = (await TicketsAsync(orderId)).OrderBy(t => t.Number).ToList();
+        Assert.Equal("Valid", (await ScanAsync(host, screening.Id, tickets[0].Id, validator.User.Id)).Result);
+        var callsBefore = host.Notifier.CallsFor(screening.Id).Count;
+
+        await UndeliverableAsync(host, orderId);
+        await factory.WithDbAsync(db => db.OutgoingEmails.Where(e => e.OrderId == orderId)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Failed), Ct));
+        await SweepAsync(host); // the sweeper's retry backs off the same way
+
+        var order = await OrderAsync(orderId);
+        Assert.Equal(OrderStatus.Paid, order.Status);
+        Assert.Null(order.RefundReason);
+        Assert.Null(order.ClosedAt);
+        Assert.Equal(0, RefundsOf(host, orderId));
+        var after = (await TicketsAsync(orderId)).OrderBy(t => t.Number).ToList();
+        Assert.Equal(TicketStatus.Used, after[0].Status);
+        Assert.Equal(TicketStatus.Valid, after[1].Status); // the rolled-back cancel left the other ticket live
+        Assert.Equal(2, (await RowsAsync(screening.Id)).Count(r => r.Status == ReservationStatus.Sold));
+        Assert.Equal(callsBefore, host.Notifier.CallsFor(screening.Id).Count);
+        Assert.Contains(factory.Logs.Entries, e => e.Level == LogLevel.Error && e.Message.Contains(orderId.ToString()));
+    }
+
+    [Fact]
+    public async Task Scan_racing_the_cancel_never_admits_and_refunds()
+    {
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var validator = await factory.LoginAsync("validator@seatline.dev");
+        var admitted = 0;
+        var refused = 0;
+
+        for (var i = 1; i <= 12; i++)
+        {
+            var orderId = await BuyAsync(host, screening.Id, pay: true, $"I{i}");
+            var ticket = Assert.Single(await TicketsAsync(orderId));
+
+            var scan = Task.Run(() => ScanAsync(host, screening.Id, ticket.Id, validator.User.Id), Ct);
+            var cancel = Task.Run(() => UndeliverableAsync(host, orderId), Ct);
+            await Task.WhenAll(scan, cancel);
+
+            var verdict = await scan;
+            var order = await OrderAsync(orderId);
+            var stored = Assert.Single(await TicketsAsync(orderId));
+            if (verdict.Result == "Valid")
+            {
+                // Admitted: the cancel backed off, nobody is refunded.
+                admitted++;
+                Assert.Equal(TicketStatus.Used, stored.Status);
+                Assert.Equal(OrderStatus.Paid, order.Status);
+                Assert.Equal(0, RefundsOf(host, orderId));
+            }
+            else
+            {
+                // Refused at the door: the cancel won.
+                refused++;
+                Assert.Equal("NotValid", verdict.Result);
+                Assert.Equal("cancelled", verdict.Reason);
+                Assert.Equal(TicketStatus.Cancelled, stored.Status);
+                Assert.Equal(OrderStatus.Refunded, order.Status);
+                Assert.Equal(1, RefundsOf(host, orderId));
+            }
+        }
+
+        Assert.Equal(12, admitted + refused);
     }
 
     [Fact]

@@ -1,0 +1,299 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Seatline.Api.Catalog;
+using Seatline.Api.Door;
+using Seatline.Api.Payments;
+using Seatline.Api.Reservations;
+using Seatline.Api.Tests.Infrastructure;
+using Seatline.Api.Tickets;
+
+namespace Seatline.Api.Tests;
+
+/// <summary>Door validation: a ticket of the chosen screening is accepted exactly once.</summary>
+[Collection(ApiCollection.Name)]
+public sealed class DoorValidationTests(SeatlineApiFactory factory)
+{
+    private const string Validator = "validator@seatline.dev";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static Guid S(string label) => HallLayout.SeatId(label[..1], int.Parse(label[1..]));
+
+    private WebApplicationFactory<Program> NewHost() => factory.WithPayments(services =>
+    {
+        services.RemoveAll<IPaymentGateway>();
+        services.AddSingleton<IPaymentGateway>(new RecordingPaymentGateway());
+    });
+
+    private async Task<ScreeningDto> NewScreeningAsync()
+    {
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+        var movie = await CatalogApi.CreateMovieAsync(admin);
+        return await CatalogApi.CreateScreeningAsync(admin, movie.Id, factory.NextSlot());
+    }
+
+    /// <summary>A new customer buys the seats; returns the order's tickets (row, number order).</summary>
+    private async Task<List<Ticket>> BuyAsync(WebApplicationFactory<Program> host, Guid screeningId, params string[] labels)
+    {
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = users[0].Client.DefaultRequestHeaders.Authorization;
+        users[0].Client.Dispose();
+
+        var holdResponse = await client.PostAsJsonAsync(
+            $"/api/screenings/{screeningId}/holds", new CreateHoldRequest([.. labels.Select(S)]), Ct);
+        Assert.Equal(HttpStatusCode.Created, holdResponse.StatusCode);
+        var hold = (await holdResponse.Content.ReadFromJsonAsync<HoldDto>(Ct))!;
+        var checkoutResponse = await client.PostAsync($"/api/holds/{hold.HoldId}/checkout", null, Ct);
+        Assert.Equal(HttpStatusCode.OK, checkoutResponse.StatusCode);
+        var orderId = (await checkoutResponse.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!.OrderId;
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Equal(
+                OrderStatus.Paid,
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                    .HandlePaidAsync(orderId, $"pi_{orderId:N}", Ct));
+        }
+
+        return await factory.WithDbAsync(db => db.Tickets.AsNoTracking()
+            .Where(t => t.OrderId == orderId).OrderBy(t => t.Row).ThenBy(t => t.Number).ToListAsync(Ct));
+    }
+
+    private string CodeOf(Guid ticketId) => factory.Services.GetRequiredService<TicketCodes>().Create(ticketId);
+
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, Guid screeningId, string code) =>
+        await client.PostAsJsonAsync("/api/door/validate", new ValidateTicketRequest(screeningId, code), Ct);
+
+    private static async Task<TicketVerdictDto> ValidateAsync(HttpClient client, Guid screeningId, string code)
+    {
+        var response = await PostAsync(client, screeningId, code);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<TicketVerdictDto>(Ct))!;
+    }
+
+    private Task<Ticket> TicketAsync(Guid id) =>
+        factory.WithDbAsync(db => db.Tickets.AsNoTracking().SingleAsync(t => t.Id == id, Ct));
+
+    private Task<string> DisplayNameAsync(Guid userId) =>
+        factory.WithDbAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.DisplayName).SingleAsync(Ct));
+
+    [Fact]
+    public async Task Valid_ticket_is_accepted_and_marked_used()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "A1"))[0];
+        var validator = await factory.LoginAsync(Validator);
+        using var door = await factory.CreateClientAsAsync(Validator);
+        var before = DateTimeOffset.UtcNow;
+
+        var verdict = await ValidateAsync(door, screening.Id, CodeOf(ticket.Id));
+
+        Assert.Equal("Valid", verdict.Result);
+        Assert.Null(verdict.Reason);
+        Assert.NotNull(verdict.Ticket);
+        Assert.Equal("A", verdict.Ticket.Row);
+        Assert.Equal(1, verdict.Ticket.Number);
+        Assert.Null(verdict.OtherScreening);
+
+        var stored = await TicketAsync(ticket.Id);
+        Assert.Equal(TicketStatus.Used, stored.Status);
+        Assert.NotNull(stored.UsedAt);
+        Assert.InRange(stored.UsedAt.Value, before.AddSeconds(-5), DateTimeOffset.UtcNow.AddSeconds(5));
+        Assert.Equal(validator.User.Id, stored.UsedByUserId);
+    }
+
+    [Fact]
+    public async Task Second_scan_is_already_used_with_time_and_staff()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "A2"))[0];
+        var validator = await factory.LoginAsync(Validator);
+        using var door = await factory.CreateClientAsAsync(Validator);
+        await ValidateAsync(door, screening.Id, CodeOf(ticket.Id));
+        var stored = await TicketAsync(ticket.Id);
+
+        var verdict = await ValidateAsync(door, screening.Id, CodeOf(ticket.Id));
+
+        Assert.Equal("AlreadyUsed", verdict.Result);
+        Assert.Null(verdict.Reason);
+        Assert.Equal(stored.UsedAt!.Value.ToUnixTimeMilliseconds(), verdict.UsedAt!.Value.ToUnixTimeMilliseconds());
+        Assert.Equal(await DisplayNameAsync(validator.User.Id), verdict.UsedBy);
+        Assert.False(string.IsNullOrWhiteSpace(verdict.UsedBy));
+        Assert.Equal("A", verdict.Ticket!.Row);
+        Assert.Equal(2, verdict.Ticket.Number);
+        Assert.Equal(TicketStatus.Used, (await TicketAsync(ticket.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Parallel_scans_accept_exactly_once()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "A3"))[0];
+        var code = CodeOf(ticket.Id);
+        var clients = await Task.WhenAll(
+            Enumerable.Range(0, 20).Select(_ => factory.CreateClientAsAsync(Validator)));
+        try
+        {
+            var verdicts = await Task.WhenAll(
+                clients.Select(c => Task.Run(() => ValidateAsync(c, screening.Id, code), Ct)));
+
+            Assert.Equal(1, verdicts.Count(v => v.Result == "Valid"));
+            Assert.Equal(19, verdicts.Count(v => v.Result == "AlreadyUsed"));
+        }
+        finally
+        {
+            foreach (var client in clients)
+            {
+                client.Dispose();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("garbage")]
+    [InlineData("tampered")]
+    public async Task Forged_or_tampered_codes_are_not_valid(string kind)
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, kind == "garbage" ? "A4" : "A5"))[0];
+        var genuine = CodeOf(ticket.Id);
+        // "SL1." then the id: one changed hex digit of the id no longer matches the signature.
+        var code = kind == "garbage" ? "not-a-ticket" : genuine[..4] + (genuine[4] == 'a' ? 'b' : 'a') + genuine[5..];
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        var verdict = await ValidateAsync(door, screening.Id, code);
+
+        Assert.Equal("NotValid", verdict.Result);
+        Assert.Equal("forged", verdict.Reason);
+        Assert.Null(verdict.Ticket);
+        Assert.Equal(TicketStatus.Valid, (await TicketAsync(ticket.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Validly_signed_unknown_ticket_is_not_valid()
+    {
+        var screening = await NewScreeningAsync();
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        var verdict = await ValidateAsync(door, screening.Id, CodeOf(Guid.NewGuid()));
+
+        Assert.Equal("NotValid", verdict.Result);
+        Assert.Equal("unknown", verdict.Reason);
+        Assert.Null(verdict.Ticket);
+    }
+
+    [Fact]
+    public async Task Cancelled_ticket_is_not_valid()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "A6"))[0];
+        await factory.WithDbAsync(db => db.Tickets.Where(t => t.Id == ticket.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TicketStatus.Cancelled), Ct));
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        var verdict = await ValidateAsync(door, screening.Id, CodeOf(ticket.Id));
+
+        Assert.Equal("NotValid", verdict.Result);
+        Assert.Equal("cancelled", verdict.Reason);
+        Assert.Equal(TicketStatus.Cancelled, (await TicketAsync(ticket.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Ticket_of_another_screening_names_it()
+    {
+        using var host = NewHost();
+        var chosen = await NewScreeningAsync();
+        var other = await NewScreeningAsync();
+        var tickets = await BuyAsync(host, other.Id, "A7", "A8");
+        using var door = await factory.CreateClientAsAsync(Validator);
+        var otherTitle = await factory.WithDbAsync(db => db.Movies
+            .Where(m => m.Id == other.MovieId).Select(m => m.Title).SingleAsync(Ct));
+
+        var verdict = await ValidateAsync(door, chosen.Id, CodeOf(tickets[0].Id));
+
+        Assert.Equal("NotValid", verdict.Result);
+        Assert.Equal("other_screening", verdict.Reason);
+        Assert.NotNull(verdict.OtherScreening);
+        Assert.Equal(otherTitle, verdict.OtherScreening.MovieTitle);
+        Assert.Equal(other.StartsAt.ToUnixTimeSeconds(), verdict.OtherScreening.StartsAt.ToUnixTimeSeconds());
+        Assert.Equal(TicketStatus.Valid, (await TicketAsync(tickets[0].Id)).Status);
+
+        // A used ticket of another screening still says "other screening", not "already used".
+        Assert.Equal("Valid", (await ValidateAsync(door, other.Id, CodeOf(tickets[1].Id))).Result);
+        var used = await ValidateAsync(door, chosen.Id, CodeOf(tickets[1].Id));
+        Assert.Equal("NotValid", used.Result);
+        Assert.Equal("other_screening", used.Reason);
+        Assert.Equal(otherTitle, used.OtherScreening!.MovieTitle);
+    }
+
+    [Fact]
+    public async Task Code_with_whitespace_is_trimmed()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "A9"))[0];
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        var verdict = await ValidateAsync(door, screening.Id, $"  {CodeOf(ticket.Id)}\n");
+
+        Assert.Equal("Valid", verdict.Result);
+        Assert.Equal(TicketStatus.Used, (await TicketAsync(ticket.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Cancelled_or_unknown_screening_is_404()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "A10"))[0];
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        var unknown = await PostAsync(door, Guid.NewGuid(), CodeOf(ticket.Id));
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        // Set directly: the box office refuses to cancel a screening with sold seats.
+        await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
+
+        var cancelled = await PostAsync(door, screening.Id, CodeOf(ticket.Id));
+        Assert.Equal(HttpStatusCode.NotFound, cancelled.StatusCode);
+        Assert.NotEqual(TicketStatus.Used, (await TicketAsync(ticket.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Malformed_body_is_400()
+    {
+        var screening = await NewScreeningAsync();
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        var missingCode = await door.PostAsJsonAsync("/api/door/validate", new { screeningId = screening.Id }, Ct);
+        var emptyCode = await PostAsync(door, screening.Id, "");
+
+        Assert.Equal(HttpStatusCode.BadRequest, missingCode.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, emptyCode.StatusCode);
+    }
+
+    [Fact]
+    public async Task Customer_is_forbidden_and_anonymous_unauthorized()
+    {
+        var screening = await NewScreeningAsync();
+        var code = CodeOf(Guid.NewGuid());
+        using var customer = await factory.CreateClientAsAsync("customer@seatline.dev");
+        using var anonymous = factory.CreateClient();
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(customer, screening.Id, code)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(anonymous, screening.Id, code)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(admin, screening.Id, code)).StatusCode);
+    }
+}
