@@ -13,7 +13,7 @@ that can't be forged or used twice.
 1. **Two people can never buy the same seat**, even if they click at the same millisecond.
    See [how it is prevented](#how-double-booking-is-prevented) below.
 2. **Tickets can't be faked or reused.** Each QR carries an HMAC signature (live since block 4), and validation at the
-   door will mark the ticket as used in a single atomic update (block 5). See [Tickets and email](#tickets-and-email).
+   door marks the ticket as used in a single atomic update (block 5). See [Door validation and occupancy](#door-validation-and-occupancy).
 
 ## How double booking is prevented
 
@@ -125,13 +125,43 @@ for tickets nobody received.
 
 Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md).
 
+## Door validation and occupancy
+
+At the door, staff scan the QR with the phone camera (or type the code) and get a full-screen verdict: **Valid**,
+**Already used** or **Not valid** (with the reason: forged, unknown, cancelled, or a ticket for another screening, which
+names that screening).
+
+- **Atomic, one-time acceptance.** Accepting is a single conditional update,
+  `UPDATE "Tickets" SET "Status"='Used' ... WHERE "Id"=@id AND "Status"='Valid' AND "ScreeningId"=@screening`. Whoever
+  gets one row back is the one that admitted the guest. When zero rows change, a follow-up read explains why, in this
+  order: unknown ticket, cancelled, other screening, already used. No lock, no read-then-write gap: 20 parallel scans
+  of one code produce exactly one `Valid`. No other code path marks a ticket used.
+- **Used tickets are never refunded.** An order with a `Used` ticket is never cancelled or refunded by "no email, no
+  charge": the cancel only touches `Valid` tickets inside the order lock and rolls back if any ticket is `Used`, and the
+  sweep skips such orders.
+- **Live occupancy, staff only.** `/admin` has an **Occupancy** tab: per screening, sold (valid + used), inside (used),
+  held (live holds) and a seat map showing who is inside. It updates without reloading through the existing SignalR hub:
+  staff call `WatchOccupancy` / `UnwatchOccupancy` (policy `Door`), join group `occupancy:{id}` and receive
+  `OccupancyChanged`. The public seat map's group never hears door activity. The JWT travels as `access_token` in the
+  query string only on `/hubs/seats`.
+- **Camera.** QR reading uses [`barcode-detector`](https://github.com/Sec-ant/barcode-detector): the browser's native
+  `BarcodeDetector` where it exists and zxing-wasm otherwise, served from our own assets (`html5-qrcode` was not used:
+  last release in 2023). The camera starts only when staff tap the button and stops when they leave the page or the tab
+  is hidden. Repeated reads of the same code within 3 seconds are ignored. Cameras need a **secure context**: `https`,
+  or `localhost` on the same machine. Phones therefore need the deployed https demo (not `http://<lan-ip>:4173`); a
+  manual code field works everywhere. With reduced motion the verdict is colour only.
+- **Endpoints.** `POST /api/door/validate` and `GET /api/door/screenings` (validator or admin);
+  `GET /api/admin/occupancy` and `GET /api/admin/screenings/{id}/occupancy-map` (admin).
+
+Full reasoning and alternatives: [ADR 0005](docs/adr/0005-door-validation.md).
+
 ## Try it
 
 | Role | Email | Can |
 |---|---|---|
 | Customer | `customer@seatline.dev` | buy tickets |
 | Box office (admin) | `admin@seatline.dev` | manage shows, see sales |
-| Door staff (validator) | `validator@seatline.dev` | scan tickets |
+| Door staff (validator) | `validator@seatline.dev` | validate tickets at `/door` |
 
 Password for all demo accounts: `Seatline2026!` (local default; set with `DEMO_PASSWORD`).
 
@@ -218,7 +248,8 @@ image on the host network and start the stack: `docker build --network host -t s
 | Live updates | SignalR (`@microsoft/signalr` client) |
 | Payments | Stripe Checkout (test mode) + signed idempotent webhook, or a simulated gateway when no keys are set |
 | Tickets | HMAC-signed QR codes (QRCoder), PDF (QuestPDF), email outbox + MailKit SMTP, Mailpit locally |
-| Coming next | Door scanning, Playwright E2E |
+| Door | `barcode-detector` (native BarcodeDetector or zxing-wasm), atomic conditional update, staff-only SignalR group |
+| Coming next | Playwright E2E, polish |
 
 ## How auth works
 
@@ -238,15 +269,17 @@ image on the host network and start the stack: `docker build --network host -t s
 | Seats | `GET /api/screenings/{id}/seats` (seat map, public), `POST /api/screenings/{id}/holds`, `GET /api/screenings/{id}/my-hold` and `DELETE /api/holds/{holdId}` (signed in) |
 | Orders and payment | `POST /api/holds/{holdId}/checkout`, `GET /api/orders/{id}` (signed in); `POST /api/payments/stripe/webhook` (Stripe only, signed); `POST /api/payments/simulated/{orderId}/pay` and `/cancel` (simulated gateway only) |
 | Tickets and email | `GET /api/tickets`, `GET /api/tickets/{id}/qr.svg`, `GET /api/orders/{id}/tickets.pdf`, `GET /api/orders/{id}/email` (signed in, owner only, 404 otherwise) |
-| Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`) |
-| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` |
+| Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
+| Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
+| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel`, `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map` |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
-`/admin` has two tabs: **Movies** (list, create, edit, delete) and **Screenings** (list by day, create with computed
-end time and inline overlap errors, cancel with confirmation).
+`/admin` has three tabs: **Movies** (list, create, edit, delete), **Screenings** (list by day, create with computed
+end time and inline overlap errors, cancel with confirmation) and **Occupancy** (live sold / inside / held per screening).
+Door staff use `/door`.
 
 ## Repository layout
 
@@ -264,6 +297,7 @@ docker-compose.yml   Local stack: API + PostgreSQL + web + Mailpit (+ Stripe CLI
 - [ADR 0002: One reservations table with a unique index to prevent double booking](docs/adr/0002-preventing-double-booking.md)
 - [ADR 0003: A 10-minute hold, a 30-minute payment page, and what happens in between](docs/adr/0003-hold-and-payment-window.md)
 - [ADR 0004: Ticket email through a transactional outbox, and no email means no charge](docs/adr/0004-ticket-email-outbox.md)
+- [ADR 0005: Door validation: one conditional update, a staff-only live group, used tickets never refunded](docs/adr/0005-door-validation.md)
 
 ## Roadmap
 
@@ -271,7 +305,7 @@ docker-compose.yml   Local stack: API + PostgreSQL + web + Mailpit (+ Stripe CLI
 - [x] **2. Core** (done 28/11/2026, CI runs on first push): movies, hall, screenings, seat holds, concurrency tests, admin pages
 - [x] **3. Purchase** (done 29/11/2026): billboard, live seat map (SignalR), holds with countdown, Stripe test payments (or simulated) with idempotent webhooks, late-payment sale-or-refund
 - [x] **4. Tickets** (done 2/12/2026): signed QR codes, "My tickets", PDF, transactional email outbox with retries and an in-app viewer, no email no charge
-- [ ] **5. Door & box office**: mobile ticket scanning, occupancy dashboard
+- [x] **5. Door & box office** (done 4/12/2026): QR scanning with animated verdicts, atomic one-time acceptance, live occupancy tab for staff
 - [ ] **6. Polish**: accessibility, Lighthouse ≥ 90, demo GIF
 
 ## License
