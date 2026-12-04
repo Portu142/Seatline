@@ -34,7 +34,7 @@ public sealed class DoorController(DoorValidation validation, OccupancyQueries o
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<TicketVerdictDto>> Validate(ValidateTicketRequest request, CancellationToken ct)
     {
-        var verdict = await validation.ValidateAsync(request.ScreeningId, request.Code, User.GetUserId(), ct);
+        var verdict = await validation.ValidateAsync(request.ScreeningId!.Value, request.Code, User.GetUserId(), ct);
         return verdict is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.")
             : verdict;

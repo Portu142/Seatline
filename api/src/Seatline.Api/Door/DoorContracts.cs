@@ -3,8 +3,8 @@ using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Door;
 
-/// <summary>A code read at the door for the screening the door is admitting.</summary>
-public sealed record ValidateTicketRequest(Guid ScreeningId, [Required, MaxLength(256)] string Code);
+/// <summary>A code read at the door for the screening the door is admitting (both required: a missing one is a 400).</summary>
+public sealed record ValidateTicketRequest([Required] Guid? ScreeningId, [Required, MaxLength(256)] string Code);
 
 /// <summary>
 /// The door's answer. <see cref="Result"/> is one of <see cref="TicketVerdicts"/>; <see cref="Reason"/> (only for

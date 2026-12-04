@@ -278,9 +278,11 @@ public sealed class DoorValidationTests(SeatlineApiFactory factory)
 
         var missingCode = await door.PostAsJsonAsync("/api/door/validate", new { screeningId = screening.Id }, Ct);
         var emptyCode = await PostAsync(door, screening.Id, "");
+        var missingScreening = await door.PostAsJsonAsync("/api/door/validate", new { code = CodeOf(Guid.NewGuid()) }, Ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, missingCode.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, emptyCode.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, missingScreening.StatusCode);
     }
 
     [Fact]
