@@ -121,6 +121,7 @@ services.AddScoped<TicketBackfill>();
 
 // --- Door ------------------------------------------------------------------------------------
 services.AddScoped<DoorValidation>();
+services.AddScoped<OccupancyQueries>();
 services.AddSingleton<IOccupancyNotifier, NullOccupancyNotifier>();
 
 // --- Confirmation emails (transactional outbox) ------------------------------------------------

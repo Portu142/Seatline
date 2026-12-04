@@ -36,3 +36,24 @@ public static class NotValidReasons
     public const string Cancelled = "cancelled";
     public const string OtherScreening = "other_screening";
 }
+
+/// <summary>A scheduled screening on the door's day list: tickets sold and how many of them are inside.</summary>
+public sealed record DoorScreeningDto(
+    Guid Id, string MovieTitle, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string HallName, int Sold, int Inside);
+
+/// <summary>Box office occupancy of a screening; <c>Held</c> counts live holds.</summary>
+public sealed record OccupancyDto(
+    Guid ScreeningId,
+    string MovieTitle,
+    DateTimeOffset StartsAt,
+    DateTimeOffset EndsAt,
+    string Status,
+    int Capacity,
+    int Sold,
+    int Inside,
+    int Held);
+
+public sealed record OccupancySeatDto(Guid Id, string Row, int Number, string Kind, string State);
+
+public sealed record OccupancyMapDto(
+    Guid ScreeningId, int Rows, int SeatsPerRow, IReadOnlyList<OccupancySeatDto> Seats);

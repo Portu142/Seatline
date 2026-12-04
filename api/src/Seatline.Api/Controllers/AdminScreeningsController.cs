@@ -31,9 +31,7 @@ public sealed class AdminScreeningsController(
     public async Task<ActionResult<IReadOnlyList<AdminScreeningDto>>> List(DateOnly? date, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var day = date ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, _zone).DateTime);
-        var from = StartOfDay(day);
-        var to = StartOfDay(day.AddDays(1));
+        var (from, to) = CinemaDays.Range(date ?? CinemaDays.Today(now, _zone), _zone);
 
         return await db.Screenings.AsNoTracking()
             .Where(s => s.StartsAt >= from && s.StartsAt < to)
@@ -224,12 +222,6 @@ public sealed class AdminScreeningsController(
         Problem(statusCode: StatusCodes.Status409Conflict, title: "Screening overlaps another one.", detail: detail);
 
     private DateTimeOffset Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone);
-
-    private DateTimeOffset StartOfDay(DateOnly day)
-    {
-        var local = day.ToDateTime(TimeOnly.MinValue);
-        return new DateTimeOffset(local, _zone.GetUtcOffset(local)).ToUniversalTime();
-    }
 
     private static ScreeningDto ToDto(Screening s, string movieTitle) =>
         new(s.Id, s.MovieId, movieTitle, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString());
