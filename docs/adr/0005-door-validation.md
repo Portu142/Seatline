@@ -25,13 +25,16 @@ staff-only SignalR group, and make the cancel path refuse orders with a used tic
    updates of the same row: the second one re-evaluates the condition, finds `Used` and changes nothing. No other path
    marks a ticket used.
 2. **Zero rows are explained by a read**, in this order: unknown ticket, `Cancelled`, other screening, already used.
-   Forged codes (bad signature) are rejected before touching the database. Verdicts are `Valid`, `AlreadyUsed`,
-   `NotValid` (reasons `forged`, `unknown`, `cancelled`, `other_screening`); the other-screening answer names the
-   ticket's real screening so staff can redirect the guest.
+   Forged codes (bad signature) are rejected before any ticket lookup; the one query that runs first checks that the
+   chosen screening exists and is scheduled. Verdicts are `Valid`, `AlreadyUsed`, `NotValid` (reasons `forged`,
+   `unknown`, `cancelled`, `other_screening`); the other-screening answer names the ticket's real screening so staff
+   can redirect the guest.
 3. **Staff-only occupancy group.** The existing hub gains `WatchOccupancy` / `UnwatchOccupancy`, both
-   `[Authorize(Policy = Door)]`, joining group `occupancy:{screeningId}`. After a successful accept the API sends
-   `OccupancyChanged { screeningId }` to that group only. The public `screening:{id}` group never receives door
-   activity. Clients refetch the numbers; the message carries no counts.
+   `[Authorize(Policy = Door)]`, joining group `occupancy:{screeningId}`. After every committed change to a
+   screening's counts the API sends `OccupancyChanged { screeningId }` to that group only: a successful accept, an
+   order marked Paid, the "no email, no charge" cancel, hold and seat changes, holds removed by the sweeper, and an
+   administrator cancelling the screening. The public `screening:{id}` group never receives door activity. Clients
+   refetch the numbers; the message carries no counts. Notifications are best effort and never fail the change.
 4. **JWT for WebSockets.** Browsers cannot set headers on a WebSocket, so the hub accepts `access_token` in the query
    string, and only for the path `/hubs/seats`; every REST endpoint still requires the header.
 5. **Used tickets are never refunded.** The "no email, no charge" cancel updates only `Valid` tickets, inside the order
@@ -42,6 +45,11 @@ staff-only SignalR group, and make the cancel path refuse orders with a used tic
 7. **QR reading with `barcode-detector`.** It uses the browser's native `BarcodeDetector` where present and zxing-wasm
    otherwise, with the wasm served from our own assets. The camera starts only on a tap, stops when leaving the page
    or hiding the tab, and repeated reads of one code within 3 seconds are ignored. A manual code field always works.
+8. **Errors and limits.** Every verdict is a 200. `POST /api/door/validate` answers 404 for an unknown or cancelled
+   screening and 400 for a malformed body (missing screening id or code). It is rate-limited per signed-in user,
+   `RateLimiting:DoorRequestsPerMinute` (default 120 per minute), so a camera stuck on one code cannot flood the API.
+   After a 429 the door keeps ignoring the code still in view; after a network error or a 5xx it lets the same code
+   be retried at once.
 
 ## Alternatives considered
 
@@ -78,6 +86,9 @@ Real PostgreSQL (Testcontainers):
   mixed order rolls back untouched.
 - Door endpoints need validator or admin (customers get 403), occupancy endpoints need admin, and the hub refuses
   `WatchOccupancy` from customers and anonymous users.
-- An accepted scan notifies `occupancy:{id}` watchers and never the public group.
-- Web unit tests cover the door's scan handling (duplicate-read suppression, code parsing) and the occupancy helpers; the
-  verdicts and the live tab were checked by hand in the browser.
+- Unknown or cancelled screenings answer 404; a body without the screening id or the code answers 400.
+- An accepted scan notifies `occupancy:{id}` watchers and never the public group; so do a purchase and an administrator
+  cancelling the screening, and the Paid step notifies even when it changes no hold.
+- Web unit tests (Vitest) cover the door's duplicate-read filter, the default screening choice, the Madrid day the door
+  list follows, the mapping of each verdict to its copy and colour, the hub's token factory, and the occupancy
+  helpers. The verdicts, the camera and the live tab were checked by hand in the browser.

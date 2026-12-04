@@ -142,7 +142,8 @@ names that screening).
 - **Live occupancy, staff only.** `/admin` has an **Occupancy** tab: per screening, sold (valid + used), inside (used),
   held (live holds) and a seat map showing who is inside. It updates without reloading through the existing SignalR hub:
   staff call `WatchOccupancy` / `UnwatchOccupancy` (policy `Door`), join group `occupancy:{id}` and receive
-  `OccupancyChanged`. The public seat map's group never hears door activity. The JWT travels as `access_token` in the
+  `OccupancyChanged` after every change to the counts (an accepted scan, a payment, a "no email, no charge" cancel,
+  hold and seat changes, swept holds, a cancelled screening). The public seat map's group never hears door activity. The JWT travels as `access_token` in the
   query string only on `/hubs/seats`.
 - **Camera.** QR reading uses [`barcode-detector`](https://github.com/Sec-ant/barcode-detector): the browser's native
   `BarcodeDetector` where it exists and zxing-wasm otherwise, served from our own assets (`html5-qrcode` was not used:
@@ -151,7 +152,9 @@ names that screening).
   or `localhost` on the same machine. Phones therefore need the deployed https demo (not `http://<lan-ip>:4173`); a
   manual code field works everywhere. With reduced motion the verdict is colour only.
 - **Endpoints.** `POST /api/door/validate` and `GET /api/door/screenings` (validator or admin);
-  `GET /api/admin/occupancy` and `GET /api/admin/screenings/{id}/occupancy-map` (admin).
+  `GET /api/admin/occupancy` and `GET /api/admin/screenings/{id}/occupancy-map` (admin). Every verdict is a 200;
+  validate answers 404 for an unknown or cancelled screening and 400 for a malformed body, and is rate-limited per
+  user (`RateLimiting:DoorRequestsPerMinute`, default 120 per minute).
 
 Full reasoning and alternatives: [ADR 0005](docs/adr/0005-door-validation.md).
 
@@ -257,7 +260,8 @@ image on the host network and start the stack: `docker build --network host -t s
   a 7-day refresh token.
 - Refresh tokens are stored **hashed** (SHA-256) and are **single-use**: `POST /api/auth/refresh` rotates them.
   Re-using an already rotated token is treated as theft and revokes the user's whole token family.
-- Login, register and refresh are rate-limited per IP, and 5 wrong passwords lock the account for 5 minutes.
+- Login, register and refresh are rate-limited per IP, and 5 wrong passwords lock the account for 5 minutes. Door
+  validation is rate-limited per user (120 per minute by default).
 - Role checks are policies: `/api/admin/*` needs `admin`; `/api/door/*` accepts `validator` or `admin`.
 
 ## API endpoints
