@@ -17,7 +17,9 @@ const accessTokenFactory = tokenFactory(currentAccessToken)
  * Staff-only live occupancy: tells the page which screenings' counters changed so it can refetch them.
  * `WatchOccupancy` is sent on connect and on every automatic reconnect (the server forgets groups when the connection
  * drops); after a reconnect, or a late first connect, `onChange` fires for every watched screening to cover anything
- * missed while offline. The first start is retried with the same backoff as `useSeatUpdates`.
+ * missed while offline. The first start is retried with the same backoff as `useSeatUpdates`. If `WatchOccupancy` is
+ * refused on a live connection (e.g. it negotiated anonymously with a stale token), the connection is stopped and
+ * started again with that backoff, which asks for a fresh token, instead of staying connected and deaf.
  */
 export function useOccupancyUpdates(screeningIds: string[], onChange: (screeningId: string) => void): void {
   const handler = useRef(onChange)
@@ -44,25 +46,43 @@ export function useOccupancyUpdates(screeningIds: string[], onChange: (screening
     connection.on('OccupancyChanged', (message: { screeningId: string }) => {
       if (ids.includes(message.screeningId)) handler.current(message.screeningId)
     })
+    let stopped = false
+    let retryTimer: number | undefined
+    const retryLater = (attempt: number) => {
+      retryTimer = window.setTimeout(() => connect(attempt + 1), firstStartDelayMs(attempt))
+    }
+    // Connected but not watching: drop the connection and start over (the next negotiate reads the token again).
+    const restart = (attempt: number) => {
+      void connection
+        .stop()
+        .catch(() => {})
+        .then(() => {
+          if (!stopped) retryLater(attempt)
+        })
+    }
+
     connection.onreconnected(() => {
-      watchAll().catch(() => {})
+      watchAll().catch(() => restart(0))
       refreshAll()
     })
 
-    let stopped = false
-    let retryTimer: number | undefined
     const connect = (attempt: number) => {
       connection
         .start()
         .then(async () => {
           if (stopped) return
-          await watchAll()
+          try {
+            await watchAll()
+          } catch {
+            restart(attempt)
+            return
+          }
           if (attempt > 0 && !stopped) refreshAll()
         })
         .catch(() => {
           // Live counters are best effort; the page still shows what it fetched (and refetches after each scan).
           if (stopped || connection.state !== 'Disconnected') return
-          retryTimer = window.setTimeout(() => connect(attempt + 1), firstStartDelayMs(attempt))
+          retryLater(attempt)
         })
     }
     connect(0)
