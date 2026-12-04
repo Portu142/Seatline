@@ -27,6 +27,9 @@ export function DoorPage() {
   const [shouldProcess] = useState(() => createDuplicateFilter())
   const inputRef = useRef<HTMLInputElement>(null)
   const verdictCount = useRef(0)
+  // Set synchronously when a check starts (the camera can report again before React re-renders) and cleared when the
+  // verdict is dismissed or the request fails. `busy` below is the rendered copy for the button.
+  const busyRef = useRef(false)
 
   const screenings = useQuery({ queryKey: doorKeys.screenings, queryFn: () => doorApi.screenings() })
 
@@ -57,11 +60,14 @@ export function DoorPage() {
       if (verdict.result === 'Valid') refetchCounters()
     },
     onError: (failure) => {
+      busyRef.current = false
       if (failure instanceof ApiError && failure.status === 404) {
         setError(t.door.screeningGone)
         setChosenId(null)
         refetchCounters()
       } else {
+        // The request never got an answer (network): let the camera retry the same code without moving it away.
+        if (!(failure instanceof ApiError)) shouldProcess.reset()
         setError(t.door.checkFailed(failure instanceof Error ? failure.message : String(failure)))
       }
     },
@@ -71,15 +77,16 @@ export function DoorPage() {
 
   const check = (value: string, manual: boolean) => {
     const trimmed = value.trim()
-    if (!selected || !trimmed || busy) return
+    if (!selected || !trimmed || busyRef.current) return
+    busyRef.current = true
     setError(null)
     validate.mutate({ screeningId: selected.id, value: trimmed, manual })
   }
 
-  // Every camera read goes through the duplicate filter first (so a QR held in view keeps being ignored, even while a
-  // verdict is up); a manual check always goes through.
+  // Every camera read goes through the duplicate filter, told whether the door is busy: the code just sent stays quiet
+  // while it is held in view, and the next guest's code is sent as soon as the door is free. Manual checks skip it.
   const onCameraCode = (value: string, readAt: number) => {
-    if (shouldProcess(value, readAt)) check(value, false)
+    if (shouldProcess(value, readAt, busyRef.current)) check(value, false)
   }
 
   const onSubmit = (event: FormEvent) => {
@@ -90,6 +97,7 @@ export function DoorPage() {
   const onVerdictDone = () => {
     const wasManual = shown?.manual ?? false
     setShown(null)
+    busyRef.current = false
     if (wasManual) inputRef.current?.focus()
   }
 

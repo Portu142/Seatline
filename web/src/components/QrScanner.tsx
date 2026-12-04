@@ -17,7 +17,8 @@ const SCAN_INTERVAL_MS = 150
 
 /**
  * The browser's own detector where it reads QR codes (Chrome on Android), otherwise the `barcode-detector` ponyfill
- * (ZXing compiled to WebAssembly), loaded on demand with its .wasm served by us instead of a CDN.
+ * (ZXing compiled to WebAssembly), loaded on demand with its .wasm served by us instead of a CDN. `zxing-wasm` is pinned
+ * in package.json to the exact version barcode-detector depends on: bump the two together.
  */
 async function createDetector(): Promise<QrDetector> {
   const Native = (globalThis as { BarcodeDetector?: NativeDetectorClass }).BarcodeDetector

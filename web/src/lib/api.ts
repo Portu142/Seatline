@@ -104,7 +104,11 @@ async function rawRequest<T>(path: string, init: RequestInit = {}, token?: strin
   return (await response.json()) as T
 }
 
-/** Exchanges the stored refresh token for a new pair. Concurrent callers share one request. */
+/**
+ * Exchanges the stored refresh token for a new pair. Concurrent callers share one request. Only a refresh token the API
+ * rejects (400/401) signs out; a network failure or server error resolves `null` and keeps the session, so a flaky
+ * connection (e.g. a hub reconnecting as a phone wakes up) never logs staff out.
+ */
 export function refreshSession(): Promise<AuthResponse | null> {
   const refreshToken = tokens.refreshToken
   if (!refreshToken) return Promise.resolve(null)
@@ -118,9 +122,11 @@ export function refreshSession(): Promise<AuthResponse | null> {
       onSessionChange(session)
       return session
     })
-    .catch(() => {
-      tokens.clear()
-      onSessionChange(null)
+    .catch((error: unknown) => {
+      if (error instanceof ApiError && (error.status === 400 || error.status === 401)) {
+        tokens.clear()
+        onSessionChange(null)
+      }
       return null
     })
     .finally(() => {
@@ -135,12 +141,13 @@ const TOKEN_EXPIRY_MARGIN_MS = 30_000
 
 /**
  * The access token to hand to a long-lived connection (SignalR asks on every negotiate and reconnect): the one in
- * memory while it is comfortably valid, otherwise a refreshed one. `null` when signed out.
+ * memory while it is comfortably valid, otherwise a refreshed one; if the refresh couldn't reach the API, the stale one
+ * (the server decides). `null` when signed out.
  */
 export async function currentAccessToken(): Promise<string | null> {
   if (accessToken && accessTokenExpiresAt - Date.now() > TOKEN_EXPIRY_MARGIN_MS) return accessToken
   if (!tokens.refreshToken) return accessToken
-  return (await refreshSession())?.accessToken ?? null
+  return (await refreshSession())?.accessToken ?? accessToken
 }
 
 /** Runs an authenticated request, retrying once with a refreshed access token on 401. */

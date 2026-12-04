@@ -47,6 +47,31 @@ describe('createDuplicateFilter', () => {
     expect(accept('A', 400)).toBe(false)
     expect(accept('A', 950)).toBe(true)
   })
+
+  test('a new code read while the door is busy is not recorded, so it goes through once the door is free', () => {
+    const accept = createDuplicateFilter()
+    expect(accept('A', 0)).toBe(true)
+    // The next guest holds up B while A's verdict is still on screen.
+    expect(accept('B', 500, true)).toBe(false)
+    expect(accept('B', 1_000, true)).toBe(false)
+    // Verdict gone, B still in view: sent at once.
+    expect(accept('B', 2_600)).toBe(true)
+  })
+
+  test('reads of the code just sent keep it quiet while busy', () => {
+    const accept = createDuplicateFilter()
+    expect(accept('A', 0)).toBe(true)
+    expect(accept('A', 2_500, true)).toBe(false)
+    // The read at 2.5 s restarted the quiet period.
+    expect(accept('A', 5_000)).toBe(false)
+  })
+
+  test('reset forgets the last code so it can be retried at once', () => {
+    const accept = createDuplicateFilter()
+    expect(accept('A', 0)).toBe(true)
+    accept.reset()
+    expect(accept('A', 100)).toBe(true)
+  })
 })
 
 describe('verdictView', () => {

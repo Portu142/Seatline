@@ -55,19 +55,39 @@ export function defaultScreening(screenings: DoorScreening[], now: Date): DoorSc
 }
 
 /**
- * Camera libraries report the same QR many times a second while it stays in view. The returned function says whether a
- * read should be processed: the same code is ignored until it has gone unseen for `windowMs` (every repeated read
- * restarts the quiet period); a different code always goes through. The server stays the source of truth.
+ * Says whether a camera read should be processed. Pass `busy` while a verdict is up or a request is pending: the read is
+ * not processed, and only a repeat of the code last sent is remembered (so the next guest's code, held up early, goes
+ * through as soon as the door is free). `reset()` forgets the last code, e.g. so it can be retried after a network error.
  */
-export function createDuplicateFilter(windowMs = 3_000): (code: string, now: number) => boolean {
+export interface DuplicateFilter {
+  (code: string, now: number, busy?: boolean): boolean
+  reset(): void
+}
+
+/**
+ * Camera libraries report the same QR many times a second while it stays in view. The same code is ignored until it has
+ * gone unseen for `windowMs` (every repeated read restarts the quiet period); a different code always goes through. The
+ * server stays the source of truth.
+ */
+export function createDuplicateFilter(windowMs = 3_000): DuplicateFilter {
   let lastCode: string | null = null
   let lastSeenAt = 0
-  return (code, now) => {
-    const duplicate = code === lastCode && now - lastSeenAt < windowMs
+  const accept = (code: string, now: number, busy = false) => {
+    const repeat = code === lastCode
+    if (busy) {
+      if (repeat) lastSeenAt = now
+      return false
+    }
+    const duplicate = repeat && now - lastSeenAt < windowMs
     lastCode = code
     lastSeenAt = now
     return !duplicate
   }
+  return Object.assign(accept, {
+    reset: () => {
+      lastCode = null
+    },
+  })
 }
 
 export type VerdictTone = 'ok' | 'warn' | 'bad'
