@@ -32,10 +32,13 @@ public sealed class OccupancyQueries(AppDbContext db, TimeProvider clock, IOptio
 
     private sealed record HeldCounts(Guid ScreeningId, int Held);
 
-    /// <summary>Scheduled screenings starting on the day (default today) in cinema time, soonest first.</summary>
+    /// <summary>
+    /// Scheduled screenings starting on the day (default today) in cinema time, soonest first. For today it also keeps
+    /// a screening that started before midnight and is still running, so the door can admit latecomers after 00:00.
+    /// </summary>
     public async Task<IReadOnlyList<DoorScreeningDto>> DoorScreeningsAsync(DateOnly? date, CancellationToken ct)
     {
-        var screenings = await DayAsync(date, scheduledOnly: true, ct);
+        var screenings = await DayAsync(date, scheduledOnly: true, ct, includeStillRunning: true);
         var tickets = await TicketCountsAsync(screenings, ct);
         return [.. screenings.Select(s =>
         {
@@ -97,13 +100,18 @@ public sealed class OccupancyQueries(AppDbContext db, TimeProvider clock, IOptio
         return new OccupancyMapDto(screeningId, hall.Rows, hall.SeatsPerRow, [.. states]);
     }
 
-    private async Task<List<DayScreening>> DayAsync(DateOnly? date, bool scheduledOnly, CancellationToken ct)
+    private async Task<List<DayScreening>> DayAsync(
+        DateOnly? date, bool scheduledOnly, CancellationToken ct, bool includeStillRunning = false)
     {
-        var day = date ?? CinemaDays.Today(clock.GetUtcNow(), _zone);
+        var now = clock.GetUtcNow();
+        var day = date ?? CinemaDays.Today(now, _zone);
         var (from, to) = CinemaDays.Range(day, _zone);
+        // Only today can have a screening that began yesterday and has not ended yet.
+        var runningSince = includeStillRunning && day == CinemaDays.Today(now, _zone);
 
         return await db.Screenings.AsNoTracking()
-            .Where(s => s.StartsAt >= from && s.StartsAt < to && (!scheduledOnly || s.Status == ScreeningStatus.Scheduled))
+            .Where(s => ((s.StartsAt >= from && s.StartsAt < to) || (runningSince && s.StartsAt < from && s.EndsAt > now))
+                && (!scheduledOnly || s.Status == ScreeningStatus.Scheduled))
             .OrderBy(s => s.StartsAt)
             .Join(
                 db.Auditoriums,

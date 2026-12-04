@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
 using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Payments;
@@ -142,6 +143,31 @@ public sealed class OccupancyTests(SeatlineApiFactory factory)
         Assert.DoesNotContain(fifth, s => s.Id == screening.Id);
         Assert.Contains(adminSixth, s => s.ScreeningId == screening.Id);
         Assert.DoesNotContain(adminFifth, s => s.ScreeningId == screening.Id);
+    }
+
+    [Fact]
+    public async Task Door_list_after_midnight_keeps_the_screening_still_running()
+    {
+        // 23:15 Madrid on 9 July (21:15 UTC, summer time) runs past midnight; at 00:20 on the 10th the door still
+        // needs it, so today's list includes it. Asking for another day, or once it has ended, does not.
+        var late = await NewScreeningAtAsync(new DateTimeOffset(2041, 7, 9, 21, 15, 0, TimeSpan.Zero));
+        var afterMidnight = new FakeTimeProvider(new DateTimeOffset(2041, 7, 9, 22, 20, 0, TimeSpan.Zero));
+        var afterItEnds = new FakeTimeProvider(late.EndsAt.AddMinutes(1));
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var during = ActivatorUtilities.CreateInstance<OccupancyQueries>(scope.ServiceProvider, afterMidnight);
+        var after = ActivatorUtilities.CreateInstance<OccupancyQueries>(scope.ServiceProvider, afterItEnds);
+
+        var today = await during.DoorScreeningsAsync(null, Ct);
+        var explicitToday = await during.DoorScreeningsAsync(new DateOnly(2041, 7, 10), Ct);
+        var otherDay = await during.DoorScreeningsAsync(new DateOnly(2041, 7, 11), Ct);
+        var ended = await after.DoorScreeningsAsync(null, Ct);
+
+        Assert.Contains(today, s => s.Id == late.Id);
+        Assert.Contains(explicitToday, s => s.Id == late.Id);
+        Assert.DoesNotContain(otherDay, s => s.Id == late.Id);
+        Assert.DoesNotContain(ended, s => s.Id == late.Id);
+        Assert.Equal(today.OrderBy(s => s.StartsAt).Select(s => s.Id), today.Select(s => s.Id));
     }
 
     [Fact]
