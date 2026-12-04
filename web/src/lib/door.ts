@@ -39,18 +39,38 @@ export const doorApi = {
 }
 
 export const doorKeys = {
-  screenings: ['door', 'screenings'] as const,
+  /** Prefix of every day's list, for invalidation. */
+  all: ['door', 'screenings'] as const,
+  screenings: (date: string) => ['door', 'screenings', date] as const,
 }
 
-/** The screening the door most likely wants: the one in progress, else the next to start, else the last of the day. */
+const cinemaDay = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Madrid',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+/** The cinema's calendar day (Europe/Madrid) as yyyy-MM-dd, whatever the device's time zone. */
+export function cinemaDate(now: Date): string {
+  const parts = Object.fromEntries(cinemaDay.formatToParts(now).map((p) => [p.type, p.value]))
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
+
+/** How long before a screening starts the door switches to it: its queue forms while the previous show still runs. */
+export const NEXT_SCREENING_LEAD_MS = 45 * 60_000
+
+/**
+ * The screening the door most likely wants: the next to start once it is at most 45 minutes away, else the one in
+ * progress, else the next to start, else the last of the day.
+ */
 export function defaultScreening(screenings: DoorScreening[], now: Date): DoorScreening | null {
   const at = now.getTime()
   const byStart = [...screenings].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
+  const next = byStart.find((s) => Date.parse(s.startsAt) > at)
+  if (next && Date.parse(next.startsAt) - at <= NEXT_SCREENING_LEAD_MS) return next
   return (
-    byStart.find((s) => Date.parse(s.startsAt) <= at && at < Date.parse(s.endsAt)) ??
-    byStart.find((s) => Date.parse(s.startsAt) > at) ??
-    byStart.at(-1) ??
-    null
+    byStart.find((s) => Date.parse(s.startsAt) <= at && at < Date.parse(s.endsAt)) ?? next ?? byStart.at(-1) ?? null
   )
 }
 

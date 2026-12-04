@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'vitest'
 import { t } from '../i18n'
 import { formatDay, formatTime, localDate } from './dates'
-import { createDuplicateFilter, defaultScreening, verdictView, type DoorScreening, type TicketVerdict } from './door'
+import {
+  cinemaDate,
+  createDuplicateFilter,
+  defaultScreening,
+  verdictView,
+  type DoorScreening,
+  type TicketVerdict,
+} from './door'
 import { tokenFactory } from './useOccupancyUpdates'
 
 function screening(id: string, startsAt: string, endsAt: string): DoorScreening {
@@ -15,8 +22,9 @@ const late = screening('late', '2026-12-04T21:30:00Z', '2026-12-04T23:30:00Z')
 describe('defaultScreening', () => {
   test('defaultScreening prefers the one in progress, then the next', () => {
     const list = [late, early, middle]
-    // In progress wins even when another one starts soon.
-    expect(defaultScreening(list, new Date('2026-12-04T20:45:00Z'))?.id).toBe('middle')
+    // In progress wins while the next one is more than 45 minutes away.
+    expect(defaultScreening(list, new Date('2026-12-04T17:00:00Z'))?.id).toBe('early')
+    expect(defaultScreening(list, new Date('2026-12-04T20:40:00Z'))?.id).toBe('middle')
     // Between screenings: the next one to start.
     expect(defaultScreening(list, new Date('2026-12-04T18:30:00Z'))?.id).toBe('middle')
     // Before the first: the first.
@@ -24,6 +32,27 @@ describe('defaultScreening', () => {
     // After the last one ended: the last.
     expect(defaultScreening(list, new Date('2026-12-04T23:59:00Z'))?.id).toBe('late')
     expect(defaultScreening([], new Date())).toBeNull()
+  })
+
+  test('the next screening takes over 45 minutes before it starts, while the current one still runs', () => {
+    const list = [late, early, middle]
+    // late starts at 21:30; middle runs until 21:00.
+    expect(defaultScreening(list, new Date('2026-12-04T20:44:00Z'))?.id).toBe('middle')
+    expect(defaultScreening(list, new Date('2026-12-04T20:45:00Z'))?.id).toBe('late')
+    expect(defaultScreening(list, new Date('2026-12-04T20:50:00Z'))?.id).toBe('late')
+    // Nothing in progress and the next one 40 minutes away: the next one.
+    expect(defaultScreening(list, new Date('2026-12-04T18:20:00Z'))?.id).toBe('middle')
+  })
+})
+
+describe('cinemaDate', () => {
+  test('the door day rolls over at midnight in Madrid, not on the device clock', () => {
+    // Winter: UTC+1.
+    expect(cinemaDate(new Date('2026-12-04T22:59:00Z'))).toBe('2026-12-04')
+    expect(cinemaDate(new Date('2026-12-04T23:00:00Z'))).toBe('2026-12-05')
+    // Summer: UTC+2.
+    expect(cinemaDate(new Date('2026-07-01T21:59:00Z'))).toBe('2026-07-01')
+    expect(cinemaDate(new Date('2026-07-01T22:00:00Z'))).toBe('2026-07-02')
   })
 })
 

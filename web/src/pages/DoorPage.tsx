@@ -5,7 +5,7 @@ import { VerdictOverlay } from '../components/VerdictOverlay'
 import { t } from '../i18n'
 import { ApiError } from '../lib/api'
 import { formatTime } from '../lib/dates'
-import { createDuplicateFilter, defaultScreening, doorApi, doorKeys, type TicketVerdict } from '../lib/door'
+import { cinemaDate, createDuplicateFilter, defaultScreening, doorApi, doorKeys, type TicketVerdict } from '../lib/door'
 import { useOccupancyUpdates } from '../lib/useOccupancyUpdates'
 
 const CLOCK_TICK_MS = 60_000
@@ -31,8 +31,6 @@ export function DoorPage() {
   // verdict is dismissed or the request fails. `busy` below is the rendered copy for the button.
   const busyRef = useRef(false)
 
-  const screenings = useQuery({ queryKey: doorKeys.screenings, queryFn: () => doorApi.screenings() })
-
   // The clock the default screening is chosen by; it ticks every minute so a tab left open all day moves on.
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -40,12 +38,17 @@ export function DoorPage() {
     return () => window.clearInterval(timer)
   }, [])
 
+  // The cinema's day: at midnight in Madrid the key changes and an open tab loads the new day's list.
+  const day = cinemaDate(now)
+  const screenings = useQuery({ queryKey: doorKeys.screenings(day), queryFn: () => doorApi.screenings(day) })
+
   const list = screenings.data ?? []
-  // Until staff pick one, follow the default: the screening in progress, else the next to start.
+  // Until staff pick one, follow the default (see defaultScreening): the next show once it is 45 minutes away, else
+  // the one in progress, else the next to start.
   const selected = list.find((s) => s.id === chosenId) ?? defaultScreening(list, now)
 
   const refetchCounters = useCallback(
-    () => void queryClient.invalidateQueries({ queryKey: doorKeys.screenings }),
+    () => void queryClient.invalidateQueries({ queryKey: doorKeys.all }),
     [queryClient],
   )
   useOccupancyUpdates(selected ? [selected.id] : [], refetchCounters)
@@ -66,8 +69,9 @@ export function DoorPage() {
         setChosenId(null)
         refetchCounters()
       } else {
-        // The request never got an answer (network): let the camera retry the same code without moving it away.
-        if (!(failure instanceof ApiError)) shouldProcess.reset()
+        // No verdict came back (network or server error): let the camera retry the same code without moving it
+        // away. A 429 keeps the filter, so a code held in view does not hammer the rate limit.
+        if (!(failure instanceof ApiError) || failure.status >= 500) shouldProcess.reset()
         setError(t.door.checkFailed(failure instanceof Error ? failure.message : String(failure)))
       }
     },
