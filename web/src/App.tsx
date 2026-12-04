@@ -14,6 +14,8 @@ import { ScreeningsPage } from './pages/admin/ScreeningsPage'
 
 // The screening page carries the SignalR client; loading it on demand keeps the first page light.
 const ScreeningPage = lazy(() => import('./pages/ScreeningPage').then((module) => ({ default: module.ScreeningPage })))
+// The door page carries the SignalR client and, once the camera starts, a QR reader.
+const DoorPage = lazy(() => import('./pages/DoorPage').then((module) => ({ default: module.DoorPage })))
 const TicketsPage = lazy(() => import('./pages/TicketsPage').then((module) => ({ default: module.TicketsPage })))
 
 export function App() {
@@ -61,6 +63,16 @@ export function App() {
           element={
             <RequireAuth>
               <AccountPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="door"
+          element={
+            <RequireAuth roles={['validator', 'admin']}>
+              <Suspense fallback={null}>
+                <DoorPage />
+              </Suspense>
             </RequireAuth>
           }
         />

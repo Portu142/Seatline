@@ -1,0 +1,182 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { QrScanner } from '../components/QrScanner'
+import { VerdictOverlay } from '../components/VerdictOverlay'
+import { t } from '../i18n'
+import { ApiError } from '../lib/api'
+import { formatTime } from '../lib/dates'
+import { createDuplicateFilter, defaultScreening, doorApi, doorKeys, type TicketVerdict } from '../lib/door'
+import { useOccupancyUpdates } from '../lib/useOccupancyUpdates'
+
+const CLOCK_TICK_MS = 60_000
+
+interface Shown {
+  /** Bumped per verdict so two verdicts in a row each get a fresh overlay and timer. */
+  key: number
+  verdict: TicketVerdict
+  /** Where the code came from: a manual check puts the cursor back in the field afterwards. */
+  manual: boolean
+}
+
+export function DoorPage() {
+  const queryClient = useQueryClient()
+  const [chosenId, setChosenId] = useState<string | null>(null)
+  const [code, setCode] = useState('')
+  const [shown, setShown] = useState<Shown | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [shouldProcess] = useState(() => createDuplicateFilter())
+  const inputRef = useRef<HTMLInputElement>(null)
+  const verdictCount = useRef(0)
+
+  const screenings = useQuery({ queryKey: doorKeys.screenings, queryFn: () => doorApi.screenings() })
+
+  // The clock the default screening is chosen by; it ticks every minute so a tab left open all day moves on.
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), CLOCK_TICK_MS)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const list = screenings.data ?? []
+  // Until staff pick one, follow the default: the screening in progress, else the next to start.
+  const selected = list.find((s) => s.id === chosenId) ?? defaultScreening(list, now)
+
+  const refetchCounters = useCallback(
+    () => void queryClient.invalidateQueries({ queryKey: doorKeys.screenings }),
+    [queryClient],
+  )
+  useOccupancyUpdates(selected ? [selected.id] : [], refetchCounters)
+
+  const validate = useMutation({
+    mutationFn: ({ screeningId, value }: { screeningId: string; value: string; manual: boolean }) =>
+      doorApi.validate(screeningId, value),
+    onSuccess: (verdict, { manual }) => {
+      verdictCount.current += 1
+      setShown({ key: verdictCount.current, verdict, manual })
+      if (manual) setCode('')
+      if (verdict.result === 'Valid') refetchCounters()
+    },
+    onError: (failure) => {
+      if (failure instanceof ApiError && failure.status === 404) {
+        setError(t.door.screeningGone)
+        setChosenId(null)
+        refetchCounters()
+      } else {
+        setError(t.door.checkFailed(failure instanceof Error ? failure.message : String(failure)))
+      }
+    },
+  })
+
+  const busy = shown !== null || validate.isPending
+
+  const check = (value: string, manual: boolean) => {
+    const trimmed = value.trim()
+    if (!selected || !trimmed || busy) return
+    setError(null)
+    validate.mutate({ screeningId: selected.id, value: trimmed, manual })
+  }
+
+  // Every camera read goes through the duplicate filter first (so a QR held in view keeps being ignored, even while a
+  // verdict is up); a manual check always goes through.
+  const onCameraCode = (value: string, readAt: number) => {
+    if (shouldProcess(value, readAt)) check(value, false)
+  }
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    check(code, true)
+  }
+
+  const onVerdictDone = () => {
+    const wasManual = shown?.manual ?? false
+    setShown(null)
+    if (wasManual) inputRef.current?.focus()
+  }
+
+  return (
+    <section aria-labelledby="door-heading" className="mx-auto max-w-xl py-6 sm:py-10">
+      <h1 id="door-heading" className="sr-only">
+        {t.door.title}
+      </h1>
+
+      {screenings.isPending && (
+        <p role="status" className="text-ink-soft">
+          {t.door.loading}
+        </p>
+      )}
+      {screenings.isError && (
+        <p role="alert" className="alert">
+          {t.door.loadError(screenings.error.message)}
+        </p>
+      )}
+      {screenings.isSuccess && list.length === 0 && <p className="text-ink-soft">{t.door.empty}</p>}
+
+      {selected && (
+        <>
+          <div className="flex items-end justify-between gap-4">
+            <label className="min-w-0 flex-1 text-sm font-medium text-ink-soft">
+              {t.door.screening}
+              <select
+                value={selected.id}
+                onChange={(event) => {
+                  setChosenId(event.target.value)
+                  setError(null)
+                }}
+                className="field font-semibold text-ink"
+              >
+                {list.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {t.door.option(s.movieTitle, formatTime(s.startsAt), t.screeningForm.hallName(s.hallName))}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="shrink-0 text-right" aria-label={t.door.counter(selected.inside, selected.sold)}>
+              <span aria-hidden="true">
+                <span className="font-display text-5xl">{selected.inside}</span>
+                <span className="font-display text-2xl text-ink-soft"> / {selected.sold}</span>
+                <span className="block text-sm text-ink-soft">{t.door.inside}</span>
+              </span>
+            </p>
+          </div>
+
+          <div className="mt-5">
+            <QrScanner onCode={onCameraCode} />
+          </div>
+
+          <form onSubmit={onSubmit} className="mt-5">
+            <label htmlFor="door-code" className="text-sm font-medium text-ink-soft">
+              {t.door.manualLabel}
+            </label>
+            <div className="mt-1 flex gap-2">
+              <input
+                ref={inputRef}
+                id="door-code"
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
+                maxLength={256}
+                className="field mt-0 min-w-0 flex-1 font-mono text-sm"
+              />
+              <button type="submit" disabled={!code.trim() || busy} className="btn-primary shrink-0">
+                {validate.isPending ? t.door.checking : t.door.check}
+              </button>
+            </div>
+          </form>
+        </>
+      )}
+
+      {error && (
+        <p role="alert" className="mt-4 alert">
+          {error}
+        </p>
+      )}
+
+      {shown && <VerdictOverlay key={shown.key} verdict={shown.verdict} onDone={onVerdictDone} />}
+    </section>
+  )
+}

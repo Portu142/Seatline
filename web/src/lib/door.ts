@@ -1,0 +1,121 @@
+import { t } from '../i18n'
+import { apiFetch } from './api'
+import { formatDay, formatTime, localDate } from './dates'
+
+export type VerdictResult = 'Valid' | 'AlreadyUsed' | 'NotValid'
+export type NotValidReason = 'forged' | 'unknown' | 'cancelled' | 'other_screening'
+
+/** The door's answer for one code (always 200; a missing screening is a 404 instead). */
+export interface TicketVerdict {
+  result: VerdictResult
+  reason: NotValidReason | null
+  ticket: { id: string; row: string; number: number } | null
+  usedAt: string | null
+  /** Display name of the staff member who let the ticket in. */
+  usedBy: string | null
+  otherScreening: { movieTitle: string; startsAt: string } | null
+}
+
+/** A scheduled screening on the door's day list: tickets sold and how many of them are inside. */
+export interface DoorScreening {
+  id: string
+  movieTitle: string
+  startsAt: string
+  endsAt: string
+  hallName: string
+  sold: number
+  inside: number
+}
+
+export const doorApi = {
+  /** The day's screenings; without a date the API uses today in the cinema's time zone. */
+  screenings: (date?: string) =>
+    apiFetch<DoorScreening[]>(`/api/door/screenings${date ? `?date=${encodeURIComponent(date)}` : ''}`),
+  validate: (screeningId: string, code: string) =>
+    apiFetch<TicketVerdict>('/api/door/validate', {
+      method: 'POST',
+      body: JSON.stringify({ screeningId, code }),
+    }),
+}
+
+export const doorKeys = {
+  screenings: ['door', 'screenings'] as const,
+}
+
+/** The screening the door most likely wants: the one in progress, else the next to start, else the last of the day. */
+export function defaultScreening(screenings: DoorScreening[], now: Date): DoorScreening | null {
+  const at = now.getTime()
+  const byStart = [...screenings].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
+  return (
+    byStart.find((s) => Date.parse(s.startsAt) <= at && at < Date.parse(s.endsAt)) ??
+    byStart.find((s) => Date.parse(s.startsAt) > at) ??
+    byStart.at(-1) ??
+    null
+  )
+}
+
+/**
+ * Camera libraries report the same QR many times a second while it stays in view. The returned function says whether a
+ * read should be processed: the same code is ignored until it has gone unseen for `windowMs` (every repeated read
+ * restarts the quiet period); a different code always goes through. The server stays the source of truth.
+ */
+export function createDuplicateFilter(windowMs = 3_000): (code: string, now: number) => boolean {
+  let lastCode: string | null = null
+  let lastSeenAt = 0
+  return (code, now) => {
+    const duplicate = code === lastCode && now - lastSeenAt < windowMs
+    lastCode = code
+    lastSeenAt = now
+    return !duplicate
+  }
+}
+
+export type VerdictTone = 'ok' | 'warn' | 'bad'
+
+export interface VerdictView {
+  tone: VerdictTone
+  title: string
+  detail: string
+}
+
+/** The copy and colour of a verdict on the full-screen overlay. */
+export function verdictView(verdict: TicketVerdict, now: Date = new Date()): VerdictView {
+  switch (verdict.result) {
+    case 'Valid':
+      return {
+        tone: 'ok',
+        title: t.door.valid,
+        detail: verdict.ticket ? t.door.seat(verdict.ticket.row, verdict.ticket.number) : '',
+      }
+    case 'AlreadyUsed': {
+      const time = verdict.usedAt ? formatTime(verdict.usedAt) : ''
+      return {
+        tone: 'warn',
+        title: t.door.alreadyUsed,
+        detail: verdict.usedBy ? t.door.usedAtBy(time, verdict.usedBy) : t.door.usedAt(time),
+      }
+    }
+    default:
+      return { tone: 'bad', title: t.door.notValid, detail: notValidDetail(verdict, now) }
+  }
+}
+
+function notValidDetail(verdict: TicketVerdict, now: Date): string {
+  switch (verdict.reason) {
+    case 'forged':
+    case 'unknown':
+    case 'cancelled':
+      return t.door.reasons[verdict.reason]
+    case 'other_screening': {
+      const other = verdict.otherScreening
+      if (!other) return t.door.reasons.other
+      const time = formatTime(other.startsAt)
+      const day = localDate(other.startsAt)
+      return day === localDate(now.toISOString())
+        ? t.door.otherScreeningToday(other.movieTitle, time)
+        : t.door.otherScreeningOn(other.movieTitle, formatDay(day), time)
+    }
+    default:
+      return t.door.reasons.other
+  }
+}

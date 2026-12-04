@@ -1,0 +1,111 @@
+import { describe, expect, test } from 'vitest'
+import { t } from '../i18n'
+import { formatDay, formatTime, localDate } from './dates'
+import { createDuplicateFilter, defaultScreening, verdictView, type DoorScreening, type TicketVerdict } from './door'
+import { tokenFactory } from './useOccupancyUpdates'
+
+function screening(id: string, startsAt: string, endsAt: string): DoorScreening {
+  return { id, movieTitle: `Movie ${id}`, startsAt, endsAt, hallName: 'Hall 1', sold: 0, inside: 0 }
+}
+
+const early = screening('early', '2026-12-04T16:00:00Z', '2026-12-04T18:00:00Z')
+const middle = screening('middle', '2026-12-04T19:00:00Z', '2026-12-04T21:00:00Z')
+const late = screening('late', '2026-12-04T21:30:00Z', '2026-12-04T23:30:00Z')
+
+describe('defaultScreening', () => {
+  test('defaultScreening prefers the one in progress, then the next', () => {
+    const list = [late, early, middle]
+    // In progress wins even when another one starts soon.
+    expect(defaultScreening(list, new Date('2026-12-04T20:45:00Z'))?.id).toBe('middle')
+    // Between screenings: the next one to start.
+    expect(defaultScreening(list, new Date('2026-12-04T18:30:00Z'))?.id).toBe('middle')
+    // Before the first: the first.
+    expect(defaultScreening(list, new Date('2026-12-04T10:00:00Z'))?.id).toBe('early')
+    // After the last one ended: the last.
+    expect(defaultScreening(list, new Date('2026-12-04T23:59:00Z'))?.id).toBe('late')
+    expect(defaultScreening([], new Date())).toBeNull()
+  })
+})
+
+describe('createDuplicateFilter', () => {
+  test('duplicate filter ignores the same code within 3 s and accepts it later', () => {
+    const accept = createDuplicateFilter()
+    expect(accept('A', 0)).toBe(true)
+    expect(accept('A', 1_000)).toBe(false)
+    // Still in view: every read restarts the quiet period.
+    expect(accept('A', 3_500)).toBe(false)
+    // A different code goes through at once.
+    expect(accept('B', 3_600)).toBe(true)
+    expect(accept('A', 3_700)).toBe(true)
+    // Out of view for 3 s, then read again: processed.
+    expect(accept('A', 6_700)).toBe(true)
+  })
+
+  test('the window is configurable', () => {
+    const accept = createDuplicateFilter(500)
+    expect(accept('A', 0)).toBe(true)
+    expect(accept('A', 400)).toBe(false)
+    expect(accept('A', 950)).toBe(true)
+  })
+})
+
+describe('verdictView', () => {
+  const base: TicketVerdict = {
+    result: 'NotValid',
+    reason: null,
+    ticket: null,
+    usedAt: null,
+    usedBy: null,
+    otherScreening: null,
+  }
+  const now = new Date('2026-12-04T18:00:00Z')
+
+  test('verdictView maps each result and reason to tone and copy', () => {
+    expect(verdictView({ ...base, result: 'Valid', ticket: { id: 't', row: 'F', number: 12 } }, now)).toEqual({
+      tone: 'ok',
+      title: t.door.valid,
+      detail: t.door.seat('F', 12),
+    })
+
+    const usedAt = '2026-12-04T17:04:00Z'
+    expect(verdictView({ ...base, result: 'AlreadyUsed', usedAt, usedBy: 'Lucía' }, now)).toEqual({
+      tone: 'warn',
+      title: t.door.alreadyUsed,
+      detail: t.door.usedAtBy(formatTime(usedAt), 'Lucía'),
+    })
+    expect(verdictView({ ...base, result: 'AlreadyUsed', usedAt }, now).detail).toBe(t.door.usedAt(formatTime(usedAt)))
+
+    for (const reason of ['forged', 'unknown', 'cancelled'] as const) {
+      expect(verdictView({ ...base, reason }, now)).toEqual({
+        tone: 'bad',
+        title: t.door.notValid,
+        detail: t.door.reasons[reason],
+      })
+    }
+
+    const todayAt = '2026-12-04T20:00:00Z'
+    expect(
+      verdictView({ ...base, reason: 'other_screening', otherScreening: { movieTitle: 'X', startsAt: todayAt } }, now),
+    ).toEqual({ tone: 'bad', title: t.door.notValid, detail: t.door.otherScreeningToday('X', formatTime(todayAt)) })
+
+    const laterAt = '2026-12-06T20:00:00Z'
+    expect(
+      verdictView({ ...base, reason: 'other_screening', otherScreening: { movieTitle: 'X', startsAt: laterAt } }, now)
+        .detail,
+    ).toBe(t.door.otherScreeningOn('X', formatDay(localDate(laterAt)), formatTime(laterAt)))
+
+    expect(verdictView(base, now)).toEqual({ tone: 'bad', title: t.door.notValid, detail: t.door.reasons.other })
+  })
+})
+
+describe('tokenFactory', () => {
+  test('token factory reads the current token on every call', async () => {
+    let current: string | null = 'first'
+    const factory = tokenFactory(() => Promise.resolve(current))
+    expect(await factory()).toBe('first')
+    current = 'second'
+    expect(await factory()).toBe('second')
+    current = null
+    expect(await factory()).toBe('')
+  })
+})

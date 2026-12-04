@@ -45,6 +45,7 @@ const REFRESH_KEY = 'seatline.refreshToken'
  * hardening list once the API and web share a domain.)
  */
 let accessToken: string | null = null
+let accessTokenExpiresAt = 0
 let refreshInFlight: Promise<AuthResponse | null> | null = null
 let onSessionChange: (session: AuthResponse | null) => void = () => {}
 
@@ -54,10 +55,12 @@ export const tokens = {
   },
   store(session: AuthResponse) {
     accessToken = session.accessToken
+    accessTokenExpiresAt = Date.parse(session.accessTokenExpiresAt)
     localStorage.setItem(REFRESH_KEY, session.refreshToken)
   },
   clear() {
     accessToken = null
+    accessTokenExpiresAt = 0
     localStorage.removeItem(REFRESH_KEY)
   },
   subscribe(listener: (session: AuthResponse | null) => void) {
@@ -125,6 +128,19 @@ export function refreshSession(): Promise<AuthResponse | null> {
     })
 
   return refreshInFlight
+}
+
+/** Margin before expiry at which a long-lived connection asks for a fresh access token instead. */
+const TOKEN_EXPIRY_MARGIN_MS = 30_000
+
+/**
+ * The access token to hand to a long-lived connection (SignalR asks on every negotiate and reconnect): the one in
+ * memory while it is comfortably valid, otherwise a refreshed one. `null` when signed out.
+ */
+export async function currentAccessToken(): Promise<string | null> {
+  if (accessToken && accessTokenExpiresAt - Date.now() > TOKEN_EXPIRY_MARGIN_MS) return accessToken
+  if (!tokens.refreshToken) return accessToken
+  return (await refreshSession())?.accessToken ?? null
 }
 
 /** Runs an authenticated request, retrying once with a refreshed access token on 401. */

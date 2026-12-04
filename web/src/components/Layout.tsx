@@ -38,6 +38,11 @@ export function Layout() {
               <NavLink to="/account" className={navLink}>
                 {t.layout.account}
               </NavLink>
+              {hasRole('validator', 'admin') && (
+                <NavLink to="/door" className={navLink}>
+                  {t.layout.door}
+                </NavLink>
+              )}
               {hasRole('admin') && (
                 <NavLink to="/admin" className={navLink}>
                   {t.layout.boxOffice}
