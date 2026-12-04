@@ -6,7 +6,7 @@ public interface IOccupancyNotifier
     Task NotifyAsync(Guid screeningId, CancellationToken ct);
 }
 
-/// <summary>Sends nothing. Registered until the staff occupancy channel exists.</summary>
+/// <summary>Sends nothing (for hosts and tests without the staff occupancy channel).</summary>
 public sealed class NullOccupancyNotifier : IOccupancyNotifier
 {
     public Task NotifyAsync(Guid screeningId, CancellationToken ct) => Task.CompletedTask;

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Data;
+using Seatline.Api.Door;
 using Seatline.Api.Payments;
 
 namespace Seatline.Api.Reservations;
@@ -17,6 +18,7 @@ public sealed class ExpiredHoldsSweeper(
     TimeProvider clock,
     IOptions<HoldOptions> options,
     ISeatChangeNotifier notifier,
+    IOccupancyNotifier occupancy,
     ILogger<ExpiredHoldsSweeper> logger) : BackgroundService
 {
     /// <summary>
@@ -105,6 +107,7 @@ public sealed class ExpiredHoldsSweeper(
                     screening.Key,
                     [.. screening.Select(r => new SeatStateChange(r.SeatId, SeatStates.Available))],
                     ct);
+                await occupancy.NotifyAsync(screening.Key, ct);
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {

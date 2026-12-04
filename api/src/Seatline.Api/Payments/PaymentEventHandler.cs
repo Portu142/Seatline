@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Data;
+using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
@@ -52,6 +53,7 @@ public sealed class PaymentEventHandler(
     TicketDocuments documents,
     TicketEmailComposer emailComposer,
     IOptions<EmailOptions> emailOptions,
+    IOccupancyNotifier occupancy,
     ILogger<PaymentEventHandler> logger) : IEmailUndeliverableHandler
 {
     public static string RefundKey(Guid orderId) => $"refund-{orderId}";
@@ -224,6 +226,7 @@ public sealed class PaymentEventHandler(
         await transaction.CommitAsync(ct);
         logger.LogWarning(
             "The tickets of order {OrderId} could not be emailed; tickets cancelled, refunding.", orderId);
+        await NotifyOccupancyAsync(order.ScreeningId); // its tickets no longer count as sold
         return true;
     }
 
@@ -312,6 +315,7 @@ public sealed class PaymentEventHandler(
         if (refundReason is null)
         {
             logger.LogInformation("Order {OrderId} paid (payment {PaymentId}).", orderId, paymentId);
+            await NotifyOccupancyAsync(order.ScreeningId); // its tickets now count as sold
         }
         else
         {
@@ -378,6 +382,23 @@ public sealed class PaymentEventHandler(
 
         await transaction.CommitAsync(ct);
         return locked.Status;
+    }
+
+    /// <summary>
+    /// Tells staff the screening's counts changed. Called only after the commit (no lock is held: a notification is
+    /// not a lock and never waits on one); never fails the caller and is not cancelled with the request, since the
+    /// change already happened and a watcher that misses it catches up on its next fetch.
+    /// </summary>
+    private async Task NotifyOccupancyAsync(Guid screeningId)
+    {
+        try
+        {
+            await occupancy.NotifyAsync(screeningId, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Notifying the occupancy of screening {ScreeningId} failed.", screeningId);
+        }
     }
 
     private async Task<bool> AnotherPaidOrderOfHoldAsync(Order order, CancellationToken ct) =>

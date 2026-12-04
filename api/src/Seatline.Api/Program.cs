@@ -80,6 +80,22 @@ services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
             RoleClaimType = AuthConstants.RoleClaim,
             ClockSkew = TimeSpan.FromSeconds(30),
         };
+
+        // Browsers cannot set headers on a WebSocket, so the hub client sends the token as ?access_token=.
+        // Accepted for the hub only: anywhere else a token in a URL would end up in logs and history.
+        bearer.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                if (context.Request.Path.StartsWithSegments(SeatsHub.Route)
+                    && context.Request.Query["access_token"] is { Count: > 0 } token)
+                {
+                    context.Token = token.ToString();
+                }
+
+                return Task.CompletedTask;
+            },
+        };
     });
 
 services.AddAuthorizationBuilder()
@@ -122,7 +138,7 @@ services.AddScoped<TicketBackfill>();
 // --- Door ------------------------------------------------------------------------------------
 services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
-services.AddSingleton<IOccupancyNotifier, NullOccupancyNotifier>();
+services.AddSingleton<IOccupancyNotifier, SignalROccupancyNotifier>();
 
 // --- Confirmation emails (transactional outbox) ------------------------------------------------
 services.AddSingleton<IValidateOptions<EmailOptions>, EmailOptionsValidator>();
