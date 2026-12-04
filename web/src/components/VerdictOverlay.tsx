@@ -13,6 +13,10 @@ export const VERDICT_MS = 2_500
 
 const VIBRATION_NOT_VALID = [80, 60, 80]
 
+/** Reduced motion means colour only: no animation and no vibration. */
+const prefersReducedMotion = () =>
+  typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 const toneClass: Record<VerdictTone, string> = {
   ok: 'bg-verdict-ok text-on-verdict',
   warn: 'bg-verdict-warn text-on-verdict-warn',
@@ -22,7 +26,7 @@ const toneClass: Record<VerdictTone, string> = {
 /**
  * Full-screen verdict. Valid: a green circle fills and the ticket stub tears off. Already used: amber, a short knock.
  * Not valid: red, a horizontal shake and a vibration where the phone supports it. With "reduce motion" only the colour
- * changes (see index.css).
+ * changes (see index.css) and the phone does not vibrate.
  */
 export function VerdictOverlay({ verdict, onDone }: Props) {
   const view = verdictView(verdict)
@@ -37,7 +41,9 @@ export function VerdictOverlay({ verdict, onDone }: Props) {
   }, [])
 
   useEffect(() => {
-    if (view.tone === 'bad' && typeof navigator.vibrate === 'function') navigator.vibrate(VIBRATION_NOT_VALID)
+    if (view.tone === 'bad' && typeof navigator.vibrate === 'function' && !prefersReducedMotion()) {
+      navigator.vibrate(VIBRATION_NOT_VALID)
+    }
     const timer = window.setTimeout(() => done.current(), VERDICT_MS)
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') done.current()
