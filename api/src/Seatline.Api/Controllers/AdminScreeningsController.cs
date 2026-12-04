@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Door;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 
@@ -19,6 +20,7 @@ public sealed class AdminScreeningsController(
     TimeProvider clock,
     IOptions<ScreeningOptions> options,
     ISeatChangeNotifier notifier,
+    IOccupancyNotifier occupancy,
     OrderLifecycle orders,
     ILogger<AdminScreeningsController> logger) : ControllerBase
 {
@@ -190,8 +192,10 @@ public sealed class AdminScreeningsController(
 
             // Only after the commit, and never under the screening lock: tell watchers the seats are free and close
             // the screening's payment pages (a payment that completes anyway is refunded as "screening cancelled").
+            // Staff watching its occupancy refetch (its holds are gone and it left the door's list).
             // Best effort and not tied to the request: the sweeper closes any page missed here.
             await NotifyFreedAsync(id, [.. freed.Select(r => r.SeatId).Distinct()]);
+            await NotifyOccupancyAsync(id);
             await orders.ExpirePendingForScreeningAsync(id, CancellationToken.None);
         }
 
@@ -215,6 +219,18 @@ public sealed class AdminScreeningsController(
         catch (Exception e)
         {
             logger.LogWarning(e, "Notifying the seats freed by cancelling screening {ScreeningId} failed.", screeningId);
+        }
+    }
+
+    private async Task NotifyOccupancyAsync(Guid screeningId)
+    {
+        try
+        {
+            await occupancy.NotifyAsync(screeningId, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Notifying the occupancy of cancelled screening {ScreeningId} failed.", screeningId);
         }
     }
 

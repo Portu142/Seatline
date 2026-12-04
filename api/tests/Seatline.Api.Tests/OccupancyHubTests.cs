@@ -125,6 +125,19 @@ public sealed class OccupancyHubTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task Validator_watching_occupancy_hears_an_admin_cancel()
+    {
+        var screening = await NewScreeningAsync();
+        var (connection, messages) = await WatchOccupancyAsync(screening.Id);
+        await using var _ = connection;
+
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+        (await admin.PostAsync($"/api/admin/screenings/{screening.Id}/cancel", null, Ct)).EnsureSuccessStatusCode();
+
+        Assert.Equal(screening.Id.ToString(), messages.Next(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
     public async Task Second_device_hears_the_first_devices_scan()
     {
         var screening = await NewScreeningAsync();
