@@ -210,4 +210,61 @@ public sealed class OccupancyTests(SeatlineApiFactory factory)
         using var customer = users[0].Client;
         Assert.Equal(HttpStatusCode.Forbidden, (await customer.GetAsync("/api/door/screenings", Ct)).StatusCode);
     }
+
+    [Fact]
+    public async Task Paid_notifies_occupancy_even_without_a_hold_change()
+    {
+        var recorder = new RecordingOccupancyNotifier();
+        using var host = factory.WithPayments(services =>
+        {
+            services.RemoveAll<IPaymentGateway>();
+            services.AddSingleton<IPaymentGateway>(new RecordingPaymentGateway());
+            services.RemoveAll<IOccupancyNotifier>();
+            services.AddSingleton<IOccupancyNotifier>(recorder);
+        });
+        var screening = await NewScreeningAtAsync(factory.NextSlot());
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = users[0].Client.DefaultRequestHeaders.Authorization;
+        users[0].Client.Dispose();
+        var holdResponse = await client.PostAsJsonAsync(
+            $"/api/screenings/{screening.Id}/holds", new CreateHoldRequest([S("B1")]), Ct);
+        var hold = (await holdResponse.Content.ReadFromJsonAsync<HoldDto>(Ct))!;
+        var checkoutResponse = await client.PostAsync($"/api/holds/{hold.HoldId}/checkout", null, Ct);
+        var orderId = (await checkoutResponse.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!.OrderId;
+
+        // An earlier delivery sold the hold and died before marking the order Paid: the next one changes no hold.
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Equal(
+                ConfirmOutcome.Sold,
+                await scope.ServiceProvider.GetRequiredService<SeatReservationService>()
+                    .ConfirmHoldAsync(hold.HoldId, Ct));
+        }
+
+        var before = recorder.CountFor(screening.Id);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Equal(
+                OrderStatus.Paid,
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                    .HandlePaidAsync(orderId, $"pi_{orderId:N}", Ct));
+        }
+
+        Assert.Equal(before + 1, recorder.CountFor(screening.Id));
+    }
+
+    /// <summary>Counts occupancy notifications per screening.</summary>
+    private sealed class RecordingOccupancyNotifier : IOccupancyNotifier
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, int> _counts = new();
+
+        public int CountFor(Guid screeningId) => _counts.GetValueOrDefault(screeningId);
+
+        public Task NotifyAsync(Guid screeningId, CancellationToken ct)
+        {
+            _counts.AddOrUpdate(screeningId, 1, (_, n) => n + 1);
+            return Task.CompletedTask;
+        }
+    }
 }
