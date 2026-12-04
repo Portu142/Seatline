@@ -502,7 +502,7 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
         await UndeliverableAsync(host, orderId);
         await factory.WithDbAsync(db => db.OutgoingEmails.Where(e => e.OrderId == orderId)
             .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Failed), Ct));
-        await SweepAsync(host); // the sweeper's retry backs off the same way
+        await SweepAsync(host); // the sweeper leaves it alone too
 
         var order = await OrderAsync(orderId);
         Assert.Equal(OrderStatus.Paid, order.Status);
@@ -515,6 +515,30 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
         Assert.Equal(2, (await RowsAsync(screening.Id)).Count(r => r.Status == ReservationStatus.Sold));
         Assert.Equal(callsBefore, host.Notifier.CallsFor(screening.Id).Count);
         Assert.Contains(factory.Logs.Entries, e => e.Level == LogLevel.Error && e.Message.Contains(orderId.ToString()));
+    }
+
+    [Fact]
+    public async Task Sweep_skips_paid_orders_with_a_used_ticket()
+    {
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var orderId = await BuyAsync(host, screening.Id, pay: true, "I3", "I4");
+        var validator = await factory.LoginAsync("validator@seatline.dev");
+        var tickets = (await TicketsAsync(orderId)).OrderBy(t => t.Number).ToList();
+        Assert.Equal("Valid", (await ScanAsync(host, screening.Id, tickets[0].Id, validator.User.Id)).Result);
+        await factory.WithDbAsync(db => db.OutgoingEmails.Where(e => e.OrderId == orderId)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Failed), Ct));
+        int MentionsOfOrder() => factory.Logs.Entries.Count(e => e.Message.Contains(orderId.ToString()));
+        var mentionsBefore = MentionsOfOrder();
+
+        await SweepAsync(host);
+        await SweepAsync(host);
+
+        // Not handed to the undeliverable handler at all: no back-off error is logged for it, sweep after sweep.
+        Assert.Equal(mentionsBefore, MentionsOfOrder());
+        Assert.Equal(OrderStatus.Paid, (await OrderAsync(orderId)).Status);
+        Assert.Equal(0, RefundsOf(host, orderId));
+        Assert.Equal(TicketStatus.Valid, (await TicketsAsync(orderId)).Single(t => t.Number == 4).Status);
     }
 
     [Fact]
