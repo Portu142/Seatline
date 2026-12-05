@@ -12,7 +12,8 @@ import {
 import { tokenFactory } from './useOccupancyUpdates'
 
 function screening(id: string, startsAt: string, endsAt: string): DoorScreening {
-  return { id, movieTitle: `Movie ${id}`, startsAt, endsAt, hallName: 'Hall 1', sold: 0, inside: 0 }
+  const opensAt = new Date(Date.parse(startsAt) - 45 * 60_000).toISOString()
+  return { id, movieTitle: `Movie ${id}`, startsAt, endsAt, opensAt, hallName: 'Hall 1', sold: 0, inside: 0 }
 }
 
 const early = screening('early', '2026-12-04T16:00:00Z', '2026-12-04T18:00:00Z')
@@ -136,6 +137,13 @@ describe('verdictView', () => {
         detail: t.door.reasons[reason],
       })
     }
+
+    const opensAt = '2026-12-04T19:15:00Z'
+    expect(verdictView({ ...base, reason: 'not_open_yet', opensAt }, now)).toEqual({
+      tone: 'warn',
+      title: t.door.notOpenYet,
+      detail: t.door.opensAt(formatTime(opensAt)),
+    })
 
     const todayAt = '2026-12-04T20:00:00Z'
     expect(

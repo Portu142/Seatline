@@ -152,6 +152,10 @@ export function DoorPage() {
             </p>
           </div>
 
+          {now.getTime() < Date.parse(selected.opensAt) && (
+            <p className="mt-2 text-sm text-ink-soft">{t.door.opensAtHint(formatTime(selected.opensAt))}</p>
+          )}
+
           <div className="mt-5">
             <QrScanner onCode={onCameraCode} />
           </div>

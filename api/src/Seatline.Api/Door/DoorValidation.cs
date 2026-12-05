@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Reservations;
@@ -10,13 +11,16 @@ namespace Seatline.Api.Door;
 /// Validates a ticket code at the door of one screening. A ticket is accepted by a single conditional UPDATE (Valid
 /// and of this screening → Used, with time and staff), so concurrent scans of one code accept it exactly once and no
 /// lock is taken; this is the only path that marks a ticket used. When the update changes nothing, the ticket is read
-/// to explain why, in this order: unknown, cancelled, other screening, already used.
+/// to explain why, in this order: unknown, cancelled, other screening, already used. Before the door opens for the
+/// screening (<see cref="ScreeningOptions.DoorOpensMinutesBefore"/>) nothing is accepted: a good ticket of this
+/// screening gets <see cref="NotValidReasons.NotOpenYet"/> with the opening time and stays valid.
 /// </summary>
 public sealed class DoorValidation(
     AppDbContext db,
     TicketCodes codes,
     TimeProvider clock,
     IOccupancyNotifier occupancy,
+    IOptions<ScreeningOptions> options,
     ILogger<DoorValidation> logger)
 {
     /// <summary>Rate-limit policy for door scans, partitioned per signed-in user.</summary>
@@ -28,10 +32,17 @@ public sealed class DoorValidation(
     public async Task<TicketVerdictDto?> ValidateAsync(
         Guid screeningId, string code, Guid staffUserId, CancellationToken ct)
     {
-        if (!await db.Screenings.AnyAsync(s => s.Id == screeningId && s.Status == ScreeningStatus.Scheduled, ct))
+        var startsAt = await db.Screenings
+            .Where(s => s.Id == screeningId && s.Status == ScreeningStatus.Scheduled)
+            .Select(s => (DateTimeOffset?)s.StartsAt)
+            .SingleOrDefaultAsync(ct);
+        if (startsAt is null)
         {
             return null;
         }
+
+        var opensAt = startsAt.Value.AddMinutes(-options.Value.DoorOpensMinutesBefore);
+        var notOpenUntil = clock.GetUtcNow() < opensAt ? opensAt : (DateTimeOffset?)null;
 
         // A scanner or a paste may add spaces or a line break around the code; the code itself is exact.
         if (!codes.TryVerify(code.Trim(), out var ticketId))
@@ -41,7 +52,7 @@ public sealed class DoorValidation(
 
         for (var attempt = 1; ; attempt++)
         {
-            if (await AcceptOrExplainAsync(screeningId, ticketId, staffUserId, ct) is { } verdict)
+            if (await AcceptOrExplainAsync(screeningId, ticketId, staffUserId, notOpenUntil, ct) is { } verdict)
             {
                 return verdict;
             }
@@ -55,13 +66,14 @@ public sealed class DoorValidation(
 
     /// <summary>
     /// One try: the atomic accept, or the reason it changed nothing. Null when the ticket reads as Valid and of this
-    /// screening although the update missed it (it changed in between); the caller tries again.
+    /// screening although the update missed it (it changed in between); the caller tries again. With
+    /// <paramref name="notOpenUntil"/> set the door is not open yet: nothing is accepted, only explained.
     /// </summary>
     private async Task<TicketVerdictDto?> AcceptOrExplainAsync(
-        Guid screeningId, Guid ticketId, Guid staffUserId, CancellationToken ct)
+        Guid screeningId, Guid ticketId, Guid staffUserId, DateTimeOffset? notOpenUntil, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var accepted = await db.Tickets
+        var accepted = notOpenUntil is not null ? 0 : await db.Tickets
             .Where(t => t.Id == ticketId && t.Status == TicketStatus.Valid && t.ScreeningId == screeningId)
             .ExecuteUpdateAsync(
                 s => s.SetProperty(t => t.Status, TicketStatus.Used)
@@ -116,8 +128,13 @@ public sealed class DoorValidation(
                 NotValidReasons.OtherScreening, seatRef, new OtherScreeningDto(ticket.MovieTitle, ticket.StartsAt));
         }
 
-        return ticket.Status == TicketStatus.Used
-            ? new TicketVerdictDto(TicketVerdicts.AlreadyUsed, null, seatRef, ticket.UsedAt, ticket.UsedBy, null)
+        if (ticket.Status == TicketStatus.Used)
+        {
+            return new TicketVerdictDto(TicketVerdicts.AlreadyUsed, null, seatRef, ticket.UsedAt, ticket.UsedBy, null);
+        }
+
+        return notOpenUntil is { } opensAt
+            ? new TicketVerdictDto(TicketVerdicts.NotValid, NotValidReasons.NotOpenYet, seatRef, null, null, null, opensAt)
             : null;
     }
 

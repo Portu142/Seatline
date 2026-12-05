@@ -27,8 +27,12 @@ staff-only SignalR group, and make the cancel path refuse orders with a used tic
 2. **Zero rows are explained by a read**, in this order: unknown ticket, `Cancelled`, other screening, already used.
    Forged codes (bad signature) are rejected before any ticket lookup; the one query that runs first checks that the
    chosen screening exists and is scheduled. Verdicts are `Valid`, `AlreadyUsed`, `NotValid` (reasons `forged`,
-   `unknown`, `cancelled`, `other_screening`); the other-screening answer names the ticket's real screening so staff
-   can redirect the guest.
+   `unknown`, `cancelled`, `other_screening`, `not_open_yet`); the other-screening answer names the ticket's real
+   screening so staff can redirect the guest.
+   **The door opens 45 minutes before the start** (`Screenings:DoorOpensMinutesBefore`). Before then nothing is
+   accepted: the update is skipped, and a good ticket of this screening gets `not_open_yet` with `opensAt` and stays
+   valid (the other reasons still come first). The door's screening list carries `opensAt` too, so the page says from
+   when it can scan.
 3. **Staff-only occupancy group.** The existing hub gains `WatchOccupancy` / `UnwatchOccupancy`, both
    `[Authorize(Policy = Door)]`, joining group `occupancy:{screeningId}`. After every committed change to a
    screening's counts the API sends `OccupancyChanged { screeningId }` to that group only: a successful accept, an

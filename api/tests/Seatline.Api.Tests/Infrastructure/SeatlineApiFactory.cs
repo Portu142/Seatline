@@ -69,6 +69,9 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseSetting("RateLimiting:HoldRequestsPerMinute", "10000");
         builder.UseSetting("RateLimiting:DoorRequestsPerMinute", "10000");
 
+        // Test screenings start years ahead (NextSlot); the door admits them now. DoorOpeningTests uses the real window.
+        builder.UseSetting("Screenings:DoorOpensMinutesBefore", "100000000");
+
         // Tests sweep explicitly (SweepOnceAsync); a background tick would race them for the same rows.
         builder.UseSetting("Holds:SweepIntervalSeconds", "3600");
 

@@ -253,6 +253,9 @@ export const es: Messages = {
     },
     otherScreeningToday: (title: string, time: string) => `Es para ${title}, hoy a las ${time}.`,
     otherScreeningOn: (title: string, day: string, time: string) => `Es para ${title}, ${day}, a las ${time}.`,
+    notOpenYet: 'Aún no se puede entrar',
+    opensAt: (time: string) => `La entrada abre a las ${time}.`,
+    opensAtHint: (time: string) => `Las entradas se pueden validar desde las ${time}.`,
     dismiss: 'Toca para seguir escaneando',
   },
   notFound: {

@@ -27,6 +27,7 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Seed__DemoPassword` | if seeding | Password shown in the README for reviewers |
 | `Swagger__Enabled` | no | Defaults to `true` (Swagger is part of the demo) |
 | `Database__MigrateOnStartup` | no | Defaults to `true`: migrations run when the container starts |
+| `Screenings__DoorOpensMinutesBefore` | no | Minutes before the start that the door admits a screening (default 45); earlier scans are refused with the opening time |
 | `RateLimiting__DoorRequestsPerMinute` | no | Door validations per signed-in user per minute (default 120); over it the API answers 429 |
 | `Web__BaseUrl` | yes for payments | Public web URL (no trailing slash). Stripe and the simulated payment page send the customer back here |
 | `Stripe__SecretKey` | no | Stripe **test** key (`sk_test_...`). Empty = simulated payments. Any other prefix makes the API refuse to start |

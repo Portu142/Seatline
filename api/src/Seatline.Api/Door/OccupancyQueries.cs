@@ -44,7 +44,14 @@ public sealed class OccupancyQueries(AppDbContext db, TimeProvider clock, IOptio
         {
             tickets.TryGetValue(s.Id, out var counts);
             return new DoorScreeningDto(
-                s.Id, s.MovieTitle, s.StartsAt, s.EndsAt, s.HallName, counts?.Sold ?? 0, counts?.Inside ?? 0);
+                s.Id,
+                s.MovieTitle,
+                s.StartsAt,
+                s.EndsAt,
+                s.StartsAt.AddMinutes(-options.Value.DoorOpensMinutesBefore),
+                s.HallName,
+                counts?.Sold ?? 0,
+                counts?.Inside ?? 0);
         })];
     }
 

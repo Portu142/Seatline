@@ -3,7 +3,7 @@ import { apiFetch } from './api'
 import { formatDay, formatTime, localDate } from './dates'
 
 export type VerdictResult = 'Valid' | 'AlreadyUsed' | 'NotValid'
-export type NotValidReason = 'forged' | 'unknown' | 'cancelled' | 'other_screening'
+export type NotValidReason = 'forged' | 'unknown' | 'cancelled' | 'other_screening' | 'not_open_yet'
 
 /** The door's answer for one code (always 200; a missing screening is a 404 instead). */
 export interface TicketVerdict {
@@ -14,6 +14,8 @@ export interface TicketVerdict {
   /** Display name of the staff member who let the ticket in. */
   usedBy: string | null
   otherScreening: { movieTitle: string; startsAt: string } | null
+  /** When the door starts admitting the screening; only with reason `not_open_yet`. */
+  opensAt?: string | null
 }
 
 /** A scheduled screening on the door's day list: tickets sold and how many of them are inside. */
@@ -22,6 +24,8 @@ export interface DoorScreening {
   movieTitle: string
   startsAt: string
   endsAt: string
+  /** When the door starts admitting it (a set time before the start); earlier scans are refused. */
+  opensAt: string
   hallName: string
   sold: number
   inside: number
@@ -136,6 +140,14 @@ export function verdictView(verdict: TicketVerdict, now: Date = new Date()): Ver
       }
     }
     default:
+      // A good ticket, just early: the guest waits rather than being turned away.
+      if (verdict.reason === 'not_open_yet') {
+        return {
+          tone: 'warn',
+          title: t.door.notOpenYet,
+          detail: verdict.opensAt ? t.door.opensAt(formatTime(verdict.opensAt)) : '',
+        }
+      }
       return { tone: 'bad', title: t.door.notValid, detail: notValidDetail(verdict, now) }
   }
 }

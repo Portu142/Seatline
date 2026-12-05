@@ -1,9 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Payments;
@@ -106,6 +109,71 @@ public sealed class DoorValidationTests(SeatlineApiFactory factory)
         Assert.NotNull(stored.UsedAt);
         Assert.InRange(stored.UsedAt.Value, before.AddSeconds(-5), DateTimeOffset.UtcNow.AddSeconds(5));
         Assert.Equal(validator.User.Id, stored.UsedByUserId);
+    }
+
+    [Fact]
+    public async Task Before_the_door_opens_a_good_ticket_is_refused_with_the_opening_time()
+    {
+        // The real window: the door admits a screening from 45 minutes before it starts. Test screenings start years
+        // ahead, so every scan here is early; the ticket stays valid and the other reasons still come first.
+        using var host = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Screenings:DoorOpensMinutesBefore", "45");
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IPaymentGateway>();
+                services.AddSingleton<IPaymentGateway>(new RecordingPaymentGateway());
+            });
+        });
+        var screening = await NewScreeningAsync();
+        var other = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "A3"))[0];
+        using var door = host.CreateClient();
+        door.DefaultRequestHeaders.Authorization =
+            new("Bearer", (await factory.LoginAsync(Validator)).AccessToken);
+        var opensAt = screening.StartsAt.AddMinutes(-45);
+
+        var verdict = await ValidateAsync(door, screening.Id, CodeOf(ticket.Id));
+        var elsewhere = await ValidateAsync(door, other.Id, CodeOf(ticket.Id));
+
+        Assert.Equal("NotValid", verdict.Result);
+        Assert.Equal("not_open_yet", verdict.Reason);
+        Assert.Equal(opensAt, verdict.OpensAt);
+        Assert.Equal("A", verdict.Ticket!.Row);
+        Assert.Equal(3, verdict.Ticket.Number);
+        Assert.Equal(TicketStatus.Valid, (await TicketAsync(ticket.Id)).Status);
+        Assert.Equal("other_screening", elsewhere.Reason);
+        Assert.Null(elsewhere.OpensAt);
+        Assert.Equal("forged", (await ValidateAsync(door, screening.Id, "SL1.nope")).Reason);
+
+        var madrid = TimeZoneInfo.FindSystemTimeZoneById("Europe/Madrid");
+        var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(screening.StartsAt, madrid).DateTime);
+        var list = await door.GetFromJsonAsync<DoorScreeningDto[]>($"/api/door/screenings?date={day:yyyy-MM-dd}", Ct);
+        Assert.Equal(opensAt, list!.Single(s => s.Id == screening.Id).OpensAt);
+    }
+
+    [Fact]
+    public async Task Door_opens_exactly_the_configured_minutes_before_the_start()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var tickets = await BuyAsync(host, screening.Id, "A4", "A5");
+        var staff = (await factory.LoginAsync(Validator)).User.Id;
+        var window = Options.Create(new ScreeningOptions { DoorOpensMinutesBefore = 45 });
+        var oneMinuteEarly = new FakeTimeProvider(screening.StartsAt.AddMinutes(-46));
+        var onTheMinute = new FakeTimeProvider(screening.StartsAt.AddMinutes(-45));
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var early = ActivatorUtilities.CreateInstance<DoorValidation>(scope.ServiceProvider, oneMinuteEarly, window);
+        var open = ActivatorUtilities.CreateInstance<DoorValidation>(scope.ServiceProvider, onTheMinute, window);
+
+        var tooEarly = await early.ValidateAsync(screening.Id, CodeOf(tickets[0].Id), staff, Ct);
+        var admitted = await open.ValidateAsync(screening.Id, CodeOf(tickets[1].Id), staff, Ct);
+
+        Assert.Equal("not_open_yet", tooEarly!.Reason);
+        Assert.Equal(TicketStatus.Valid, (await TicketAsync(tickets[0].Id)).Status);
+        Assert.Equal("Valid", admitted!.Result);
+        Assert.Equal(TicketStatus.Used, (await TicketAsync(tickets[1].Id)).Status);
     }
 
     [Fact]

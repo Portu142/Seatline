@@ -247,6 +247,9 @@ export const en = {
     },
     otherScreeningToday: (title: string, time: string) => `This ticket is for ${title}, today at ${time}.`,
     otherScreeningOn: (title: string, day: string, time: string) => `This ticket is for ${title}, ${day} at ${time}.`,
+    notOpenYet: 'Too early',
+    opensAt: (time: string) => `Entry opens at ${time}.`,
+    opensAtHint: (time: string) => `Tickets can be scanned from ${time}.`,
     dismiss: 'Tap to keep scanning',
   },
   notFound: {
