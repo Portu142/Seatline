@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Seatline.Api.Auth;
+using Seatline.Api.Door;
 using Seatline.Api.Tests.Infrastructure;
 
 namespace Seatline.Api.Tests;
@@ -8,6 +9,15 @@ namespace Seatline.Api.Tests;
 [Collection(ApiCollection.Name)]
 public sealed class RoleAccessTests(SeatlineApiFactory factory)
 {
+    private const string AdminArea = "/api/admin/screenings";
+    private const string DoorArea = "/api/door/validate";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>A door request for a screening that does not exist: 404 once past authorization.</summary>
+    private static Task<HttpResponseMessage> PostDoorAsync(HttpClient client) =>
+        client.PostAsJsonAsync(DoorArea, new ValidateTicketRequest(Guid.NewGuid(), "SL1.x.y"), Ct);
+
     [Theory]
     [InlineData("customer@seatline.dev", Roles.Customer)]
     [InlineData("admin@seatline.dev", Roles.Admin)]
@@ -27,34 +37,40 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
     {
         using var client = await factory.CreateClientAsAsync(email);
 
-        var response = await client.GetAsync("/api/admin/overview", TestContext.Current.CancellationToken);
+        var response = await client.GetAsync(AdminArea, Ct);
 
         Assert.Equal(expected, response.StatusCode);
     }
 
     [Theory]
-    [InlineData("validator@seatline.dev", HttpStatusCode.OK)]
-    [InlineData("admin@seatline.dev", HttpStatusCode.OK)]
+    [InlineData("validator@seatline.dev", HttpStatusCode.NotFound)]
+    [InlineData("admin@seatline.dev", HttpStatusCode.NotFound)]
     [InlineData("customer@seatline.dev", HttpStatusCode.Forbidden)]
     public async Task Door_area_is_for_validators_and_admins(string email, HttpStatusCode expected)
     {
         using var client = await factory.CreateClientAsAsync(email);
 
-        var response = await client.GetAsync("/api/door/status", TestContext.Current.CancellationToken);
+        var response = await PostDoorAsync(client);
 
         Assert.Equal(expected, response.StatusCode);
     }
 
-    [Theory]
-    [InlineData("/api/admin/overview")]
-    [InlineData("/api/door/status")]
-    public async Task Protected_areas_require_a_token(string url)
+    [Fact]
+    public async Task Protected_areas_require_a_token()
     {
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync(url, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(AdminArea, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await PostDoorAsync(client)).StatusCode);
+    }
 
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    [Fact]
+    public async Task Placeholder_role_check_endpoints_are_gone()
+    {
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/api/admin/overview", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/api/door/status", Ct)).StatusCode);
     }
 
     [Fact]
@@ -64,12 +80,11 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
         var register = await client.PostAsJsonAsync(
             "/api/auth/register",
             new RegisterRequest($"sneaky-{Guid.NewGuid():N}@example.com", "Password123", "Sneaky"),
-            TestContext.Current.CancellationToken);
-        var auth = (await register.Content.ReadFromJsonAsync<AuthResponse>(TestContext.Current.CancellationToken))!;
+            Ct);
+        var auth = (await register.Content.ReadFromJsonAsync<AuthResponse>(Ct))!;
         client.DefaultRequestHeaders.Authorization = new("Bearer", auth.AccessToken);
 
-        var response = await client.GetAsync("/api/admin/overview", TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(AdminArea, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostDoorAsync(client)).StatusCode);
     }
 }

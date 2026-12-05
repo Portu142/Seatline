@@ -17,6 +17,9 @@ export function AdminLayout() {
         <NavLink to="/admin/screenings" className={tabClass}>
           {t.admin.screenings}
         </NavLink>
+        <NavLink to="/admin/occupancy" className={tabClass}>
+          {t.admin.occupancy}
+        </NavLink>
       </nav>
       <div className="mt-10">
         <Outlet />

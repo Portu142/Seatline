@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Door;
 
 namespace Seatline.Api.Reservations;
 
@@ -9,13 +10,15 @@ namespace Seatline.Api.Reservations;
 /// Seat holds and their confirmation. The guarantee that two people never get the same seat comes from
 /// the unique index on (ScreeningId, SeatId), not from any pre-check: the insert either wins or fails.
 /// Advisory locks (see <see cref="AdvisoryLocks"/>) only order concurrent hold changes so they never deadlock.
-/// Every change is reported to <see cref="ISeatChangeNotifier"/> after its transaction commits.
+/// Every change is reported to <see cref="ISeatChangeNotifier"/> (public map) and <see cref="IOccupancyNotifier"/>
+/// (staff counts) after its transaction commits.
 /// </summary>
 public sealed class SeatReservationService(
     AppDbContext db,
     TimeProvider clock,
     IOptions<HoldOptions> options,
     ISeatChangeNotifier notifier,
+    IOccupancyNotifier occupancy,
     ILogger<SeatReservationService> logger)
 {
     private readonly HoldOptions _options = options.Value;
@@ -583,6 +586,15 @@ public sealed class SeatReservationService(
         {
             logger.LogWarning(
                 e, "Notifying {Count} seat changes of screening {ScreeningId} failed.", changes.Count, screeningId);
+        }
+
+        try
+        {
+            await occupancy.NotifyAsync(screeningId, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Notifying the occupancy of screening {ScreeningId} failed.", screeningId);
         }
     }
 

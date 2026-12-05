@@ -24,7 +24,7 @@ export function Layout() {
       <header className="border-b border-rule">
         <nav
           aria-label={t.layout.mainNav}
-          className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3 sm:gap-5 sm:px-6"
+          className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 sm:gap-x-5 sm:px-6"
         >
           <Link to="/" aria-label={t.layout.home} className="mr-auto flex items-center gap-2 text-ink">
             <Logo className="h-[26px] w-auto" />
@@ -38,6 +38,11 @@ export function Layout() {
               <NavLink to="/account" className={navLink}>
                 {t.layout.account}
               </NavLink>
+              {hasRole('validator', 'admin') && (
+                <NavLink to="/door" className={navLink}>
+                  {t.layout.door}
+                </NavLink>
+              )}
               {hasRole('admin') && (
                 <NavLink to="/admin" className={navLink}>
                   {t.layout.boxOffice}

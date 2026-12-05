@@ -11,6 +11,13 @@ public sealed class ScreeningOptions
     [Range(0, 120)]
     public int CleaningMinutes { get; init; } = 15;
 
+    /// <summary>
+    /// Minutes before a screening starts that the door begins admitting its tickets; a scan before then is refused
+    /// with the opening time. Any non-negative value (tests set a very large one so far-future screenings admit).
+    /// </summary>
+    [Range(0, int.MaxValue)]
+    public int DoorOpensMinutesBefore { get; init; } = 45;
+
     [Required]
     public string TimeZone { get; init; } = "Europe/Madrid";
 }

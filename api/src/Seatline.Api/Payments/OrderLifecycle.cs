@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Data;
 using Seatline.Api.Emails;
 using Seatline.Api.Reservations;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Payments;
 
@@ -94,6 +95,8 @@ public sealed class OrderLifecycle(
     /// Cancels and refunds every Paid order whose confirmation email ended Failed ("no email, no charge"). The sender
     /// reports each one as it gives up, but if that report failed nothing else would ever repeat it; this makes the
     /// refund happen eventually. The handler locks the order and re-checks that it is still Paid.
+    /// An order with a ticket already used at the door is skipped: the handler would only back off again (it logged
+    /// that once when the email failed).
     /// </summary>
     public async Task CancelUndeliverableAsync(CancellationToken ct)
     {
@@ -102,7 +105,8 @@ public sealed class OrderLifecycle(
         {
             orderIds = await db.Orders.AsNoTracking()
                 .Where(o => o.Status == OrderStatus.Paid
-                    && db.OutgoingEmails.Any(e => e.OrderId == o.Id && e.Status == OutgoingEmailStatus.Failed))
+                    && db.OutgoingEmails.Any(e => e.OrderId == o.Id && e.Status == OutgoingEmailStatus.Failed)
+                    && !db.Tickets.Any(t => t.OrderId == o.Id && t.Status == TicketStatus.Used))
                 .OrderBy(o => o.CreatedAt)
                 .Select(o => o.Id)
                 .ToListAsync(ct);

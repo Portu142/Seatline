@@ -27,6 +27,8 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Seed__DemoPassword` | if seeding | Password shown in the README for reviewers |
 | `Swagger__Enabled` | no | Defaults to `true` (Swagger is part of the demo) |
 | `Database__MigrateOnStartup` | no | Defaults to `true`: migrations run when the container starts |
+| `Screenings__DoorOpensMinutesBefore` | no | Minutes before the start that the door admits a screening (default 45); earlier scans are refused with the opening time |
+| `RateLimiting__DoorRequestsPerMinute` | no | Door validations per signed-in user per minute (default 120); over it the API answers 429 |
 | `Web__BaseUrl` | yes for payments | Public web URL (no trailing slash). Stripe and the simulated payment page send the customer back here |
 | `Stripe__SecretKey` | no | Stripe **test** key (`sk_test_...`). Empty = simulated payments. Any other prefix makes the API refuse to start |
 | `Stripe__WebhookSecret` | if key set | Signing secret (`whsec_...`) of the webhook endpoint below |
@@ -70,6 +72,14 @@ To turn sending on you need an SMTP provider and a verified sending domain (for 
 `Email__Enabled=true`, `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password` and `Smtp__UseSsl`
 in the Render dashboard (`render.yaml` already lists them). Only purchases made after the switch are emailed.
 Locally, docker-compose points the API at Mailpit (UI at http://localhost:8025); to use a real SMTP server there, set `EMAIL_ENABLED`, `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `SMTP_USE_SSL` in `.env`.
+
+## Door scanning needs https
+
+Browsers only allow camera access in a **secure context**: `https`, or `localhost` on the same machine. The door page
+(`/door`) therefore works with the camera on a laptop at `http://localhost:4173`, but not on a phone opening
+`http://<lan-ip>:4173`. Every deployment option below serves https, so use the deployed demo on phones. The manual code
+field on `/door` works everywhere. The QR reader's WebAssembly files are served from the web app's own assets, so no
+extra CSP or CDN entry is needed.
 
 ## Option A (recommended): Render + Neon + Vercel
 
@@ -120,6 +130,7 @@ Use Neon for the database (Fly's managed Postgres is paid).
 - [ ] `Tickets__SigningKey` is unique to production too (changing it later invalidates every issued ticket QR)
 - [ ] Decide on ticket emails: `Email__Enabled=false` (demo, nothing is sent) or a verified domain plus SMTP credentials
 - [ ] CORS lists only the real web origin
+- [ ] The web app is served over https (phone cameras refuse the door page otherwise)
 - [ ] `/health` returns `Healthy`
 - [ ] Demo accounts work and are listed in the README
 - [ ] README badge and demo links point at the live URLs

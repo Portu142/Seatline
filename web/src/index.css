@@ -19,6 +19,12 @@
   --rule: rgb(28 39 84 / 0.16);
   --alert: #b4232c;
   --backdrop: rgb(28 39 84 / 0.45);
+  /* Door verdicts fill the whole screen in the same colours in both themes, readable at arm's length. */
+  --verdict-ok: #1d7a4c;
+  --verdict-warn: #e0a019;
+  --verdict-bad: #b4232c;
+  --on-verdict: #ffffff;
+  --on-verdict-warn: #1c2754;
   color-scheme: light;
 }
 
@@ -47,6 +53,11 @@
   --color-stub: var(--stub);
   --color-rule: var(--rule);
   --color-alert: var(--alert);
+  --color-verdict-ok: var(--verdict-ok);
+  --color-verdict-warn: var(--verdict-warn);
+  --color-verdict-bad: var(--verdict-bad);
+  --color-on-verdict: var(--on-verdict);
+  --color-on-verdict-warn: var(--on-verdict-warn);
   --font-sans: 'Archivo Variable', ui-sans-serif, system-ui, sans-serif;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
@@ -160,6 +171,110 @@ dialog[open]::backdrop {
   }
 }
 
+/*
+ * Door verdicts. Each element's resting state is its final state, so with "reduce motion" (animation: none below)
+ * only the colour of the screen tells the verdict apart.
+ */
+.verdict-in {
+  animation: verdict-in 200ms var(--ease-out);
+}
+@keyframes verdict-in {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+
+/* Valid: the circle fills from the centre, the check is drawn, then the stub tears off along the perforation. */
+.verdict-fill {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: verdict-fill 420ms var(--ease-spring) 80ms both;
+}
+@keyframes verdict-fill {
+  from {
+    transform: scale(0);
+  }
+}
+.verdict-check {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: verdict-check 300ms var(--ease-out) 420ms both;
+}
+@keyframes verdict-check {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+.verdict-stub {
+  transform-origin: 0 100%;
+  animation: verdict-tear 700ms cubic-bezier(0.55, 0, 0.75, 0.2) 700ms forwards;
+}
+@keyframes verdict-tear {
+  20% {
+    transform: rotate(-5deg);
+  }
+  35% {
+    transform: translateX(4px) rotate(6deg);
+    opacity: 1;
+  }
+  to {
+    transform: translate(2.5rem, 4rem) rotate(32deg);
+    opacity: 0;
+  }
+}
+
+/* Already used: two short knocks, like on a closed door. */
+.verdict-knock {
+  animation: verdict-knock 560ms ease-out 120ms;
+}
+@keyframes verdict-knock {
+  0%,
+  30%,
+  60%,
+  100% {
+    transform: none;
+  }
+  12%,
+  42% {
+    transform: translateY(7px) scale(0.97);
+  }
+}
+
+/* Not valid: a firm horizontal shake (a head saying no). */
+.verdict-shake {
+  animation: verdict-shake 480ms cubic-bezier(0.36, 0.07, 0.19, 0.97) 60ms;
+}
+@keyframes verdict-shake {
+  10%,
+  90% {
+    transform: translateX(-2px);
+  }
+  20%,
+  80% {
+    transform: translateX(4px);
+  }
+  30%,
+  50%,
+  70% {
+    transform: translateX(-12px);
+  }
+  40%,
+  60% {
+    transform: translateX(12px);
+  }
+}
+
+/* The time left before the door goes back to scanning; its duration is set by the component. */
+.verdict-timer {
+  animation: verdict-timer linear forwards;
+}
+@keyframes verdict-timer {
+  to {
+    transform: scaleX(0);
+  }
+}
+
 /* Theme change dims the whole page slowly, like house lights. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
@@ -176,5 +291,19 @@ dialog[open]::backdrop {
   ::view-transition-new(*) {
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;
+  }
+
+  /* Door verdicts: colour only. */
+  .verdict-in,
+  .verdict-fill,
+  .verdict-check,
+  .verdict-stub,
+  .verdict-knock,
+  .verdict-shake,
+  .verdict-timer {
+    animation: none !important;
+  }
+  .verdict-timer {
+    display: none;
   }
 }

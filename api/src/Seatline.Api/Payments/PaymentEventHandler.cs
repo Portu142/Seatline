@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Data;
+using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
@@ -52,6 +53,7 @@ public sealed class PaymentEventHandler(
     TicketDocuments documents,
     TicketEmailComposer emailComposer,
     IOptions<EmailOptions> emailOptions,
+    IOccupancyNotifier occupancy,
     ILogger<PaymentEventHandler> logger) : IEmailUndeliverableHandler
 {
     public static string RefundKey(Guid orderId) => $"refund-{orderId}";
@@ -100,7 +102,7 @@ public sealed class PaymentEventHandler(
     /// screening has started (<see cref="ReleaseUndeliverableSeatsAsync"/>); then the usual two-phase refund completes
     /// it. Any other order is left as is, so repeated or concurrent reports are harmless: only the call that moves the
     /// order out of Paid releases seats and calls the gateway. Whatever it cannot finish (release, refund) the sweeper
-    /// finishes.
+    /// finishes. An order with a ticket already used at the door is left Paid (an error is logged for staff).
     /// </summary>
     public async Task HandleEmailUndeliverableAsync(Guid orderId, CancellationToken ct)
     {
@@ -175,7 +177,8 @@ public sealed class PaymentEventHandler(
     /// <summary>
     /// Step 1 of the "no email, no charge" refund, under the order lock: tickets Cancelled and the order Refunding,
     /// committed together before any seat is released, so a seat is never on sale while a live ticket exists for it.
-    /// True when the order was Paid.
+    /// True when the order was Paid and none of its tickets had been used at the door (then nothing changes: the
+    /// customer was let in, so the order is neither cancelled nor refunded).
     /// </summary>
     private async Task<bool> CancelUndeliverableAsync(Guid orderId, CancellationToken ct)
     {
@@ -200,15 +203,30 @@ public sealed class PaymentEventHandler(
         // reads this order either as Paid (and refunds itself as a duplicate) or as Refunding (and keeps the seats).
         await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldPayment(order.HoldId), ct);
 
+        // Only Valid tickets: a ticket a scan has marked Used is left alone, and a scan that comes after this update
+        // waits for this transaction and then finds the ticket Cancelled. The scan takes no order lock, so "is any
+        // ticket Used?" is asked after the update (which waited for any scan of these rows), never before it.
         await db.Tickets
-            .Where(t => t.OrderId == orderId && t.Status != TicketStatus.Cancelled)
+            .Where(t => t.OrderId == orderId && t.Status == TicketStatus.Valid)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TicketStatus.Cancelled), ct);
+        if (await db.Tickets.AnyAsync(t => t.OrderId == orderId && t.Status == TicketStatus.Used, ct))
+        {
+            // The customer was let in: no cancel, no refund. The order stays Paid and its email row stays Failed.
+            await transaction.RollbackAsync(ct);
+            logger.LogError(
+                "The tickets of order {OrderId} could not be emailed, but a ticket was already used at the door; "
+                + "the order is not cancelled or refunded. Staff should contact the customer.",
+                orderId);
+            return false;
+        }
+
         order.Status = OrderStatus.Refunding;
         order.RefundReason = RefundReasons.EmailUndeliverable;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         logger.LogWarning(
             "The tickets of order {OrderId} could not be emailed; tickets cancelled, refunding.", orderId);
+        await NotifyOccupancyAsync(order.ScreeningId); // its tickets no longer count as sold
         return true;
     }
 
@@ -297,6 +315,7 @@ public sealed class PaymentEventHandler(
         if (refundReason is null)
         {
             logger.LogInformation("Order {OrderId} paid (payment {PaymentId}).", orderId, paymentId);
+            await NotifyOccupancyAsync(order.ScreeningId); // its tickets now count as sold
         }
         else
         {
@@ -363,6 +382,23 @@ public sealed class PaymentEventHandler(
 
         await transaction.CommitAsync(ct);
         return locked.Status;
+    }
+
+    /// <summary>
+    /// Tells staff the screening's counts changed. Called only after the commit (no lock is held: a notification is
+    /// not a lock and never waits on one); never fails the caller and is not cancelled with the request, since the
+    /// change already happened and a watcher that misses it catches up on its next fetch.
+    /// </summary>
+    private async Task NotifyOccupancyAsync(Guid screeningId)
+    {
+        try
+        {
+            await occupancy.NotifyAsync(screeningId, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Notifying the occupancy of screening {ScreeningId} failed.", screeningId);
+        }
     }
 
     private async Task<bool> AnotherPaidOrderOfHoldAsync(Order order, CancellationToken ct) =>

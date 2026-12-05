@@ -1,12 +1,7 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { t } from '../i18n'
 import type { SeatMapSeat } from '../lib/purchase'
-
-const SIZE = 16
-const GAP = 4
-const AISLE = 14
-const LABEL = 18
-const TOP = 44
+import { AISLE, GAP, LABEL, SIZE, TOP, seatPath } from './seatShape'
 
 type VisualState = 'available' | 'selected' | 'mine' | 'held' | 'sold'
 
@@ -20,9 +15,6 @@ interface SeatMapProps {
   /** No seat can be chosen (e.g. the screening is no longer on sale). */
   readOnly?: boolean
 }
-
-const seatPath = (x: number, y: number) =>
-  `M${x} ${y + SIZE - 2}v-${SIZE - 9}a${SIZE / 2} 7 0 0 1 ${SIZE} 0v${SIZE - 9}z`
 
 const FILL: Record<VisualState, string> = {
   available: 'transparent',

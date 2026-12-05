@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Door;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 
@@ -19,6 +20,7 @@ public sealed class AdminScreeningsController(
     TimeProvider clock,
     IOptions<ScreeningOptions> options,
     ISeatChangeNotifier notifier,
+    IOccupancyNotifier occupancy,
     OrderLifecycle orders,
     ILogger<AdminScreeningsController> logger) : ControllerBase
 {
@@ -31,9 +33,7 @@ public sealed class AdminScreeningsController(
     public async Task<ActionResult<IReadOnlyList<AdminScreeningDto>>> List(DateOnly? date, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var day = date ?? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, _zone).DateTime);
-        var from = StartOfDay(day);
-        var to = StartOfDay(day.AddDays(1));
+        var (from, to) = CinemaDays.Range(date ?? CinemaDays.Today(now, _zone), _zone);
 
         return await db.Screenings.AsNoTracking()
             .Where(s => s.StartsAt >= from && s.StartsAt < to)
@@ -192,8 +192,10 @@ public sealed class AdminScreeningsController(
 
             // Only after the commit, and never under the screening lock: tell watchers the seats are free and close
             // the screening's payment pages (a payment that completes anyway is refunded as "screening cancelled").
+            // Staff watching its occupancy refetch (its holds are gone and it left the door's list).
             // Best effort and not tied to the request: the sweeper closes any page missed here.
             await NotifyFreedAsync(id, [.. freed.Select(r => r.SeatId).Distinct()]);
+            await NotifyOccupancyAsync(id);
             await orders.ExpirePendingForScreeningAsync(id, CancellationToken.None);
         }
 
@@ -220,16 +222,22 @@ public sealed class AdminScreeningsController(
         }
     }
 
+    private async Task NotifyOccupancyAsync(Guid screeningId)
+    {
+        try
+        {
+            await occupancy.NotifyAsync(screeningId, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Notifying the occupancy of cancelled screening {ScreeningId} failed.", screeningId);
+        }
+    }
+
     private ObjectResult Overlap(string detail) =>
         Problem(statusCode: StatusCodes.Status409Conflict, title: "Screening overlaps another one.", detail: detail);
 
     private DateTimeOffset Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone);
-
-    private DateTimeOffset StartOfDay(DateOnly day)
-    {
-        var local = day.ToDateTime(TimeOnly.MinValue);
-        return new DateTimeOffset(local, _zone.GetUtcOffset(local)).ToUniversalTime();
-    }
 
     private static ScreeningDto ToDto(Screening s, string movieTitle) =>
         new(s.Id, s.MovieId, movieTitle, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString());
