@@ -290,6 +290,7 @@ export const es: Messages = {
     movies: 'Películas',
     screenings: 'Sesiones',
     occupancy: 'Ocupación',
+    sales: 'Ventas',
     cancel: 'Cancelar',
     saving: 'Guardando…',
     loading: 'Cargando…',
@@ -351,6 +352,15 @@ export const es: Messages = {
     mapLabel: 'Mapa de la sala',
     mapSummary: (inside: number, sold: number, free: number) => `${inside} dentro, ${sold} vendidas, ${free} libres`,
     seatStates: { free: 'libre', sold: 'vendida, aún no ha entrado', inside: 'dentro' },
+  },
+  sales: {
+    title: 'Ventas',
+    loading: 'Cargando las ventas…',
+    empty: (day: string) => `No hay sesiones el ${day}, así que no hay ventas.`,
+    tickets: 'Entradas vendidas',
+    revenue: 'Ingresos',
+    averageOccupancy: 'Ocupación media',
+    ticketsOf: (sold: number, capacity: number) => `${sold} de ${capacity} vendidas`,
   },
   screenings: {
     add: 'Añadir sesión',

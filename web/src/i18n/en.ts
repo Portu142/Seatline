@@ -285,6 +285,7 @@ export const en = {
     movies: 'Movies',
     screenings: 'Screenings',
     occupancy: 'Occupancy',
+    sales: 'Sales',
     cancel: 'Cancel',
     saving: 'Saving…',
     loading: 'Loading…',
@@ -346,6 +347,15 @@ export const en = {
     mapLabel: 'Hall map',
     mapSummary: (inside: number, sold: number, free: number) => `${inside} inside, ${sold} sold, ${free} free`,
     seatStates: { free: 'free', sold: 'sold, not inside yet', inside: 'inside' },
+  },
+  sales: {
+    title: 'Sales',
+    loading: 'Loading sales…',
+    empty: (day: string) => `No screenings on ${day}, so no sales.`,
+    tickets: 'Tickets sold',
+    revenue: 'Revenue',
+    averageOccupancy: 'Average occupancy',
+    ticketsOf: (sold: number, capacity: number) => `${sold} of ${capacity} sold`,
   },
   screenings: {
     add: 'Add screening',

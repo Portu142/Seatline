@@ -11,6 +11,7 @@ import { SimulatedPaymentPage } from './pages/SimulatedPaymentPage'
 import { AdminLayout } from './pages/admin/AdminLayout'
 import { MoviesPage } from './pages/admin/MoviesPage'
 import { OccupancyPage } from './pages/admin/OccupancyPage'
+import { SalesPage } from './pages/admin/SalesPage'
 import { ScreeningsPage } from './pages/admin/ScreeningsPage'
 
 // The screening page carries the SignalR client; loading it on demand keeps the first page light.
@@ -89,6 +90,7 @@ export function App() {
           <Route path="movies" element={<MoviesPage />} />
           <Route path="screenings" element={<ScreeningsPage />} />
           <Route path="occupancy" element={<OccupancyPage />} />
+          <Route path="sales" element={<SalesPage />} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>
