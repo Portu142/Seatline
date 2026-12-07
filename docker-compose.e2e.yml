@@ -1,0 +1,19 @@
+# Overrides for the end-to-end run: `docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build`.
+# Its own project name means its own `pgdata` volume, so the run starts from an empty database and never touches
+# the development stack; `docker compose -p seatline-e2e down -v` throws it all away.
+name: seatline-e2e
+
+services:
+  api:
+    # A restart would hide a crash from the health wait.
+    restart: "no"
+    environment:
+      # The specs create their own movies and screenings: no seeded catalogue (this also keeps the demo sales off).
+      # The demo accounts stay, since the specs sign in as customer, admin and validator.
+      Seed__DemoCatalog: "false"
+      Seed__DemoUsers: "true"
+      # Empty keys mean simulated payments, whatever the host environment says.
+      Stripe__SecretKey: ""
+      Stripe__WebhookSecret: ""
+      # One run signs in a handful of times and reloads signed-in pages; the production limit is not under test here.
+      RateLimiting__AuthRequestsPerMinute: "1000"

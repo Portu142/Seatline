@@ -236,9 +236,34 @@ cd api && dotnet test
 
 Web checks: `cd web && npm run lint && npm run format:check && npm test && npm run build`.
 
-If `docker compose up --build` fails on `dotnet restore` (the build container can't reach nuget.org), build the API
-image on the host network and start the stack: `docker build --network host -t seatline-api ./api`
-(the web image may need `docker compose build web` separately), then `docker compose up -d`.
+### End-to-end tests
+
+Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, and no
+page overflows at 375 px. The `e2e` job in CI runs them on every pull request. Locally, start a throwaway stack (its own
+project name and database volume, no demo catalogue) and point the specs at it:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
+(cd e2e && npm ci && npx playwright install chromium && npm test)
+docker compose -p seatline-e2e down -v
+```
+
+The stack uses the same ports as the development one (stop it first with `docker compose stop`). Start from a fresh
+stack for every run: the specs schedule screenings in the single hall, so a second run soon after the first collides
+with it. `E2E_BASE_URL` and `E2E_API_URL` default to `http://localhost:4173` and `http://localhost:8080`;
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE` points at an already installed Chromium.
+
+### Docker builds behind a broken container network
+
+On some Docker-on-WSL2 setups the build container can't reach the package registries and `dotnet restore` or `npm ci`
+fail inside `docker build` (seen on one WSL2 machine and intermittent; the Dockerfiles are fine, the same builds pass
+in CI). Build the images on the host network and start the stack without rebuilding them:
+
+```bash
+docker build --network host -t seatline-api ./api
+docker build --network host -t seatline-web --build-arg VITE_API_URL=http://localhost:8080 ./web
+docker compose up -d --no-build
+```
 
 ## Stack
 
@@ -254,7 +279,8 @@ image on the host network and start the stack: `docker build --network host -t s
 | Payments | Stripe Checkout (test mode) + signed idempotent webhook, or a simulated gateway when no keys are set |
 | Tickets | HMAC-signed QR codes (QRCoder), PDF (QuestPDF), email outbox + MailKit SMTP, Mailpit locally |
 | Door | `barcode-detector` (native BarcodeDetector or zxing-wasm), atomic conditional update, staff-only SignalR group |
-| Coming next | Playwright E2E, polish |
+| End to end | Playwright (Chromium) against the Docker Compose stack, in CI |
+| Coming next | Polish |
 
 ## How auth works
 
@@ -292,9 +318,11 @@ Door staff use `/door`.
 ```
 api/                 ASP.NET Core API (src/) and integration tests (tests/)
 web/                 React + TypeScript single-page app
+e2e/                 Playwright end-to-end tests (run against the Compose stack)
 docs/adr/            Architecture decision records
 docs/deployment.md   How to deploy (Render + Neon + Vercel, Railway, Fly.io)
 docker-compose.yml   Local stack: API + PostgreSQL + web + Mailpit (+ Stripe CLI with `--profile stripe`)
+docker-compose.e2e.yml  Override for the end-to-end run: own project and volume, no demo catalogue
 ```
 
 ## Decisions
