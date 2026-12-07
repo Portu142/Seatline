@@ -7,15 +7,19 @@ import { TicketRow } from '../components/TicketRow'
 import { t } from '../i18n'
 import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
-import { formatDay, formatTime, localDate } from '../lib/dates'
-import { groupByScreening, ticketsApi, type Ticket, type TicketGroup } from '../lib/tickets'
+import { formatDay, formatShortDate, formatTime, localDate } from '../lib/dates'
+import { groupByScreening, pastGroupsShown, ticketsApi, type Ticket, type TicketGroup } from '../lib/tickets'
 
 export function TicketsPage() {
   const [qrTicket, setQrTicket] = useState<Ticket | null>(null)
+  const [showAllPast, setShowAllPast] = useState(false)
   const tickets = useQuery({ queryKey: queryKeys.tickets, queryFn: ticketsApi.list })
 
-  const [now] = useState(() => Date.now())
-  const grouped = useMemo(() => (tickets.data ? groupByScreening(tickets.data, now) : null), [tickets.data, now])
+  const [now] = useState(() => new Date())
+  const grouped = useMemo(
+    () => (tickets.data ? groupByScreening(tickets.data, now.getTime()) : null),
+    [tickets.data, now],
+  )
 
   return (
     <div className="max-w-3xl py-12">
@@ -51,7 +55,7 @@ export function TicketsPage() {
           </h2>
           <div className="mt-3 space-y-6">
             {grouped.upcoming.map((group) => (
-              <ScreeningGroup key={group.screening.id} group={group} onShowQr={setQrTicket} />
+              <ScreeningGroup key={group.screening.id} group={group} now={now} onShowQr={setQrTicket} />
             ))}
           </div>
         </section>
@@ -63,10 +67,15 @@ export function TicketsPage() {
             {t.tickets.past}
           </h2>
           <div className="mt-3 space-y-6 opacity-60">
-            {grouped.past.map((group) => (
-              <ScreeningGroup key={group.screening.id} group={group} onShowQr={setQrTicket} />
+            {pastGroupsShown(grouped.past, showAllPast).map((group) => (
+              <ScreeningGroup key={group.screening.id} group={group} now={now} onShowQr={setQrTicket} />
             ))}
           </div>
+          {!showAllPast && grouped.past.length > pastGroupsShown(grouped.past, false).length && (
+            <button type="button" className="btn-secondary mt-6" onClick={() => setShowAllPast(true)}>
+              {t.tickets.showOlder(grouped.past.length - pastGroupsShown(grouped.past, false).length)}
+            </button>
+          )}
         </section>
       )}
 
@@ -75,11 +84,21 @@ export function TicketsPage() {
   )
 }
 
-function ScreeningGroup({ group, onShowQr }: { group: TicketGroup; onShowQr: (ticket: Ticket) => void }) {
+function ScreeningGroup({
+  group,
+  now,
+  onShowQr,
+}: {
+  group: TicketGroup
+  now: Date
+  onShowQr: (ticket: Ticket) => void
+}) {
   const { screening } = group
   // The PDF belongs to an order; a screening can hold tickets from more than one, and a fully
   // cancelled order has no PDF to offer.
-  const orderIds = [...new Set(group.tickets.filter((x) => x.status !== 'Cancelled').map((x) => x.orderId))]
+  const orders = [
+    ...new Map(group.tickets.filter((x) => x.status !== 'Cancelled').map((x) => [x.orderId, x.orderPaidAt])),
+  ].sort((a, b) => Date.parse(a[1]) - Date.parse(b[1]))
 
   return (
     <article className="border-l-4 border-ticket bg-paper-2 px-4 py-4">
@@ -93,16 +112,17 @@ function ScreeningGroup({ group, onShowQr }: { group: TicketGroup; onShowQr: (ti
 
       <ul className="mt-4 divide-y divide-rule border-y border-rule">
         {group.tickets.map((ticket) => (
-          <TicketRow key={ticket.id} ticket={ticket} onShowQr={onShowQr} />
+          <TicketRow key={ticket.id} ticket={ticket} now={now} onShowQr={onShowQr} />
         ))}
       </ul>
 
-      {orderIds.length > 0 && (
+      {orders.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-3">
-          {orderIds.map((orderId) => (
+          {orders.map(([orderId, paidAt]) => (
             <PdfDownloadButton key={orderId} orderId={orderId}>
-              {t.tickets.downloadPdf}
-              {orderIds.length > 1 && ` (${orderId.replaceAll('-', '').slice(0, 8)})`}
+              {orders.length > 1
+                ? t.tickets.pdfFor(`${formatShortDate(paidAt)}, ${formatTime(paidAt)}`)
+                : t.tickets.downloadPdf}
             </PdfDownloadButton>
           ))}
         </div>

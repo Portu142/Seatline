@@ -162,6 +162,7 @@ function OrderView({ id }: { id: string }) {
 function OrderTickets({ orderId }: { orderId: string }) {
   const [qrTicket, setQrTicket] = useState<Ticket | null>(null)
   const [emailOpen, setEmailOpen] = useState(false)
+  const [now] = useState(() => new Date())
   const tickets = useQuery({ queryKey: queryKeys.tickets, queryFn: ticketsApi.list })
 
   // One order is one screening, so its tickets only need the seat order.
@@ -195,7 +196,7 @@ function OrderTickets({ orderId }: { orderId: string }) {
         mine.length > 0 && (
           <ul className="mt-3 divide-y divide-rule border-y border-rule">
             {mine.map((ticket) => (
-              <TicketRow key={ticket.id} ticket={ticket} onShowQr={setQrTicket} />
+              <TicketRow key={ticket.id} ticket={ticket} now={now} onShowQr={setQrTicket} />
             ))}
           </ul>
         )

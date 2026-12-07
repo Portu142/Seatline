@@ -105,6 +105,7 @@ public sealed class TicketEndpointTests(SeatlineApiFactory factory)
         Assert.Equal([soonOrder, soonOrder, laterOrder, pastOrder], tickets.Select(t => t.OrderId));
         Assert.Equal(["C5", "C6", "C3", "C4"], tickets.Select(t => $"{t.Row}{t.Number}"));
         Assert.All(tickets, t => Assert.Equal("Valid", t.Status));
+        Assert.All(tickets, t => Assert.InRange(t.OrderPaidAt, now.AddMinutes(-5), now.AddMinutes(5)));
         var first = tickets[0];
         Assert.Equal(soon.Id, first.Screening.Id);
         Assert.False(string.IsNullOrWhiteSpace(first.Screening.MovieTitle));
