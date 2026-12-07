@@ -94,6 +94,23 @@ public static partial class DatabaseInitializer
                 db.ChangeTracker.Clear();
                 LogDemoCatalogSkipped(logger, e);
             }
+
+            // Same rule for the seeded sales (each screening is its own transaction, so a failure keeps the others).
+            try
+            {
+                var filled = await DemoSalesSeeder.SeedAsync(
+                    db,
+                    sp.GetRequiredService<UserManager<AppUser>>(),
+                    clock,
+                    sp.GetRequiredService<IOptions<ScreeningOptions>>().Value,
+                    ct);
+                LogSeededSales(logger, filled);
+            }
+            catch (Exception e) when (e is DbUpdateException or InvalidOperationException)
+            {
+                db.ChangeTracker.Clear();
+                LogDemoSalesSkipped(logger, e);
+            }
         }
     }
 
@@ -155,6 +172,13 @@ public static partial class DatabaseInitializer
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Demo catalog seeding failed and was skipped; the API starts without the new demo screenings")]
     private static partial void LogDemoCatalogSkipped(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo sales into {Screenings} screenings")]
+    private static partial void LogSeededSales(ILogger logger, int screenings);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Demo sales seeding failed and was skipped; the API starts without the remaining demo sales")]
+    private static partial void LogDemoSalesSkipped(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo user {Email} with role {Role}")]
     private static partial void LogSeededUser(ILogger logger, string email, string role);

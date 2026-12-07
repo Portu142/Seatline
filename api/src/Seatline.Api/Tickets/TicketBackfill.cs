@@ -12,7 +12,8 @@ public sealed record BackfillResult(int TicketedOrders, int Emails);
 /// <summary>
 /// Repairs Paid orders from before tickets and emails existed: a Paid order without tickets gets them, and a Paid
 /// order without a confirmation email gets a <see cref="OutgoingEmailStatus.NotSent"/> row (never sent, even with
-/// sending on: those customers bought long ago). Idempotent, so it runs on every start. Several instances starting at
+/// sending on: those customers bought long ago). Orders written by <see cref="DemoSalesSeeder"/> are left without one:
+/// demo sales never have an email. Idempotent, so it runs on every start. Several instances starting at
 /// once queue on a transaction-scoped advisory lock, so the later ones find nothing left to do instead of crashing on
 /// the unique indexes.
 /// </summary>
@@ -39,7 +40,9 @@ public sealed class TicketBackfill(
         await db.SaveChangesAsync(ct);
 
         var unemailed = await db.Orders.AsNoTracking()
-            .Where(o => o.Status == OrderStatus.Paid && !db.OutgoingEmails.Any(e => e.OrderId == o.Id))
+            .Where(o => o.Status == OrderStatus.Paid
+                && !db.OutgoingEmails.Any(e => e.OrderId == o.Id)
+                && (o.ProviderPaymentId == null || !o.ProviderPaymentId.StartsWith(DemoSalesSeeder.PaymentIdPrefix)))
             .Select(o => o.Id)
             .ToListAsync(ct);
         foreach (var orderId in unemailed)

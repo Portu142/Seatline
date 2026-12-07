@@ -1,0 +1,374 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Npgsql;
+using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
+using Seatline.Api.Data;
+using Seatline.Api.Payments;
+using Seatline.Api.Reservations;
+using Seatline.Api.Tests.Infrastructure;
+using Seatline.Api.Tickets;
+
+namespace Seatline.Api.Tests;
+
+/// <summary>
+/// Each test runs against a brand-new database (a host of its own on the shared Testcontainers server, so the demo
+/// accounts exist and nothing else does) with a fake clock in 2041 and the demo week the catalog seeder creates.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLifetime
+{
+    private const int HallSeats = HallLayout.Rows * HallLayout.SeatsPerRow;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly ScreeningOptions Options = new();
+    private static readonly TimeZoneInfo Madrid = TimeZoneInfo.FindSystemTimeZoneById(Options.TimeZone);
+
+    /// <summary>Wednesday 12 June 2041, 12:00 in Madrid: the window holds a past and an upcoming weekend.</summary>
+    private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2041-06-12T10:00:00Z");
+
+    private readonly string _database = $"sales_{Guid.NewGuid():N}";
+    private readonly FakeTimeProvider _clock = new(Now);
+    private WebApplicationFactory<Program> _host = null!;
+    private AsyncServiceScope _scope;
+    private AppDbContext _db = null!;
+    private UserManager<AppUser> _users = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        var admin = new NpgsqlConnectionStringBuilder(factory.ConnectionString) { Pooling = false };
+        await using (var connection = new NpgsqlConnection(admin.ConnectionString))
+        {
+            await connection.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand($"CREATE DATABASE \"{_database}\"", connection);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        var fresh = new NpgsqlConnectionStringBuilder(factory.ConnectionString) { Database = _database };
+        _host = factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("ConnectionStrings:Default", fresh.ConnectionString));
+        _scope = _host.Services.CreateAsyncScope(); // starts the host: migrations and demo accounts
+        _db = _scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        _users = _scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+
+        await DemoCatalogSeeder.SeedAsync(_db, _clock, Options, Ct);
+        _db.ChangeTracker.Clear();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _scope.DisposeAsync();
+        await _host.DisposeAsync();
+    }
+
+    private Task<int> SeedAsync() => DemoSalesSeeder.SeedAsync(_db, _users, _clock, Options, Ct);
+
+    private Task<List<Screening>> ScreeningsAsync() =>
+        _db.Screenings.AsNoTracking().OrderBy(s => s.StartsAt).ToListAsync(Ct);
+
+    private async Task<Dictionary<Guid, int>> SoldPerScreeningAsync() =>
+        await _db.SeatReservations.AsNoTracking()
+            .Where(r => r.Status == ReservationStatus.Sold)
+            .GroupBy(r => r.ScreeningId)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.Key, g => g.Count, Ct);
+
+    private async Task<Guid> UserIdAsync(string email) => (await _users.FindByEmailAsync(email))!.Id;
+
+    private async Task<Guid> NewCustomerAsync()
+    {
+        var email = $"real-{Guid.NewGuid():N}@test.seatline.dev";
+        var user = new AppUser { UserName = email, Email = email, DisplayName = "Real customer", CreatedAt = Now };
+        Assert.True((await _users.CreateAsync(user, SeatlineApiFactory.DemoPassword)).Succeeded);
+        return user.Id;
+    }
+
+    [Fact]
+    public async Task Fills_each_seeded_screening_within_its_target()
+    {
+        var filled = await SeedAsync();
+
+        var screenings = await ScreeningsAsync();
+        Assert.NotEmpty(screenings);
+        Assert.Equal(screenings.Count, filled);
+        var sold = await SoldPerScreeningAsync();
+        foreach (var screening in screenings)
+        {
+            var count = sold.GetValueOrDefault(screening.Id);
+            var target = (int)Math.Round(DemoSalesSeeder.TargetFill(screening.Id, screening.StartsAt, Madrid) * HallSeats);
+            Assert.InRange(count, (int)(0.15 * HallSeats), (int)(0.85 * HallSeats));
+            Assert.InRange(count, target - 4, target + 4);
+        }
+
+        // Realistic groups, mostly in the middle rows.
+        var orders = await _db.Orders.AsNoTracking().Include(o => o.Seats).ToListAsync(Ct);
+        Assert.All(orders, o => Assert.InRange(o.Seats.Count, 1, 4));
+        var seats = orders.SelectMany(o => o.Seats).ToList();
+        Assert.True(seats.Count(s => s.Row[0] is >= 'D' and <= 'H') > seats.Count / 2);
+    }
+
+    [Fact]
+    public async Task Evening_and_weekend_targets_are_higher()
+    {
+        var screenings = await ScreeningsAsync();
+        var targets = screenings.Select(s =>
+        {
+            var local = TimeZoneInfo.ConvertTime(s.StartsAt, Madrid);
+            return (local, Target: DemoSalesSeeder.TargetFill(s.Id, s.StartsAt, Madrid));
+        }).ToList();
+
+        var busy = targets
+            .Where(t => t.local.Hour >= 21
+                || t.local.DayOfWeek is DayOfWeek.Friday or DayOfWeek.Saturday or DayOfWeek.Sunday)
+            .Select(t => t.Target)
+            .ToList();
+        var quiet = targets
+            .Where(t => t.local.Hour == 16
+                && t.local.DayOfWeek is not (DayOfWeek.Friday or DayOfWeek.Saturday or DayOfWeek.Sunday))
+            .Select(t => t.Target)
+            .ToList();
+        Assert.NotEmpty(busy);
+        Assert.NotEmpty(quiet);
+        Assert.True(busy.Average() > quiet.Average(), $"busy {busy.Average():P0} vs quiet {quiet.Average():P0}");
+
+        // Deterministic per screening and always within 15-85 %.
+        foreach (var (s, t) in screenings.Zip(targets))
+        {
+            Assert.Equal(t.Target, DemoSalesSeeder.TargetFill(s.Id, s.StartsAt, Madrid));
+        }
+
+        for (var i = 0; i < 500; i++)
+        {
+            var start = Now.AddMinutes(37 * i);
+            Assert.InRange(DemoSalesSeeder.TargetFill(Guid.NewGuid(), start, Madrid), 0.15, 0.85);
+        }
+    }
+
+    [Fact]
+    public async Task Seeding_twice_changes_nothing()
+    {
+        Assert.True(await SeedAsync() > 0);
+        var before = await CountsAsync();
+
+        Assert.Equal(0, await SeedAsync());
+
+        Assert.Equal(before, await CountsAsync());
+    }
+
+    private async Task<(int Orders, int OrderSeats, int Reservations, int Tickets, int Users)> CountsAsync() => (
+        await _db.Orders.CountAsync(Ct),
+        await _db.OrderSeats.CountAsync(Ct),
+        await _db.SeatReservations.CountAsync(Ct),
+        await _db.Tickets.CountAsync(Ct),
+        await _db.Users.CountAsync(Ct));
+
+    [Fact]
+    public async Task Skips_screenings_with_real_orders_or_live_holds()
+    {
+        var upcoming = (await ScreeningsAsync()).Where(s => s.StartsAt > Now).ToList();
+        var held = upcoming[0];
+        var ordered = upcoming[1];
+        var customer = await NewCustomerAsync();
+        var seat = HallLayout.SeatId("F", 10);
+        _db.SeatReservations.Add(new SeatReservation
+        {
+            Id = Guid.NewGuid(),
+            ScreeningId = held.Id,
+            SeatId = seat,
+            UserId = customer,
+            HoldId = Guid.NewGuid(),
+            Status = ReservationStatus.Held,
+            ExpiresAt = Now.AddMinutes(10),
+            CreatedAt = Now,
+        });
+        _db.Orders.Add(new Order
+        {
+            Id = Guid.NewGuid(),
+            UserId = customer,
+            ScreeningId = ordered.Id,
+            HoldId = Guid.NewGuid(),
+            Amount = ordered.Price,
+            Status = OrderStatus.Pending,
+            Provider = PaymentProviders.Simulated,
+            CreatedAt = Now,
+            Seats = [new OrderSeat { SeatId = seat, Row = "F", Number = 10 }],
+        });
+        await _db.SaveChangesAsync(Ct);
+        _db.ChangeTracker.Clear();
+
+        var filled = await SeedAsync();
+
+        Assert.Equal((await ScreeningsAsync()).Count - 2, filled);
+        Assert.Equal(1, await _db.SeatReservations.CountAsync(r => r.ScreeningId == held.Id, Ct));
+        Assert.Equal(0, await _db.Orders.CountAsync(o => o.ScreeningId == held.Id, Ct));
+        Assert.Equal(1, await _db.Orders.CountAsync(o => o.ScreeningId == ordered.Id, Ct));
+        Assert.Equal(0, await _db.SeatReservations.CountAsync(r => r.ScreeningId == ordered.Id, Ct));
+        Assert.Equal(0, await _db.Tickets.CountAsync(t => t.ScreeningId == held.Id || t.ScreeningId == ordered.Id, Ct));
+    }
+
+    [Fact]
+    public async Task Seeded_rows_match_a_real_purchase()
+    {
+        await SeedAsync();
+
+        var orders = await _db.Orders.AsNoTracking().Include(o => o.Seats).ToListAsync(Ct);
+        var reservations = (await _db.SeatReservations.AsNoTracking().ToListAsync(Ct)).ToLookup(r => r.HoldId);
+        var tickets = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToLookup(t => t.OrderId);
+        var prices = await _db.Screenings.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Price, Ct);
+        var codes = _host.Services.GetRequiredService<TicketCodes>();
+        Assert.NotEmpty(orders);
+
+        foreach (var order in orders)
+        {
+            Assert.Equal(OrderStatus.Paid, order.Status);
+            Assert.Equal(PaymentProviders.Simulated, order.Provider);
+            Assert.NotNull(order.PaidAt);
+            Assert.True(order.CreatedAt <= order.PaidAt);
+            Assert.True(order.PaidAt <= Now);
+            Assert.StartsWith("sim_", order.ProviderPaymentId);
+            Assert.Equal(order.Seats.Count * prices[order.ScreeningId], order.Amount);
+            Assert.Contains(order.Language, new[] { OrderLanguages.English, OrderLanguages.Spanish });
+
+            var held = reservations[order.HoldId].ToList();
+            Assert.Equal(order.Seats.Count, held.Count);
+            var issued = tickets[order.Id].ToList();
+            Assert.Equal(order.Seats.Count, issued.Count);
+            foreach (var seat in order.Seats)
+            {
+                Assert.Equal(HallLayout.SeatId(seat.Row, seat.Number), seat.SeatId);
+
+                var reservation = Assert.Single(held, r => r.SeatId == seat.SeatId);
+                Assert.Equal(ReservationStatus.Sold, reservation.Status);
+                Assert.Null(reservation.ExpiresAt);
+                Assert.Equal(order.UserId, reservation.UserId);
+                Assert.Equal(order.ScreeningId, reservation.ScreeningId);
+
+                var ticket = Assert.Single(issued, t => t.SeatId == seat.SeatId);
+                Assert.Contains(ticket.Status, new[] { TicketStatus.Valid, TicketStatus.Used });
+                Assert.Equal(order.ScreeningId, ticket.ScreeningId);
+                Assert.Equal((seat.Row, seat.Number), (ticket.Row, ticket.Number));
+                Assert.True(codes.TryVerify(codes.Create(ticket.Id), out var verified));
+                Assert.Equal(ticket.Id, verified);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Buyers_are_hidden_audience_accounts_or_the_demo_customer()
+    {
+        await SeedAsync();
+
+        var audience = new List<Guid>();
+        for (var n = 1; n <= DemoSalesSeeder.AudienceCount; n++)
+        {
+            var user = await _users.FindByEmailAsync(DemoSalesSeeder.AudienceEmail(n));
+            Assert.NotNull(user);
+            Assert.EndsWith("@seatline.invalid", user.Email);
+            Assert.True(await _users.IsInRoleAsync(user, Roles.Customer));
+            Assert.False(await _users.CheckPasswordAsync(user, SeatlineApiFactory.DemoPassword));
+            audience.Add(user.Id);
+        }
+
+        Assert.Equal(12, DemoSalesSeeder.AudienceCount);
+        Assert.Equal("audience-3@seatline.invalid", DemoSalesSeeder.AudienceEmail(3));
+        var customer = await UserIdAsync("customer@seatline.dev");
+        var buyers = await _db.Orders.Select(o => o.UserId).Distinct().ToListAsync(Ct);
+        Assert.All(buyers, b => Assert.True(audience.Contains(b) || b == customer));
+        Assert.True(buyers.Count > DemoSalesSeeder.AudienceCount / 2);
+    }
+
+    [Fact]
+    public async Task Past_screenings_have_mostly_used_tickets()
+    {
+        await SeedAsync();
+
+        var validator = await UserIdAsync("validator@seatline.dev");
+        var screenings = await ScreeningsAsync();
+        var tickets = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToLookup(t => t.ScreeningId);
+        var past = screenings.Where(s => s.StartsAt < Now).ToList();
+        Assert.NotEmpty(past);
+
+        foreach (var screening in past)
+        {
+            var all = tickets[screening.Id].ToList();
+            var used = all.Where(t => t.Status == TicketStatus.Used).ToList();
+            Assert.True(used.Count >= 0.7 * all.Count, $"{used.Count} of {all.Count} used");
+            Assert.All(used, t =>
+            {
+                Assert.InRange(t.UsedAt!.Value, screening.StartsAt.AddMinutes(-45), screening.StartsAt.AddMinutes(15));
+                Assert.Equal(validator, t.UsedByUserId);
+            });
+        }
+
+        // A few never showed up.
+        Assert.Contains(past.SelectMany(s => tickets[s.Id]), t => t.Status == TicketStatus.Valid);
+
+        // Nobody is inside a screening that has not started.
+        Assert.All(
+            screenings.Where(s => s.StartsAt > Now).SelectMany(s => tickets[s.Id]),
+            t => Assert.Equal(TicketStatus.Valid, t.Status));
+    }
+
+    [Fact]
+    public async Task Never_enqueues_ticket_emails()
+    {
+        var before = await _db.OutgoingEmails.CountAsync(Ct);
+
+        await SeedAsync();
+
+        Assert.Equal(before, await _db.OutgoingEmails.CountAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Ticket_backfill_leaves_seeded_orders_alone()
+    {
+        await SeedAsync();
+
+        // The backfill runs on every start before the seeders: it must not give seeded orders an email row.
+        var backfill = _scope.ServiceProvider.GetRequiredService<TicketBackfill>();
+        var result = await backfill.RunAsync(Ct);
+
+        Assert.Equal(new BackfillResult(0, 0), result);
+        Assert.Equal(0, await _db.OutgoingEmails.CountAsync(Ct));
+    }
+
+    [Fact]
+    public async Task Customer_gets_one_upcoming_and_one_past_order()
+    {
+        await SeedAsync();
+        await SeedAsync();
+
+        var customer = await UserIdAsync("customer@seatline.dev");
+        var orders = await _db.Orders.AsNoTracking()
+            .Where(o => o.UserId == customer)
+            .Join(_db.Screenings, o => o.ScreeningId, s => s.Id, (o, s) => new { o.Id, s.StartsAt })
+            .ToListAsync(Ct);
+        Assert.Equal(2, orders.Count);
+        var upcoming = Assert.Single(orders, o => o.StartsAt > Now);
+        var past = Assert.Single(orders, o => o.StartsAt < Now);
+
+        var upcomingTickets = await _db.Tickets.Where(t => t.OrderId == upcoming.Id).ToListAsync(Ct);
+        Assert.NotEmpty(upcomingTickets);
+        Assert.All(upcomingTickets, t => Assert.Equal(TicketStatus.Valid, t.Status));
+        var pastTickets = await _db.Tickets.Where(t => t.OrderId == past.Id).ToListAsync(Ct);
+        Assert.NotEmpty(pastTickets);
+        Assert.All(pastTickets, t => Assert.Equal(TicketStatus.Used, t.Status));
+    }
+
+    [Fact]
+    public async Task Upcoming_screenings_keep_free_seats()
+    {
+        await SeedAsync();
+
+        var sold = await SoldPerScreeningAsync();
+        foreach (var screening in (await ScreeningsAsync()).Where(s => s.StartsAt > Now))
+        {
+            Assert.True(HallSeats - sold.GetValueOrDefault(screening.Id) >= 30);
+        }
+    }
+}

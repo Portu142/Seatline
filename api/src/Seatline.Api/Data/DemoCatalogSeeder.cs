@@ -184,7 +184,7 @@ public static class DemoCatalogSeeder
         return new DemoCatalogResult(moviesCreated, screeningsCreated);
     }
 
-    private static DateTimeOffset ToUtc(DateOnly day, TimeSpan timeOfDay, TimeZoneInfo zone)
+    internal static DateTimeOffset ToUtc(DateOnly day, TimeSpan timeOfDay, TimeZoneInfo zone)
     {
         var local = DateTime.SpecifyKind(day.ToDateTime(TimeOnly.FromTimeSpan(timeOfDay)), DateTimeKind.Unspecified);
         return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, zone), TimeSpan.Zero);
