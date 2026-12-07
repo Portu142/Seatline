@@ -3,9 +3,11 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { PosterPlaceholder } from '../components/PosterPlaceholder'
 import { t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { catalogApi, queryKeys, type Movie } from '../lib/catalog'
 import { formatDay, formatTime, localDate, nextDays } from '../lib/dates'
 import { purchaseApi, type PublicScreening } from '../lib/purchase'
+import { ratingLabel, ratingLongLabel } from '../lib/ratings'
 
 interface BillboardEntry {
   movieId: string
@@ -84,9 +86,12 @@ export function HomePage() {
           </p>
         )}
         {screenings.isError && (
-          <p role="alert" className="mt-6 alert">
-            {t.billboard.loadError(screenings.error.message)}
-          </p>
+          <LoadError
+            className="mt-6 alert"
+            message={t.billboard.loadError}
+            error={screenings.error}
+            onRetry={() => void screenings.refetch()}
+          />
         )}
         {screenings.data && entries.length === 0 && <p className="mt-6 text-ink-soft">{t.billboard.empty}</p>}
         {entries.length > 0 && (
@@ -114,10 +119,10 @@ export function HomePage() {
                       <span>{t.billboard.minutes(entry.movie.durationMinutes)}</span>
                       <span
                         className="rounded-sm border border-ink-soft px-1.5 py-px text-xs font-semibold"
-                        title={t.billboard.ageRatingLabel(entry.movie.ageRating)}
+                        title={ratingLongLabel(entry.movie.ageRating)}
                       >
-                        <span aria-hidden="true">{t.billboard.ageRating(entry.movie.ageRating)}</span>
-                        <span className="sr-only">{t.billboard.ageRatingLabel(entry.movie.ageRating)}</span>
+                        <span aria-hidden="true">{ratingLabel(entry.movie.ageRating)}</span>
+                        <span className="sr-only">{ratingLongLabel(entry.movie.ageRating)}</span>
                       </span>
                     </p>
                   )}

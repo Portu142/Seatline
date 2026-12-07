@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Dialog } from './Dialog'
 import { PdfDownloadButton } from './PdfDownloadButton'
 import { t } from '../i18n'
+import { LoadError } from './LoadError'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
 import { EMAIL_PREPARING_LIMIT_MS, preparingPollInterval, ticketsApi } from '../lib/tickets'
@@ -58,9 +59,12 @@ function EmailBody({ orderId }: { orderId: string }) {
         {gaveUp ? t.emailViewer.notAvailableYet : t.emailViewer.preparing}
       </p>
     ) : (
-      <p role="alert" className="alert">
-        {t.emailViewer.loadError(email.error.message)}
-      </p>
+      <LoadError
+        className="alert"
+        message={t.emailViewer.loadError}
+        error={email.error}
+        onRetry={() => void email.refetch()}
+      />
     )
   }
 

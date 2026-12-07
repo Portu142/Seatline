@@ -6,6 +6,7 @@ import { PdfDownloadButton } from '../components/PdfDownloadButton'
 import { QrDialog } from '../components/QrDialog'
 import { TicketRow } from '../components/TicketRow'
 import { locale, t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type Order } from '../lib/purchase'
@@ -83,9 +84,12 @@ function OrderView({ id }: { id: string }) {
   }
   if (order.isError) {
     return (
-      <p role="alert" className="alert my-12">
-        {t.order.loadError(order.error.message)}
-      </p>
+      <LoadError
+        className="alert my-12"
+        message={t.order.loadError}
+        error={order.error}
+        onRetry={() => void order.refetch()}
+      />
     )
   }
 
@@ -180,9 +184,12 @@ function OrderTickets({ orderId }: { orderId: string }) {
           {t.order.ticketsLoading}
         </p>
       ) : tickets.isError ? (
-        <p role="alert" className="alert mt-3">
-          {t.order.ticketsError(tickets.error.message)}
-        </p>
+        <LoadError
+          className="alert mt-3"
+          message={t.order.ticketsError}
+          error={tickets.error}
+          onRetry={() => void tickets.refetch()}
+        />
       ) : (
         mine &&
         mine.length > 0 && (

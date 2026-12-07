@@ -1,0 +1,44 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { t } from '../i18n'
+import { ApiError } from './api'
+import { humanError } from './errors'
+
+beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+test('a failed fetch reads as being offline, never as the browser message', () => {
+  const message = humanError(new TypeError('Failed to fetch'))
+  expect(message).toBe(t.errors.offline)
+  expect(message).not.toContain('Failed to fetch')
+})
+
+test('429 asks the user to slow down', () => {
+  expect(humanError(new ApiError(429, 'whatever'))).toBe(t.errors.tooMany)
+})
+
+test('5xx is a server problem', () => {
+  expect(humanError(new ApiError(500, 'Internal Server Error'))).toBe(t.errors.server)
+  expect(humanError(new ApiError(503, 'Service Unavailable'))).toBe(t.errors.server)
+})
+
+test('a 4xx with a known API title is translated', () => {
+  expect(humanError(new ApiError(404, 'Screening not found.'))).toBe(t.errors.notFound)
+  expect(humanError(new ApiError(409, 'Screening is not on sale.'))).toBe(t.errors.notOnSale)
+})
+
+test('any other error is generic and hides the raw message', () => {
+  expect(humanError(new ApiError(400, 'Some internal detail'))).toBe(t.errors.generic)
+  expect(humanError(new Error('boom'))).toBe(t.errors.generic)
+  expect(humanError('nope')).toBe(t.errors.generic)
+})
+
+test('the original error is logged', () => {
+  const error = new TypeError('Failed to fetch')
+  humanError(error)
+  expect(console.error).toHaveBeenCalledWith(error)
+})

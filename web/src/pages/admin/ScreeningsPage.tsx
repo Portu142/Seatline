@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { locale, t } from '../../i18n'
+import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys, type AdminScreening } from '../../lib/catalog'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
@@ -87,9 +88,7 @@ export function ScreeningsPage() {
         </p>
       )}
       {screenings.isError && (
-        <p role="alert" className="mt-6 text-alert">
-          {screenings.error.message}
-        </p>
+        <LoadError className="mt-6 text-alert" error={screenings.error} onRetry={() => void screenings.refetch()} />
       )}
       {screenings.data && screenings.data.length === 0 && (
         <p className="mt-6 text-ink-soft">{t.screenings.empty(formatDay(date))}</p>

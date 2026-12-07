@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { authApi } from '../lib/api'
 
 export function AccountPage() {
@@ -16,9 +17,12 @@ export function AccountPage() {
         </p>
       )}
       {me.isError && (
-        <p role="alert" className="mt-6 text-alert">
-          {t.account.loadError(me.error.message)}
-        </p>
+        <LoadError
+          className="mt-6 text-alert"
+          message={t.account.loadError}
+          error={me.error}
+          onRetry={() => void me.refetch()}
+        />
       )}
 
       {me.data && (

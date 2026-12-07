@@ -5,6 +5,7 @@ import { PdfDownloadButton } from '../components/PdfDownloadButton'
 import { QrDialog } from '../components/QrDialog'
 import { TicketRow } from '../components/TicketRow'
 import { t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { groupByScreening, ticketsApi, type Ticket, type TicketGroup } from '../lib/tickets'
@@ -26,9 +27,12 @@ export function TicketsPage() {
         </p>
       )}
       {tickets.isError && (
-        <p role="alert" className="alert mt-6">
-          {t.tickets.loadError(tickets.error.message)}
-        </p>
+        <LoadError
+          className="alert mt-6"
+          message={t.tickets.loadError}
+          error={tickets.error}
+          onRetry={() => void tickets.refetch()}
+        />
       )}
 
       {grouped && grouped.upcoming.length === 0 && grouped.past.length === 0 && (

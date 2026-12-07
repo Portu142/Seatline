@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
+import { ratingLabel } from '../../lib/ratings'
 import {
   AGE_RATINGS,
   catalogApi,
@@ -130,7 +131,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
           >
             {AGE_RATINGS.map((rating) => (
               <option key={rating} value={rating}>
-                {rating}
+                {ratingLabel(rating)}
               </option>
             ))}
           </select>

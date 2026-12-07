@@ -4,6 +4,7 @@ import { useId, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { t } from '../../i18n'
+import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys } from '../../lib/catalog'
 import { formatTime, localToUtcIso, nextDays } from '../../lib/dates'
@@ -111,10 +112,13 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
       </p>
     )
   }
-  if (movies.isError || auditoriums.isError || !auditorium) {
+  if (movies.isError || auditoriums.isError) {
+    return <LoadError className="text-alert" error={movies.error ?? auditoriums.error} />
+  }
+  if (!auditorium) {
     return (
       <p role="alert" className="text-alert">
-        {movies.error?.message ?? auditoriums.error?.message ?? t.screeningForm.noAuditorium}
+        {t.screeningForm.noAuditorium}
       </p>
     )
   }

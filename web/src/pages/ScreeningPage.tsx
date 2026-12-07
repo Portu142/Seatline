@@ -5,9 +5,10 @@ import { useAuth } from '../auth/useAuth'
 import { HoldPanel } from '../components/HoldPanel'
 import { SeatLegend, SeatMap } from '../components/SeatMap'
 import { language, locale, t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
-import { remainingSeconds } from '../lib/countdown'
+import { remainingSeconds, serverOffsetMs } from '../lib/countdown'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type MyHold, type SeatMap as SeatMapData, type SeatMapSeat } from '../lib/purchase'
 import {
@@ -166,8 +167,10 @@ function Screening({ id }: { id: string }) {
     },
   )
 
+  // How far the server clock is ahead of this device's, learnt when the hold was created (0 for a hold found on load).
+  const [serverOffset, setServerOffset] = useState(0)
   const now = useNow(hold !== null)
-  const remaining = hold && now > 0 ? remainingSeconds(hold.expiresAt, now) : null
+  const remaining = hold && now > 0 ? remainingSeconds(hold.expiresAt, now, serverOffset) : null
 
   // The countdown reached zero: the hold is over for us even before the sweeper frees the seats.
   const expiredHoldId = remaining === 0 ? hold?.holdId : undefined
@@ -192,6 +195,7 @@ function Screening({ id }: { id: string }) {
         pendingPaymentUrl: null,
       }
       queryClient.setQueryData<MyHold | null>(queryKeys.myHold(id), next)
+      setServerOffset(serverOffsetMs(created.serverNow, Date.now()))
       setTrackedHoldId(created.holdId)
       setSelected(created.seats.map((seat) => seat.id))
     },
@@ -245,9 +249,21 @@ function Screening({ id }: { id: string }) {
     const notFound = loadError instanceof ApiError && loadError.status === 404
     return (
       <div className="py-12">
-        <p role="alert" className="alert">
-          {notFound ? t.screening.notFound : t.screening.loadError(loadError?.message ?? '')}
-        </p>
+        {notFound ? (
+          <p role="alert" className="alert">
+            {t.screening.notFound}
+          </p>
+        ) : (
+          <LoadError
+            className="alert"
+            message={t.screening.loadError}
+            error={loadError}
+            onRetry={() => {
+              void screening.refetch()
+              void seatMap.refetch()
+            }}
+          />
+        )}
         <Link to="/" className="mt-6 inline-block text-sm font-medium underline underline-offset-4">
           {t.screening.back}
         </Link>

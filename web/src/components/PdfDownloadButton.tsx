@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { t } from '../i18n'
+import { humanError } from '../lib/errors'
 import { downloadBlob, ticketsApi, ticketsPdfName } from '../lib/tickets'
 
 interface PdfDownloadButtonProps {
@@ -20,7 +21,7 @@ export function PdfDownloadButton({ orderId, children, className = 'btn-secondar
     try {
       downloadBlob(await ticketsApi.orderPdf(orderId), ticketsPdfName(orderId))
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(humanError(e))
     } finally {
       setBusy(false)
     }
@@ -33,7 +34,7 @@ export function PdfDownloadButton({ orderId, children, className = 'btn-secondar
       </button>
       {error && (
         <p role="alert" className="alert mt-2">
-          {t.tickets.pdfError(error)}
+          {t.tickets.pdfError} {error}
         </p>
       )}
     </div>

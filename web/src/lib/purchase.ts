@@ -31,6 +31,8 @@ export interface Hold {
   screeningId: string
   seats: SeatRef[]
   expiresAt: string
+  /** The server's clock when it created the hold; lets the countdown ignore a wrong device clock. */
+  serverNow: string
 }
 
 export interface MyHold {

@@ -233,7 +233,7 @@ public sealed class SeatReservationService(
         }
 
         await NotifyAsync(screeningId, changes);
-        return new HoldResult.Success(new HoldDto(holdId, screeningId, seats, expiresAt), replacedHoldIds);
+        return new HoldResult.Success(new HoldDto(holdId, screeningId, seats, expiresAt, clock.GetUtcNow()), replacedHoldIds);
     }
 
     /// <summary>Releases one of the user's holds. False when it does not exist or belongs to someone else.</summary>

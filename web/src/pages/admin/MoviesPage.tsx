@@ -3,7 +3,9 @@ import { useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { PosterPlaceholder } from '../../components/PosterPlaceholder'
 import { t } from '../../i18n'
+import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
+import { ratingLabel } from '../../lib/ratings'
 import { catalogApi, queryKeys, type Movie } from '../../lib/catalog'
 import { MovieForm } from './MovieForm'
 
@@ -60,9 +62,7 @@ export function MoviesPage() {
         </p>
       )}
       {movies.isError && (
-        <p role="alert" className="mt-6 text-alert">
-          {movies.error.message}
-        </p>
+        <LoadError className="mt-6 text-alert" error={movies.error} onRetry={() => void movies.refetch()} />
       )}
       {movies.data && movies.data.length === 0 && <p className="mt-6 text-ink-soft">{t.movies.empty}</p>}
       {movies.data && movies.data.length > 0 && (
@@ -100,7 +100,7 @@ export function MoviesPage() {
                   </td>
                   <td className="py-2 pr-3 font-medium text-ink">{movie.title}</td>
                   <td className="py-2 pr-3">{t.movies.minutes(movie.durationMinutes)}</td>
-                  <td className="py-2 pr-3">{movie.ageRating}</td>
+                  <td className="py-2 pr-3">{ratingLabel(movie.ageRating)}</td>
                   <td className="py-2 text-right whitespace-nowrap">
                     <button
                       type="button"
