@@ -71,6 +71,9 @@ const isHttpsUrl = (value: string) => {
   }
 }
 
+/** A poster bundled with the web app (`web/public/posters`), as the API accepts it. */
+const bundledPoster = /^\/posters\/[a-z0-9-]+\.svg$/
+
 /** Mirrors the API's movie rules. `posterUrl` is an empty string when left blank in a form. */
 const movieErrors = t.movieForm.errors
 
@@ -86,7 +89,8 @@ export const movieSchema = z.object({
   posterUrl: z
     .string()
     .trim()
-    .refine((value) => value === '' || isHttpsUrl(value), movieErrors.posterUrl),
+    .max(500, movieErrors.posterTooLong)
+    .refine((value) => value === '' || bundledPoster.test(value) || isHttpsUrl(value), movieErrors.posterUrl),
 })
 
 export type MovieFormValues = z.infer<typeof movieSchema>

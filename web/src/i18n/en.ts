@@ -318,7 +318,8 @@ export const en = {
       durationTooShort: 'Duration must be at least 1 minute',
       durationTooLong: 'Duration must be 400 minutes or fewer',
       ratingMissing: 'Choose an age rating',
-      posterUrl: 'Poster must be an absolute https:// URL',
+      posterUrl: 'Poster must be an https:// URL or a /posters/<name>.svg path',
+      posterTooLong: 'Poster must be 500 characters or fewer',
     },
   },
   occupancy: {

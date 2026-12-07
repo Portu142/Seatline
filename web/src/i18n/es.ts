@@ -323,7 +323,8 @@ export const es: Messages = {
       durationTooShort: 'La duración tiene que ser de al menos 1 minuto',
       durationTooLong: 'La duración no puede pasar de 400 minutos',
       ratingMissing: 'Elige una calificación por edad',
-      posterUrl: 'El cartel tiene que ser una URL completa que empiece por https://',
+      posterUrl: 'El cartel tiene que ser una URL que empiece por https:// o una ruta /posters/<nombre>.svg',
+      posterTooLong: 'El cartel no puede pasar de 500 caracteres',
     },
   },
   occupancy: {
