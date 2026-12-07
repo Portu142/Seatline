@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
+import { BillboardSkeleton } from '../components/BillboardSkeleton'
 import { Poster } from '../components/Poster'
+import { RatingBadge } from '../components/RatingBadge'
 import { t } from '../i18n'
 import { LoadError } from '../components/LoadError'
 import { catalogApi, queryKeys, type Movie } from '../lib/catalog'
 import { formatDay, formatTime, localDate, nextDays } from '../lib/dates'
 import { purchaseApi, type PublicScreening } from '../lib/purchase'
-import { ratingLabel, ratingLongLabel } from '../lib/ratings'
 
 /** Billboard rows whose poster is likely on screen at first paint, so it is not lazy-loaded. */
 const EAGER_POSTERS = 2
@@ -83,11 +84,8 @@ export function HomePage() {
           ))}
         </div>
 
-        {screenings.isPending && (
-          <p role="status" className="mt-6 text-ink-soft">
-            {t.billboard.loading}
-          </p>
-        )}
+        {/* The rows need the film details too, so the skeleton holds until both have arrived (or failed). */}
+        {screenings.isPending || (screenings.data && movies.isPending) ? <BillboardSkeleton /> : null}
         {screenings.isError && (
           <LoadError
             className="mt-6 alert"
@@ -96,8 +94,10 @@ export function HomePage() {
             onRetry={() => void screenings.refetch()}
           />
         )}
-        {screenings.data && entries.length === 0 && <p className="mt-6 text-ink-soft">{t.billboard.empty}</p>}
-        {entries.length > 0 && (
+        {screenings.data && !movies.isPending && entries.length === 0 && (
+          <p className="mt-6 text-ink-soft">{t.billboard.empty}</p>
+        )}
+        {entries.length > 0 && !movies.isPending && (
           <ul aria-label={t.billboard.caption(formatDay(day))} className="mt-4 border-t border-rule">
             {entries.map((entry, i) => (
               <li
@@ -117,13 +117,12 @@ export function HomePage() {
                   {entry.movie && (
                     <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-soft">
                       <span>{t.billboard.minutes(entry.movie.durationMinutes)}</span>
-                      <span
-                        className="rounded-sm border border-ink-soft px-1.5 py-px text-xs font-semibold"
-                        title={ratingLongLabel(entry.movie.ageRating)}
-                      >
-                        <span aria-hidden="true">{ratingLabel(entry.movie.ageRating)}</span>
-                        <span className="sr-only">{ratingLongLabel(entry.movie.ageRating)}</span>
-                      </span>
+                      <RatingBadge rating={entry.movie.ageRating} />
+                    </p>
+                  )}
+                  {entry.movie?.synopsis && (
+                    <p className="mt-2 line-clamp-2 max-w-prose text-sm text-ink-soft md:line-clamp-3">
+                      {entry.movie.synopsis}
                     </p>
                   )}
                   <ul aria-label={t.billboard.times(entry.title)} className="mt-4 flex flex-wrap gap-2">

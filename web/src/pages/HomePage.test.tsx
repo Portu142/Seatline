@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { queryKeys, type Movie } from '../lib/catalog'
+import type { PublicScreening } from '../lib/purchase'
+import { HomePage } from './HomePage'
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+const movie: Movie = {
+  id: 'm1',
+  title: 'The Glass Orchard',
+  synopsis: 'A caretaker keeps a greenhouse of glass trees alive through one long winter.',
+  durationMinutes: 104,
+  ageRating: '12',
+  posterUrl: '/posters/glass-orchard.svg',
+}
+
+function screeningToday(): PublicScreening {
+  const start = new Date()
+  start.setHours(12, 0, 0, 0)
+  return {
+    id: 's1',
+    movieId: movie.id,
+    movieTitle: movie.title,
+    auditoriumId: 'a1',
+    startsAt: start.toISOString(),
+    endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString(),
+    price: 9,
+    status: 'Scheduled',
+  }
+}
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+function renderHome(seed: { screenings?: PublicScreening[]; movies?: Movie[] }) {
+  // Seeded data never goes stale, so the page reads it from the cache without calling the API.
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
+  if (seed.screenings) client.setQueryData(queryKeys.screenings, seed.screenings)
+  if (seed.movies) client.setQueryData(queryKeys.movies, seed.movies)
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  )
+}
+
+describe('HomePage billboard', () => {
+  test('shows the synopsis, the rating label and the duration of each film', () => {
+    renderHome({ screenings: [screeningToday()], movies: [movie] })
+
+    expect(container.textContent).toContain(movie.synopsis)
+    expect(container.textContent).toContain('12+')
+    expect(container.textContent).toContain('104 min')
+  })
+
+  test('clamps the synopsis to two lines on mobile and three from md', () => {
+    renderHome({ screenings: [screeningToday()], movies: [movie] })
+
+    const synopsis = [...container.querySelectorAll('p')].find((p) => p.textContent === movie.synopsis)
+    expect(synopsis?.className).toContain('line-clamp-2')
+    expect(synopsis?.className).toContain('md:line-clamp-3')
+  })
+
+  test('reserves the rows with a skeleton while the billboard loads', () => {
+    renderHome({})
+
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('Loading the billboard')
+    expect(container.querySelectorAll('[data-skeleton-row]').length).toBeGreaterThan(0)
+    expect(container.querySelector('img')).toBeNull()
+  })
+})
