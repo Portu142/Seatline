@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
+import { ScreeningPage } from './pages/ScreeningPage'
 import { RequireAuth } from './auth/RequireAuth'
 import { Layout } from './components/Layout'
 import { AccountPage } from './pages/AccountPage'
@@ -8,16 +9,19 @@ import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { OrderPage } from './pages/OrderPage'
 import { SimulatedPaymentPage } from './pages/SimulatedPaymentPage'
-import { AdminLayout } from './pages/admin/AdminLayout'
-import { MoviesPage } from './pages/admin/MoviesPage'
-import { OccupancyPage } from './pages/admin/OccupancyPage'
-import { SalesPage } from './pages/admin/SalesPage'
-import { ScreeningsPage } from './pages/admin/ScreeningsPage'
 
-// The screening page carries the SignalR client; loading it on demand keeps the first page light.
-const ScreeningPage = lazy(() => import('./pages/ScreeningPage').then((module) => ({ default: module.ScreeningPage })))
 // The door page carries the SignalR client and, once the camera starts, a QR reader.
 const DoorPage = lazy(() => import('./pages/DoorPage').then((module) => ({ default: module.DoorPage })))
+// The admin console is for one role: its pages stay out of the bundle everyone downloads.
+const AdminLayout = lazy(() => import('./pages/admin/AdminLayout').then((module) => ({ default: module.AdminLayout })))
+const MoviesPage = lazy(() => import('./pages/admin/MoviesPage').then((module) => ({ default: module.MoviesPage })))
+const ScreeningsPage = lazy(() =>
+  import('./pages/admin/ScreeningsPage').then((module) => ({ default: module.ScreeningsPage })),
+)
+const OccupancyPage = lazy(() =>
+  import('./pages/admin/OccupancyPage').then((module) => ({ default: module.OccupancyPage })),
+)
+const SalesPage = lazy(() => import('./pages/admin/SalesPage').then((module) => ({ default: module.SalesPage })))
 const TicketsPage = lazy(() => import('./pages/TicketsPage').then((module) => ({ default: module.TicketsPage })))
 
 export function App() {
@@ -26,14 +30,7 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<HomePage />} />
         <Route path="login" element={<LoginPage />} />
-        <Route
-          path="screenings/:id"
-          element={
-            <Suspense fallback={null}>
-              <ScreeningPage />
-            </Suspense>
-          }
-        />
+        <Route path="screenings/:id" element={<ScreeningPage />} />
         <Route
           path="pay/simulated/:orderId"
           element={
@@ -82,15 +79,45 @@ export function App() {
           path="admin"
           element={
             <RequireAuth roles={['admin']}>
-              <AdminLayout />
+              <Suspense fallback={null}>
+                <AdminLayout />
+              </Suspense>
             </RequireAuth>
           }
         >
           <Route index element={<Navigate to="movies" replace />} />
-          <Route path="movies" element={<MoviesPage />} />
-          <Route path="screenings" element={<ScreeningsPage />} />
-          <Route path="occupancy" element={<OccupancyPage />} />
-          <Route path="sales" element={<SalesPage />} />
+          <Route
+            path="movies"
+            element={
+              <Suspense fallback={null}>
+                <MoviesPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="screenings"
+            element={
+              <Suspense fallback={null}>
+                <ScreeningsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="occupancy"
+            element={
+              <Suspense fallback={null}>
+                <OccupancyPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="sales"
+            element={
+              <Suspense fallback={null}>
+                <SalesPage />
+              </Suspense>
+            }
+          />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>

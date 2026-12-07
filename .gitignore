@@ -27,3 +27,6 @@ test-results/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Lighthouse output
+e2e/lighthouse/

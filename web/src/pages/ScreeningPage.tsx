@@ -242,7 +242,8 @@ function Screening({ id }: { id: string }) {
 
   if (screening.isPending || seatMap.isPending) {
     return (
-      <p role="status" className="py-12 text-ink-soft">
+      // A full screen tall, like the page it stands in for, so the footer is not on screen before and pushed away after.
+      <p role="status" className="min-h-screen py-12 text-ink-soft">
         {t.screening.loading}
       </p>
     )
@@ -326,7 +327,13 @@ function Screening({ id }: { id: string }) {
       </Link>
       <header className="mt-3 flex gap-4 sm:gap-8">
         {/* Small poster on phones keeps the header short enough for the seat map to be one scroll away. */}
-        <Poster title={show.movieTitle} posterUrl={show.posterUrl} size="sm" className="mt-1 shrink-0 sm:hidden" />
+        <Poster
+          title={show.movieTitle}
+          posterUrl={show.posterUrl}
+          size="sm"
+          loading="eager"
+          className="mt-1 shrink-0 sm:hidden"
+        />
         <Poster title={show.movieTitle} posterUrl={show.posterUrl} size="lg" className="hidden shrink-0 sm:block" />
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-[clamp(2rem,6vw,4.5rem)] break-words">{show.movieTitle}</h1>
