@@ -69,6 +69,10 @@ export function MobileMenu({ children }: { children: ReactNode }) {
         id={panelId}
         hidden={!open}
         className="absolute inset-x-0 top-full z-20 border-b border-rule bg-paper px-4 pb-4"
+        onClick={(event) => {
+          // Any link or button inside (a page, sign out) is an action that ends the menu's job.
+          if (event.target instanceof Element && event.target.closest('a, button')) setOpen(false)
+        }}
       >
         {open && children}
       </div>

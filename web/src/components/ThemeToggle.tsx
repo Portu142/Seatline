@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { t } from '../i18n'
 
@@ -11,16 +11,23 @@ function currentTheme(): Theme {
   return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
 }
 
+// The theme lives on <html data-theme>; every toggle reads it through this tiny store, so they never disagree.
+const listeners = new Set<() => void>()
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+
 /** Light/dark switch. The change runs as a slow cross-fade (view transition), like the house lights dimming. */
 export function ThemeToggle() {
-  const [theme, setTheme] = useState<Theme>(currentTheme)
+  const theme = useSyncExternalStore(subscribe, currentTheme)
   const next: Theme = theme === 'dark' ? 'light' : 'dark'
 
   const apply = () => {
     document.documentElement.dataset.theme = next
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[next])
     localStorage.setItem(STORAGE_KEY, next)
-    flushSync(() => setTheme(next))
+    flushSync(() => listeners.forEach((listener) => listener()))
   }
 
   const toggle = () => {

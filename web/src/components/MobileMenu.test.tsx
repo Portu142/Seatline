@@ -78,6 +78,21 @@ describe('MobileMenu', () => {
     expect(button().getAttribute('aria-expanded')).toBe('false')
   })
 
+  test('using a button in the menu closes it', () => {
+    act(() =>
+      root.render(
+        <MemoryRouter>
+          <MobileMenu>
+            <button type="button">Sign out</button>
+          </MobileMenu>
+        </MemoryRouter>,
+      ),
+    )
+    act(() => button().click())
+    act(() => (container.querySelectorAll('button')[1] as HTMLButtonElement).click())
+    expect(button().getAttribute('aria-expanded')).toBe('false')
+  })
+
   test('navigating closes it', () => {
     act(() => button().click())
     act(() => link()?.click())
