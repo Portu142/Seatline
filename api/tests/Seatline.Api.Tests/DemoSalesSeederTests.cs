@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -8,6 +11,8 @@ using Npgsql;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Door;
+using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
@@ -66,7 +71,26 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         await _host.DisposeAsync();
     }
 
-    private Task<int> SeedAsync() => DemoSalesSeeder.SeedAsync(_db, _users, _clock, Options, Ct);
+    private Task<int> SeedAsync() => DemoSalesSeeder.SeedAsync(
+        _db,
+        _users,
+        _scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
+        _scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
+        _clock,
+        Options,
+        Ct);
+
+    private async Task<HttpClient> ClientAsAsync(string email)
+    {
+        using var anonymous = _host.CreateClient();
+        var login = await anonymous.PostAsJsonAsync(
+            "/api/auth/login", new LoginRequest(email, SeatlineApiFactory.DemoPassword), Ct);
+        login.EnsureSuccessStatusCode();
+        var auth = (await login.Content.ReadFromJsonAsync<AuthResponse>(Ct))!;
+        var client = _host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return client;
+    }
 
     private Task<List<Screening>> ScreeningsAsync() =>
         _db.Screenings.AsNoTracking().OrderBy(s => s.StartsAt).ToListAsync(Ct);
@@ -220,7 +244,6 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         var reservations = (await _db.SeatReservations.AsNoTracking().ToListAsync(Ct)).ToLookup(r => r.HoldId);
         var tickets = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToLookup(t => t.OrderId);
         var prices = await _db.Screenings.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Price, Ct);
-        var codes = _host.Services.GetRequiredService<TicketCodes>();
         Assert.NotEmpty(orders);
 
         foreach (var order in orders)
@@ -230,7 +253,7 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
             Assert.NotNull(order.PaidAt);
             Assert.True(order.CreatedAt <= order.PaidAt);
             Assert.True(order.PaidAt <= Now);
-            Assert.StartsWith("sim_", order.ProviderPaymentId);
+            Assert.StartsWith(DemoSalesSeeder.PaymentIdPrefix, order.ProviderPaymentId);
             Assert.Equal(order.Seats.Count * prices[order.ScreeningId], order.Amount);
             Assert.Contains(order.Language, new[] { OrderLanguages.English, OrderLanguages.Spanish });
 
@@ -252,8 +275,6 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
                 Assert.Contains(ticket.Status, new[] { TicketStatus.Valid, TicketStatus.Used });
                 Assert.Equal(order.ScreeningId, ticket.ScreeningId);
                 Assert.Equal((seat.Row, seat.Number), (ticket.Row, ticket.Number));
-                Assert.True(codes.TryVerify(codes.Create(ticket.Id), out var verified));
-                Assert.Equal(ticket.Id, verified);
             }
         }
     }
@@ -317,11 +338,47 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
     [Fact]
     public async Task Never_enqueues_ticket_emails()
     {
-        var before = await _db.OutgoingEmails.CountAsync(Ct);
-
         await SeedAsync();
 
-        Assert.Equal(before, await _db.OutgoingEmails.CountAsync(Ct));
+        // Nothing for the sender to deliver: only customer@'s two orders get a NotSent row, for the in-app viewer.
+        var customer = await UserIdAsync("customer@seatline.dev");
+        var emails = await _db.OutgoingEmails.AsNoTracking().ToListAsync(Ct);
+        Assert.Equal(2, emails.Count);
+        Assert.All(emails, e => Assert.Equal(OutgoingEmailStatus.NotSent, e.Status));
+        var customerOrders = await _db.Orders.Where(o => o.UserId == customer).Select(o => o.Id).ToListAsync(Ct);
+        Assert.Equal(customerOrders.Order(), emails.Select(e => e.OrderId).Order());
+    }
+
+    [Fact]
+    public async Task Customer_sees_the_demo_email_and_its_codes_open_the_door()
+    {
+        await SeedAsync();
+
+        var customer = await UserIdAsync("customer@seatline.dev");
+        var upcoming = await _db.Orders.AsNoTracking()
+            .Where(o => o.UserId == customer)
+            .Join(_db.Screenings, o => o.ScreeningId, s => s.Id, (o, s) => new { o.Id, o.ScreeningId, s.StartsAt })
+            .SingleAsync(o => o.StartsAt > Now, Ct);
+
+        using var client = await ClientAsAsync("customer@seatline.dev");
+        var response = await client.GetAsync($"/api/orders/{upcoming.Id}/email", Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var email = (await response.Content.ReadFromJsonAsync<OrderEmailDto>(Ct))!;
+        Assert.Equal(nameof(OutgoingEmailStatus.NotSent), email.Status);
+        Assert.Equal("customer@seatline.dev", email.To);
+        Assert.Contains("data:image/png;base64,", email.Html);
+
+        // The codes the email, PDF and QR carry are accepted at the door.
+        var document = (await _scope.ServiceProvider.GetRequiredService<TicketDocuments>().LoadAsync(upcoming.Id, Ct))!;
+        using var door = await ClientAsAsync("validator@seatline.dev");
+        foreach (var line in document.Tickets)
+        {
+            var scan = await door.PostAsJsonAsync(
+                "/api/door/validate", new ValidateTicketRequest(upcoming.ScreeningId, line.Code), Ct);
+            Assert.Equal(HttpStatusCode.OK, scan.StatusCode);
+            var verdict = (await scan.Content.ReadFromJsonAsync<TicketVerdictDto>(Ct))!;
+            Assert.Equal(TicketVerdicts.Valid, verdict.Result);
+        }
     }
 
     [Fact]
@@ -334,7 +391,7 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         var result = await backfill.RunAsync(Ct);
 
         Assert.Equal(new BackfillResult(0, 0), result);
-        Assert.Equal(0, await _db.OutgoingEmails.CountAsync(Ct));
+        Assert.Equal(2, await _db.OutgoingEmails.CountAsync(Ct)); // customer@'s two, written by the seeder
     }
 
     [Fact]

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Emails;
 using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Data;
@@ -101,6 +102,8 @@ public static partial class DatabaseInitializer
                 var filled = await DemoSalesSeeder.SeedAsync(
                     db,
                     sp.GetRequiredService<UserManager<AppUser>>(),
+                    sp.GetRequiredService<TicketDocuments>(),
+                    sp.GetRequiredService<TicketEmailComposer>(),
                     clock,
                     sp.GetRequiredService<IOptions<ScreeningOptions>>().Value,
                     ct);

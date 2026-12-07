@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
@@ -12,8 +13,9 @@ namespace Seatline.Api.Data;
 /// <summary>
 /// Sells seats in the demo week so every screen (seat map, occupancy, sales, "My tickets", door) shows a cinema in
 /// use. It writes exactly the rows a confirmed purchase produces (a Paid simulated order with its seats, one Sold
-/// reservation and one ticket per seat) but never the confirmation email. Buyers are hidden audience accounts, plus a
-/// small history for <c>customer@</c>. A screening is filled only while it has no order (any status) and no
+/// reservation and one ticket per seat) but never an email to send. Buyers are hidden audience accounts, plus a
+/// small history for <c>customer@</c>, whose two orders get a <see cref="OutgoingEmailStatus.NotSent"/> email row
+/// (composed like <see cref="TicketBackfill"/> does, never claimed by the sender) so the in-app viewer can show it. A screening is filled only while it has no order (any status) and no
 /// reservation, so seeded screenings are never touched again and real sales never mixed with seeded ones. Each
 /// screening is one transaction: the unique indexes still apply, and a violation rolls back that screening only.
 /// </summary>
@@ -70,7 +72,13 @@ public static class DemoSalesSeeder
 
     /// <summary>Fills every eligible screening of the demo week and returns how many were filled.</summary>
     public static async Task<int> SeedAsync(
-        AppDbContext db, UserManager<AppUser> users, TimeProvider clock, ScreeningOptions options, CancellationToken ct)
+        AppDbContext db,
+        UserManager<AppUser> users,
+        TicketDocuments documents,
+        TicketEmailComposer composer,
+        TimeProvider clock,
+        ScreeningOptions options,
+        CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         var zone = TimeZoneInfo.FindSystemTimeZoneById(options.TimeZone);
@@ -112,7 +120,7 @@ public static class DemoSalesSeeder
         foreach (var screening in screenings)
         {
             Guid? customerId = screening == customerUpcoming || screening == customerPast ? customer!.Id : null;
-            if (await FillAsync(db, screening, audience, customerId, validator, now, zone, ct))
+            if (await FillAsync(db, documents, composer, screening, audience, customerId, validator, now, zone, ct))
             {
                 filled++;
             }
@@ -123,6 +131,8 @@ public static class DemoSalesSeeder
 
     private static async Task<bool> FillAsync(
         AppDbContext db,
+        TicketDocuments documents,
+        TicketEmailComposer composer,
         Candidate screening,
         IReadOnlyList<Guid> audience,
         Guid? customerId,
@@ -152,7 +162,9 @@ public static class DemoSalesSeeder
 
             if (customerId is { } customer)
             {
-                plan.Add(db, customer, ["F9", "F10"], OrderLanguages.Spanish, forceUsed: true);
+                var (order, tickets) = plan.Add(db, customer, ["F9", "F10"], OrderLanguages.Spanish, forceUsed: true);
+                var document = await documents.ForIssuedAsync(order, tickets, ct);
+                db.OutgoingEmails.Add(composer.Compose(document, sendingEnabled: false, order.PaidAt!.Value));
             }
 
             while (plan.Sold < target)
@@ -300,7 +312,8 @@ public static class DemoSalesSeeder
         }
 
         /// <summary>One purchase: the Paid order, its Sold reservations and its tickets (used at the door if past).</summary>
-        public void Add(AppDbContext db, Guid userId, IReadOnlyList<string> labels, string language, bool forceUsed)
+        public (Order Order, IReadOnlyList<Ticket> Tickets) Add(
+            AppDbContext db, Guid userId, IReadOnlyList<string> labels, string language, bool forceUsed)
         {
             var latest = new[] { now, screening.StartsAt.AddMinutes(-10) }.Min();
             var paidAt = latest.AddMinutes(-Random.Next(0, 3 * 24 * 60));
@@ -369,6 +382,7 @@ public static class DemoSalesSeeder
             }
 
             Sold += labels.Count;
+            return (order, tickets);
         }
 
         /// <summary>About one group in ten never shows up, never more than 15 % of a full hall's tickets.</summary>
