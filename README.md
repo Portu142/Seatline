@@ -424,6 +424,18 @@ docker-compose.e2e.yml  Override for the end-to-end run: own project and volume,
 - [x] **5. Door & box office** (done 4/12/2026): QR scanning with animated verdicts, atomic one-time acceptance, live occupancy tab for staff
 - [x] **6. Polish** (done 7/12/2026): a demo cinema with original posters, a past week and seeded sales, box office sales tab, mobile layouts, clearer tickets and account pages, end-to-end tests in CI, Lighthouse ≥ 90 in every category on the measured pages, this README with screenshots and a GIF, deployment prepared
 
+### Next (phase 2 and later)
+
+Deliberately left out of the six blocks above, so the demo does not offer them yet:
+
+- **Customer cancellations and refunds**: today a ticket is only cancelled and refunded automatically (a late payment
+  whose seats were taken, or a confirmation email that could not be delivered); customers cannot cancel their own.
+- Ticket types and prices (reduced, senior), coupons.
+- Counter sales at the box office and CSV export of sales.
+- Several halls, and door staff assigned to one of them.
+- Offline door validation (scanning without a connection and syncing later).
+- Several API instances (SignalR backplane, distributed locks for the background workers).
+
 ## License
 
 [MIT](LICENSE)
