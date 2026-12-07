@@ -15,8 +15,8 @@ export function TicketRow({ ticket, now, onShowQr }: TicketRowProps) {
   const status = displayStatus(ticket, now)
 
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 py-3">
-      <div className="flex items-baseline gap-3">
+    <li className="flex items-center justify-between gap-3 py-3">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className={cancelled ? 'text-ink-soft line-through' : 'font-medium text-ink'}>{seat}</span>
         <span
           className={`rounded-sm px-2 py-0.5 text-xs font-semibold ${
@@ -29,7 +29,7 @@ export function TicketRow({ ticket, now, onShowQr }: TicketRowProps) {
       {!cancelled && (
         <button
           type="button"
-          className={status === 'Valid' ? 'btn-primary' : 'btn-secondary'}
+          className={`shrink-0 ${status === 'Valid' ? 'btn-primary' : 'btn-secondary'}`}
           aria-label={t.tickets.showQrFor(seat)}
           onClick={() => onShowQr(ticket)}
         >

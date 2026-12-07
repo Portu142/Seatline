@@ -107,6 +107,20 @@ describe('TicketsPage', () => {
     expect(container.textContent).not.toContain('(')
   })
 
+  test('orders paid in the same minute are told apart by their seats', () => {
+    renderTickets([
+      ticket('up-1', 'order-a', DAY, '2026-12-02T10:00:10Z', 19),
+      ticket('up-2', 'order-a', DAY, '2026-12-02T10:00:10Z', 20),
+      ticket('up-3', 'order-b', DAY, '2026-12-02T10:00:40Z', 1),
+    ])
+
+    const labels = buttons().filter((label) => label?.startsWith('PDF'))
+    expect(labels).toHaveLength(2)
+    expect(new Set(labels).size).toBe(2)
+    expect(labels[0]).toMatch(/ · C19, C20$/)
+    expect(labels[1]).toMatch(/ · C1$/)
+  })
+
   test('a single order keeps the plain "Download PDF" label', () => {
     renderTickets([ticket('up-1', 'order-a', DAY, '2026-12-02T10:00:00Z')])
 

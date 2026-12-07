@@ -21,6 +21,8 @@ export function TicketsPage() {
     [tickets.data, now],
   )
 
+  const hiddenPast = grouped && !showAllPast ? grouped.past.length - pastGroupsShown(grouped.past, false).length : 0
+
   return (
     <div className="max-w-3xl py-12">
       <h1 className="font-display text-6xl">{t.tickets.title}</h1>
@@ -71,9 +73,9 @@ export function TicketsPage() {
               <ScreeningGroup key={group.screening.id} group={group} now={now} onShowQr={setQrTicket} />
             ))}
           </div>
-          {!showAllPast && grouped.past.length > pastGroupsShown(grouped.past, false).length && (
+          {hiddenPast > 0 && (
             <button type="button" className="btn-secondary mt-6" onClick={() => setShowAllPast(true)}>
-              {t.tickets.showOlder(grouped.past.length - pastGroupsShown(grouped.past, false).length)}
+              {t.tickets.showOlder(hiddenPast)}
             </button>
           )}
         </section>
@@ -96,9 +98,19 @@ function ScreeningGroup({
   const { screening } = group
   // The PDF belongs to an order; a screening can hold tickets from more than one, and a fully
   // cancelled order has no PDF to offer.
-  const orders = [
-    ...new Map(group.tickets.filter((x) => x.status !== 'Cancelled').map((x) => [x.orderId, x.orderPaidAt])),
-  ].sort((a, b) => Date.parse(a[1]) - Date.parse(b[1]))
+  const live = group.tickets.filter((x) => x.status !== 'Cancelled')
+  const orders = [...new Map(live.map((x) => [x.orderId, x.orderPaidAt]))]
+    .sort((a, b) => Date.parse(a[1]) - Date.parse(b[1]))
+    .map(([orderId, paidAt]) => ({
+      orderId,
+      time: `${formatShortDate(paidAt)}, ${formatTime(paidAt)}`,
+      seats: live.filter((x) => x.orderId === orderId).map((x) => `${x.row}${x.number}`),
+    }))
+  // Orders paid in the same minute would read the same, so those also name their seats.
+  const label = (order: (typeof orders)[number]) => {
+    const clash = orders.some((o) => o !== order && o.time === order.time)
+    return t.tickets.pdfFor(clash ? `${order.time} · ${order.seats.join(', ')}` : order.time)
+  }
 
   return (
     <article className="border-l-4 border-ticket bg-paper-2 px-4 py-4">
@@ -118,11 +130,9 @@ function ScreeningGroup({
 
       {orders.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-3">
-          {orders.map(([orderId, paidAt]) => (
-            <PdfDownloadButton key={orderId} orderId={orderId}>
-              {orders.length > 1
-                ? t.tickets.pdfFor(`${formatShortDate(paidAt)}, ${formatTime(paidAt)}`)
-                : t.tickets.downloadPdf}
+          {orders.map((order) => (
+            <PdfDownloadButton key={order.orderId} orderId={order.orderId}>
+              {orders.length > 1 ? label(order) : t.tickets.downloadPdf}
             </PdfDownloadButton>
           ))}
         </div>
