@@ -1,13 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { PosterPlaceholder } from '../components/PosterPlaceholder'
+import { Poster } from '../components/Poster'
 import { t } from '../i18n'
 import { LoadError } from '../components/LoadError'
 import { catalogApi, queryKeys, type Movie } from '../lib/catalog'
 import { formatDay, formatTime, localDate, nextDays } from '../lib/dates'
 import { purchaseApi, type PublicScreening } from '../lib/purchase'
 import { ratingLabel, ratingLongLabel } from '../lib/ratings'
+
+/** Billboard rows whose poster is likely on screen at first paint, so it is not lazy-loaded. */
+const EAGER_POSTERS = 2
 
 interface BillboardEntry {
   movieId: string
@@ -102,16 +105,13 @@ export function HomePage() {
                 className="flex animate-[row-in_500ms_var(--ease-out)_both] gap-4 border-b border-rule py-5 sm:gap-6"
                 style={{ animationDelay: `${i * 60}ms` }}
               >
-                {entry.movie?.posterUrl ? (
-                  <img
-                    src={entry.movie.posterUrl}
-                    alt=""
-                    loading="lazy"
-                    className="h-30 w-20 shrink-0 rounded-sm object-cover sm:h-36 sm:w-24"
-                  />
-                ) : (
-                  <PosterPlaceholder title={entry.title} className="h-30 w-20 shrink-0 sm:h-36 sm:w-24" />
-                )}
+                <Poster
+                  title={entry.title}
+                  posterUrl={entry.movie?.posterUrl ?? null}
+                  size="md"
+                  loading={i < EAGER_POSTERS ? 'eager' : 'lazy'}
+                  className="shrink-0"
+                />
                 <div className="min-w-0 flex-1">
                   <h3 className="font-display text-3xl break-words">{entry.title}</h3>
                   {entry.movie && (

@@ -48,6 +48,9 @@ export const es: Messages = {
     allAgesLong: 'Apta para todos los públicos',
     long: (rating: string) => `No recomendada para menores de ${rating} años`,
   },
+  poster: {
+    alt: (title: string) => `Cartel: ${title}`,
+  },
   billboard: {
     title: 'En cartelera',
     chooseDay: 'Elige un día',

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog } from '../../components/Dialog'
-import { PosterPlaceholder } from '../../components/PosterPlaceholder'
+import { Poster } from '../../components/Poster'
 import { t } from '../../i18n'
 import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
@@ -92,11 +92,7 @@ export function MoviesPage() {
               {movies.data.map((movie) => (
                 <tr key={movie.id} className="border-b border-rule">
                   <td className="py-2 pr-3">
-                    {movie.posterUrl ? (
-                      <img src={movie.posterUrl} alt="" className="h-16 w-11 rounded-md object-cover" />
-                    ) : (
-                      <PosterPlaceholder title={movie.title} />
-                    )}
+                    <Poster title={movie.title} posterUrl={movie.posterUrl} size="sm" />
                   </td>
                   <td className="py-2 pr-3 font-medium text-ink">{movie.title}</td>
                   <td className="py-2 pr-3">{t.movies.minutes(movie.durationMinutes)}</td>

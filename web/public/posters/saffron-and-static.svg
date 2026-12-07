@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+<title>Saffron and Static</title>
+<defs><clipPath id="p"><rect x="24" y="24" width="352" height="392"/></clipPath></defs>
+<rect width="400" height="600" fill="#e8a33d"/>
+<rect x="24" y="24" width="352" height="392" fill="#3d4a5c"/>
+<g clip-path="url(#p)">
+<g stroke="#f6ead2" stroke-width="1.4" stroke-linecap="round" opacity=".28"><path d="M169.9 319.2l-7 16"/><path d="M198.8 182.4l-7 16"/><path d="M118.3 352.2l-7 16"/><path d="M247.7 257.2l-7 16"/><path d="M322.5 201.8l-7 16"/><path d="M325.6 337.4l-7 16"/><path d="M38.4 218.1l-7 16"/><path d="M81.4 79.8l-7 16"/><path d="M259.6 311.3l-7 16"/><path d="M148.1 362.4l-7 16"/><path d="M333.6 234.2l-7 16"/><path d="M320.9 227.8l-7 16"/><path d="M129.8 166.5l-7 16"/><path d="M289.7 69.1l-7 16"/><path d="M277.9 368.3l-7 16"/><path d="M32.7 369.2l-7 16"/><path d="M374.5 38.8l-7 16"/><path d="M40.3 320.8l-7 16"/><path d="M276.6 386.6l-7 16"/><path d="M279 68.1l-7 16"/><path d="M62.6 348.3l-7 16"/><path d="M222.9 367.5l-7 16"/><path d="M176.9 102.5l-7 16"/><path d="M302 287.9l-7 16"/><path d="M218.7 34.6l-7 16"/><path d="M256.5 397.9l-7 16"/><path d="M53.9 160.7l-7 16"/><path d="M144.3 361.2l-7 16"/><path d="M266.6 144.9l-7 16"/><path d="M213.2 337l-7 16"/><path d="M232.2 238.7l-7 16"/><path d="M343.2 176.2l-7 16"/><path d="M188 157.7l-7 16"/><path d="M310.6 351.1l-7 16"/><path d="M181.6 123l-7 16"/><path d="M140.8 168.9l-7 16"/><path d="M115.9 303.1l-7 16"/><path d="M359.3 327.4l-7 16"/><path d="M248.3 153.2l-7 16"/><path d="M329.1 291.7l-7 16"/><path d="M243.8 129.1l-7 16"/><path d="M244.8 281.5l-7 16"/><path d="M100.9 251.1l-7 16"/><path d="M289.4 298.2l-7 16"/><path d="M328.4 334.7l-7 16"/><path d="M365.4 130l-7 16"/><path d="M371.8 266.5l-7 16"/><path d="M387.3 174.8l-7 16"/><path d="M229.1 68.3l-7 16"/><path d="M224.2 389.9l-7 16"/><path d="M293 79.8l-7 16"/><path d="M362.6 327.5l-7 16"/><path d="M40.7 223.3l-7 16"/><path d="M216.4 294.2l-7 16"/><path d="M327.1 239.7l-7 16"/><path d="M194.2 355.8l-7 16"/><path d="M182.8 249.4l-7 16"/><path d="M132 343.3l-7 16"/><path d="M73.8 408l-7 16"/><path d="M199.9 312.6l-7 16"/><path d="M362.9 180.1l-7 16"/><path d="M132.6 323.5l-7 16"/><path d="M90.7 290.6l-7 16"/><path d="M370.9 160.4l-7 16"/><path d="M295.2 77.2l-7 16"/><path d="M244.3 200.8l-7 16"/><path d="M69.3 324.3l-7 16"/><path d="M382.4 153.4l-7 16"/><path d="M374 400.4l-7 16"/><path d="M164.8 381.8l-7 16"/></g>
+<path d="M24 316L86 248L122 286L168 232L200 262L246 206L300 270L334 238L376 286V416H24Z" fill="#5a1f2b"/>
+<path d="M86 248L100 264L92 262L80 255ZM246 206L262 226L250 222L238 216Z" fill="#f6ead2" opacity=".9"/>
+<path d="M190 262L200 110L210 262M193 220H207M195 180H205M197 145H203M190 262L207 220M210 262L193 220M207 220L195 180M193 220L205 180" fill="none" stroke="#f6ead2" stroke-width="1.6" opacity=".8"/>
+<circle cx="200" cy="106" r="4" fill="#e8a33d"/>
+<path d="M182 98A18 18 0 0 1 218 98" fill="none" stroke="#f6ead2" stroke-width="2" opacity="0.8"/><path d="M168 98A32 32 0 0 1 232 98" fill="none" stroke="#f6ead2" stroke-width="2" opacity="0.55"/><path d="M154 98A46 46 0 0 1 246 98" fill="none" stroke="#f6ead2" stroke-width="2" opacity="0.3"/>
+<path d="M214 30L190 124H208L184 196L240 106H218L240 30Z" fill="#e8a33d"/>
+<path d="M150 352h16v-12l-8-7l-8 7Z" fill="#f6ead2"/><rect x="156" y="343" width="4" height="5" fill="#e8a33d"/><path d="M170 360h16v-12l-8-7l-8 7Z" fill="#f6ead2"/><rect x="176" y="351" width="4" height="5" fill="#e8a33d"/><path d="M230 348h16v-12l-8-7l-8 7Z" fill="#f6ead2"/><rect x="236" y="339" width="4" height="5" fill="#e8a33d"/><path d="M250 358h16v-12l-8-7l-8 7Z" fill="#f6ead2"/><rect x="256" y="349" width="4" height="5" fill="#e8a33d"/><path d="M210 368h16v-12l-8-7l-8 7Z" fill="#f6ead2"/><rect x="216" y="359" width="4" height="5" fill="#e8a33d"/>
+<g transform="translate(104 268) rotate(24)">
+<rect x="-6" y="26" width="12" height="150" fill="#2b3443"/>
+<rect x="-26" y="-62" width="52" height="84" rx="26" fill="#f6ead2"/>
+<g stroke="#5a1f2b" stroke-width="2" opacity=".35"><path d="M-24 -46H24"/><path d="M-24 -38H24"/><path d="M-24 -30H24"/><path d="M-24 -22H24"/><path d="M-24 -14H24"/><path d="M-24 -6H24"/><path d="M-24 2H24"/><path d="M-24 10H24"/></g>
+<path d="M0-62V22" stroke="#5a1f2b" stroke-width="1.5" opacity=".35"/>
+<rect x="-30" y="18" width="60" height="12" rx="3" fill="#e8a33d"/>
+</g>
+<g transform="translate(296 268) rotate(-24)">
+<rect x="-6" y="26" width="12" height="150" fill="#2b3443"/>
+<rect x="-26" y="-62" width="52" height="84" rx="26" fill="#f6ead2"/>
+<g stroke="#5a1f2b" stroke-width="2" opacity=".35"><path d="M-24 -46H24"/><path d="M-24 -38H24"/><path d="M-24 -30H24"/><path d="M-24 -22H24"/><path d="M-24 -14H24"/><path d="M-24 -6H24"/><path d="M-24 2H24"/><path d="M-24 10H24"/></g>
+<path d="M0-62V22" stroke="#5a1f2b" stroke-width="1.5" opacity=".35"/>
+<rect x="-30" y="18" width="60" height="12" rx="3" fill="#e8a33d"/>
+</g>
+<g stroke="#f6ead2" stroke-width="2.5" stroke-linecap="round" opacity=".8">
+<path d="M154 206l14-8M158 222h16M154 238l14 8M246 206l-14-8M242 222h-16M246 238l-14 8"/></g>
+</g>
+<g font-family="Archivo, 'Archivo Narrow', 'Arial Narrow', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<text x="24" y="442" font-size="11.5" font-weight="700" letter-spacing="2.4" fill="#5a1f2b">SEVEN DAYS. ONE SIGNAL.</text>
+<g font-size="54" font-weight="800" fill="#5a1f2b"><text x="24" y="495" textLength="208.8" lengthAdjust="spacingAndGlyphs">SAFFRON</text><text x="24" y="545" textLength="261.6" lengthAdjust="spacingAndGlyphs">AND STATIC</text></g>
+<rect x="24" y="560" width="352" height="1.5" fill="#5a1f2b" opacity=".5"/>
+<g font-size="9.5" font-weight="700" letter-spacing="2" fill="#5a1f2b" opacity=".8">
+<text x="24" y="580">SEATLINE ORIGINALS</text>
+<text x="376" y="580" text-anchor="end">03 / 06</text>
+</g>
+</g>
+</svg>

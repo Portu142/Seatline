@@ -46,6 +46,9 @@ export const en = {
     allAgesLong: 'Rated for all ages',
     long: (rating: string) => `Rated ${rating} and over`,
   },
+  poster: {
+    alt: (title: string) => `Poster: ${title}`,
+  },
   billboard: {
     title: 'Now showing',
     chooseDay: 'Choose a day',
