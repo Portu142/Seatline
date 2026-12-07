@@ -16,6 +16,9 @@ public static class DemoCatalogSeeder
 {
     public const int DaysAhead = 7;
 
+    /// <summary>Days before today that also get screenings, so the demo has a believable past week.</summary>
+    public const int DaysBack = 7;
+
     public const decimal Price = 8.50m;
     public const decimal WednesdayPrice = 6.00m;
 
@@ -58,6 +61,20 @@ public static class DemoCatalogSeeder
          109, "16"),
     ];
 
+    private static readonly Dictionary<string, string> PosterSlugs = new(StringComparer.Ordinal)
+    {
+        ["The Lighthouse Cartographer"] = "lighthouse-cartographer",
+        ["Midnight Tram to Nowhere"] = "midnight-tram",
+        ["Saffron and Static"] = "saffron-and-static",
+        ["The Glass Orchard"] = "glass-orchard",
+        ["Paper Moons over Valparo"] = "paper-moons",
+        ["Orbit of the Last Quiet Hour"] = "orbit-quiet-hour",
+    };
+
+    /// <summary>Site-relative poster path of a seeded title (served by the web app), or null for any other title.</summary>
+    public static string? PosterPath(string title) =>
+        PosterSlugs.TryGetValue(title, out var slug) ? $"/posters/{slug}.svg" : null;
+
     public static async Task<DemoCatalogResult> SeedAsync(
         AppDbContext db, TimeProvider clock, ScreeningOptions options, CancellationToken ct)
     {
@@ -73,11 +90,26 @@ public static class DemoCatalogSeeder
                 Synopsis = m.Synopsis,
                 DurationMinutes = m.Minutes,
                 AgeRating = m.Rating,
-                PosterUrl = null,
+                PosterUrl = PosterPath(m.Title),
                 CreatedAt = now,
             }));
             await db.SaveChangesAsync(ct);
             moviesCreated = Movies.Length;
+        }
+
+        // Movies seeded by an earlier version have no poster yet: fill only the seeded titles, never a custom URL.
+        var seededTitles = PosterSlugs.Keys.ToList();
+        var unposted = await db.Movies
+            .Where(m => m.PosterUrl == null && seededTitles.Contains(m.Title))
+            .ToListAsync(ct);
+        foreach (var movie in unposted)
+        {
+            movie.PosterUrl = PosterPath(movie.Title);
+        }
+
+        if (unposted.Count > 0)
+        {
+            await db.SaveChangesAsync(ct);
         }
 
         var catalog = await db.Movies.OrderBy(m => m.Title).ToListAsync(ct);
@@ -92,7 +124,7 @@ public static class DemoCatalogSeeder
         // Every Scheduled screening that could touch the seeded week (including ones an admin created by hand,
         // e.g. at 00:30 just after a seeded day). A slot that overlaps any of them is skipped, so the exclusion
         // constraint never fires here. Same half-open predicate as the admin create pre-check.
-        var weekStart = ToUtc(today, TimeSpan.Zero, zone);
+        var weekStart = ToUtc(today.AddDays(-DaysBack), TimeSpan.Zero, zone);
         var weekEnd = ToUtc(today.AddDays(DaysAhead + 1), TimeSpan.Zero, zone);
         var busy = await db.Screenings.AsNoTracking()
             .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
@@ -103,7 +135,7 @@ public static class DemoCatalogSeeder
             .ToListAsync(ct);
         var taken = busy.Select(s => (s.StartsAt, s.EndsAt)).ToList();
 
-        for (var offset = 0; offset < DaysAhead; offset++)
+        for (var offset = -DaysBack; offset < DaysAhead; offset++)
         {
             var day = today.AddDays(offset);
             var dayStart = ToUtc(day, TimeSpan.Zero, zone);
@@ -121,7 +153,7 @@ public static class DemoCatalogSeeder
             for (var slot = 0; slot < Slots.Length; slot++)
             {
                 var startsAt = ToUtc(day, Slots[slot], zone);
-                if (startsAt <= now)
+                if (offset >= 0 && startsAt <= now)
                 {
                     continue;
                 }

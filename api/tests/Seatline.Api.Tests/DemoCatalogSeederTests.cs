@@ -1,6 +1,11 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
+using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Tests.Infrastructure;
@@ -51,9 +56,9 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
 
         Assert.Equal(6, await _db.Movies.CountAsync(Ct));
         var starts = await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct);
-        Assert.Equal(7 * 4, starts.Count);
-        Assert.Equal(7, starts.Select(LocalDay).Distinct().Count());
-        Assert.Equal(new DateOnly(2026, 12, 1), starts.Select(LocalDay).Min());
+        Assert.Equal(14 * 4, starts.Count);
+        Assert.Equal(14, starts.Select(LocalDay).Distinct().Count());
+        Assert.Equal(new DateOnly(2026, 11, 24), starts.Select(LocalDay).Min());
         Assert.Equal(new DateOnly(2026, 12, 7), starts.Select(LocalDay).Max());
     }
 
@@ -63,7 +68,7 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2026-12-01T08:00:00Z"), Options, Ct);
 
         var first = await _db.Screenings.OrderBy(s => s.StartsAt).FirstAsync(Ct);
-        Assert.Equal(DateTimeOffset.Parse("2026-12-01T15:00:00Z"), first.StartsAt);
+        Assert.Equal(DateTimeOffset.Parse("2026-11-24T15:00:00Z"), first.StartsAt);
 
         var locals = (await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct))
             .Select(s => TimeZoneInfo.ConvertTime(s, Madrid).TimeOfDay)
@@ -125,7 +130,7 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         var starts = await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct);
         var perDay = starts.GroupBy(LocalDay).ToDictionary(g => g.Key, g => g.Count());
         Assert.Equal(new DateOnly(2026, 12, 9), perDay.Keys.Max());
-        Assert.Equal(9, perDay.Count);
+        Assert.Equal(16, perDay.Count);
         Assert.All(perDay.Values, count => Assert.Equal(4, count));
         Assert.Equal(6, await _db.Movies.CountAsync(Ct));
     }
@@ -196,9 +201,137 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         Assert.All(movies, m =>
         {
             Assert.NotEmpty(m.Synopsis);
-            Assert.Null(m.PosterUrl);
+            Assert.Equal(DemoCatalogSeeder.PosterPath(m.Title), m.PosterUrl);
+            Assert.Matches(@"^/posters/[a-z0-9-]+\.svg$", m.PosterUrl!);
             Assert.Contains(m.AgeRating, new[] { "TP", "7", "12", "16", "18" });
             Assert.InRange(m.DurationMinutes, 90, 150);
         });
+    }
+
+    [Fact]
+    public async Task Seeds_screenings_for_the_past_seven_days_at_the_usual_slots()
+    {
+        await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2041-06-15T10:00:00Z"), Options, Ct);
+
+        var starts = (await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct))
+            .Select(s => TimeZoneInfo.ConvertTime(s, Madrid).DateTime)
+            .ToList();
+        TimeSpan[] slots = [new(16, 0, 0), new(18, 30, 0), new(21, 0, 0), new(23, 15, 0)];
+        for (var back = 1; back <= DemoCatalogSeeder.DaysBack; back++)
+        {
+            var day = new DateOnly(2041, 6, 15).AddDays(-back);
+            var times = starts.Where(s => DateOnly.FromDateTime(s) == day).Select(s => s.TimeOfDay).Order().ToList();
+            Assert.Equal(slots, times);
+        }
+
+        Assert.Equal(7, DemoCatalogSeeder.DaysBack);
+        Assert.Equal(new DateOnly(2041, 6, 8), DateOnly.FromDateTime(starts.Min()));
+    }
+
+    [Fact]
+    public async Task Past_days_keep_wall_clock_slots_across_a_dst_change()
+    {
+        // Madrid leaves summer time on 27 Oct 2041, inside the week that is seeded backwards from 1 Nov.
+        await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2041-11-01T10:00:00Z"), Options, Ct);
+
+        var starts = await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct);
+        Assert.Contains(starts, s => LocalDay(s) == new DateOnly(2041, 10, 26));
+        Assert.Contains(starts, s => LocalDay(s) == new DateOnly(2041, 10, 28));
+        TimeSpan[] slots = [new(16, 0, 0), new(18, 30, 0), new(21, 0, 0), new(23, 15, 0)];
+        Assert.All(starts, s => Assert.Contains(TimeZoneInfo.ConvertTime(s, Madrid).TimeOfDay, slots));
+    }
+
+    [Fact]
+    public async Task Fills_missing_posters_of_seeded_titles_only()
+    {
+        var clock = ClockAt("2041-06-15T10:00:00Z");
+        await DemoCatalogSeeder.SeedAsync(_db, clock, Options, Ct);
+        var movies = await _db.Movies.OrderBy(m => m.Title).ToListAsync(Ct);
+        var blank = movies[0];
+        var custom = movies[1];
+        blank.PosterUrl = null;
+        custom.PosterUrl = "https://example.com/mine.jpg";
+        _db.Movies.Add(new Movie
+        {
+            Title = "Admin Movie",
+            Synopsis = "Added by hand.",
+            DurationMinutes = 100,
+            AgeRating = "12",
+            PosterUrl = null,
+            CreatedAt = clock.GetUtcNow(),
+        });
+        await _db.SaveChangesAsync(Ct);
+
+        await DemoCatalogSeeder.SeedAsync(_db, clock, Options, Ct);
+
+        _db.ChangeTracker.Clear();
+        var after = await _db.Movies.ToDictionaryAsync(m => m.Title, m => m.PosterUrl, Ct);
+        Assert.Equal(DemoCatalogSeeder.PosterPath(blank.Title), after[blank.Title]);
+        Assert.NotNull(after[blank.Title]);
+        Assert.Equal("https://example.com/mine.jpg", after[custom.Title]);
+        Assert.Null(after["Admin Movie"]);
+    }
+
+    [Fact]
+    public void Poster_paths_cover_the_six_seeded_titles_only()
+    {
+        Assert.Equal("/posters/lighthouse-cartographer.svg", DemoCatalogSeeder.PosterPath("The Lighthouse Cartographer"));
+        Assert.Equal("/posters/midnight-tram.svg", DemoCatalogSeeder.PosterPath("Midnight Tram to Nowhere"));
+        Assert.Equal("/posters/saffron-and-static.svg", DemoCatalogSeeder.PosterPath("Saffron and Static"));
+        Assert.Equal("/posters/glass-orchard.svg", DemoCatalogSeeder.PosterPath("The Glass Orchard"));
+        Assert.Equal("/posters/paper-moons.svg", DemoCatalogSeeder.PosterPath("Paper Moons over Valparo"));
+        Assert.Equal("/posters/orbit-quiet-hour.svg", DemoCatalogSeeder.PosterPath("Orbit of the Last Quiet Hour"));
+        Assert.Null(DemoCatalogSeeder.PosterPath("Some Other Film"));
+    }
+
+    [Fact]
+    public async Task Renames_demo_accounts_only_while_they_have_the_old_names()
+    {
+        await SetDisplayNamesAsync(("customer@seatline.dev", "Demo Customer"), ("validator@seatline.dev", "Hand Edited"));
+        try
+        {
+            await DatabaseInitializer.InitializeAsync(factory.Services, Ct);
+
+            var names = await factory.WithDbAsync(db => db.Users
+                .Where(u => u.Email!.EndsWith("@seatline.dev"))
+                .ToDictionaryAsync(u => u.Email!, u => u.DisplayName, Ct));
+            Assert.Equal("Lucía Ortega", names["customer@seatline.dev"]);
+            Assert.Equal("Daniel Ruiz", names["admin@seatline.dev"]);
+            Assert.Equal("Hand Edited", names["validator@seatline.dev"]);
+        }
+        finally
+        {
+            await SetDisplayNamesAsync(("validator@seatline.dev", "Sara Núñez"));
+        }
+    }
+
+    private async Task SetDisplayNamesAsync(params (string Email, string Name)[] names)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+        foreach (var (email, name) in names)
+        {
+            var user = (await users.FindByEmailAsync(email))!;
+            user.DisplayName = name;
+            Assert.True((await users.UpdateAsync(user)).Succeeded);
+        }
+    }
+
+    [Fact]
+    public async Task Admin_can_save_a_movie_with_a_site_relative_poster()
+    {
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+        var movie = await CatalogApi.CreateMovieAsync(admin);
+        MovieRequest With(string poster) => new(movie.Title, "A synopsis.", 100, "12", poster);
+
+        var ok = await admin.PutAsJsonAsync($"/api/admin/movies/{movie.Id}", With("/posters/glass-orchard.svg"), Ct);
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal("/posters/glass-orchard.svg", (await ok.Content.ReadFromJsonAsync<MovieDto>(Ct))!.PosterUrl);
+
+        foreach (var bad in new[] { "/etc/passwd", "javascript:x", "/posters/../x.svg", "//evil.example/posters/a.svg" })
+        {
+            var response = await admin.PutAsJsonAsync($"/api/admin/movies/{movie.Id}", With(bad), Ct);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
     }
 }

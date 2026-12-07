@@ -10,7 +10,7 @@ public sealed record MovieRequest(
     [Required, StringLength(2000)] string Synopsis,
     [Range(1, 400)] int DurationMinutes,
     [Required, AllowedValues("TP", "7", "12", "16", "18")] string AgeRating,
-    [Url] string? PosterUrl);
+    [StringLength(500)] string? PosterUrl);
 
 public sealed record SeatDto(Guid Id, string Row, int Number, string Kind);
 

@@ -25,10 +25,18 @@ public static partial class DatabaseInitializer
 {
     public static readonly IReadOnlyList<(string Email, string DisplayName, string Role)> DemoAccounts =
     [
-        ("customer@seatline.dev", "Demo Customer", Roles.Customer),
-        ("admin@seatline.dev", "Demo Box Office", Roles.Admin),
-        ("validator@seatline.dev", "Demo Door Staff", Roles.Validator),
+        ("customer@seatline.dev", "Lucía Ortega", Roles.Customer),
+        ("admin@seatline.dev", "Daniel Ruiz", Roles.Admin),
+        ("validator@seatline.dev", "Sara Núñez", Roles.Validator),
     ];
+
+    /// <summary>Names the demo accounts had before they got people-like ones; only these are renamed.</summary>
+    private static readonly Dictionary<string, string> LegacyDisplayNames = new(StringComparer.Ordinal)
+    {
+        ["customer@seatline.dev"] = "Demo Customer",
+        ["admin@seatline.dev"] = "Demo Box Office",
+        ["validator@seatline.dev"] = "Demo Door Staff",
+    };
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken ct = default)
     {
@@ -100,8 +108,15 @@ public static partial class DatabaseInitializer
         var userManager = sp.GetRequiredService<UserManager<AppUser>>();
         foreach (var (email, displayName, role) in DemoAccounts)
         {
-            if (await userManager.FindByEmailAsync(email) is not null)
+            if (await userManager.FindByEmailAsync(email) is { } existing)
             {
+                // Rename only while the account still carries its old placeholder name; a hand-edited name stays.
+                if (LegacyDisplayNames.TryGetValue(email, out var legacy) && existing.DisplayName == legacy)
+                {
+                    existing.DisplayName = displayName;
+                    await userManager.UpdateAsync(existing);
+                }
+
                 continue;
             }
 
