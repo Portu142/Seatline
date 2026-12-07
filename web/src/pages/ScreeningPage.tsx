@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { useAuth } from '../auth/useAuth'
-import { HoldPanel } from '../components/HoldPanel'
+import { HoldAction, HoldPanel } from '../components/HoldPanel'
+import { MobileBuyBar } from '../components/MobileBuyBar'
 import { Poster } from '../components/Poster'
 import { RatingBadge } from '../components/RatingBadge'
 import { SeatLegend, SeatMap } from '../components/SeatMap'
@@ -300,6 +301,24 @@ function Screening({ id }: { id: string }) {
     holdMutation.mutate(seatIds)
   }
 
+  const total = euro.format(chosenSeats.length * show.price)
+  const panelRemaining = heldExactly ? remaining : null
+  // One primary action, shown by the desktop panel and the phone bar alike (only one of them is visible at a time).
+  const action = closed ? null : (
+    <HoldAction
+      count={chosenSeats.length}
+      total={total}
+      remaining={panelRemaining}
+      holdDiffers={hold !== null && !heldExactly}
+      anonymous={authStatus === 'anonymous'}
+      waiting={authStatus === 'loading'}
+      holding={holdMutation.isPending}
+      paying={payMutation.isPending || payMutation.isSuccess}
+      onContinue={onContinue}
+      onPay={() => hold && payMutation.mutate(hold.holdId)}
+    />
+  )
+
   return (
     <div className="pt-8 pb-0 sm:pt-12 lg:pb-16">
       <Link to="/" className="text-sm font-medium text-ink-soft transition-colors hover:text-ink">
@@ -339,22 +358,16 @@ function Screening({ id }: { id: string }) {
           <SeatMap seats={seats} selected={selectedSet} mine={mine} onToggle={onToggle} readOnly={closed} />
           <SeatLegend />
         </div>
-        <div className="sticky bottom-0 z-10 -mx-4 mt-8 border-t border-rule bg-paper px-4 py-4 sm:-mx-6 sm:px-6 lg:top-6 lg:bottom-auto lg:mx-0 lg:mt-0 lg:border-t-0 lg:bg-transparent lg:p-0">
+        <div className="hidden lg:sticky lg:top-6 lg:block">
           <HoldPanel
             seatNames={chosenSeats.map((seat) => t.screening.seatName(seat.row, seat.number))}
-            total={euro.format(chosenSeats.length * show.price)}
-            remaining={heldExactly ? remaining : null}
-            holdDiffers={hold !== null && !heldExactly}
-            anonymous={authStatus === 'anonymous'}
-            waiting={authStatus === 'loading'}
-            closed={closed}
-            holding={holdMutation.isPending}
-            paying={payMutation.isPending || payMutation.isSuccess}
-            onContinue={onContinue}
-            onPay={() => hold && payMutation.mutate(hold.holdId)}
+            total={total}
+            remaining={panelRemaining}
+            action={action}
           />
         </div>
       </div>
+      <MobileBuyBar seats={chosenSeats} total={total} remaining={panelRemaining} action={action} />
     </div>
   )
 }

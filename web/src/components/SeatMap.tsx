@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { t } from '../i18n'
 import type { SeatMapSeat } from '../lib/purchase'
 import { AISLE, GAP, LABEL, SIZE, TOP, seatPath } from './seatShape'
@@ -39,6 +39,14 @@ const STROKE: Record<VisualState, string> = {
 export function SeatMap({ seats, selected, mine, onToggle, readOnly = false }: SeatMapProps) {
   const helpId = useId()
   const refs = useRef(new Map<string, SVGGElement>())
+  const scroller = useRef<HTMLDivElement>(null)
+
+  // On a narrow screen the map is wider than the viewport: start with the middle of the hall (the aisle) in view.
+  // Plain assignment is an instant jump, so there is no motion to suppress for prefers-reduced-motion.
+  useEffect(() => {
+    const el = scroller.current
+    if (el) el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2)
+  }, [])
 
   const grid = useMemo(() => {
     const rows = new Map<string, SeatMapSeat[]>()
@@ -106,7 +114,7 @@ export function SeatMap({ seats, selected, mine, onToggle, readOnly = false }: S
         {t.screening.mapHelp}
       </p>
       <p className="mb-2 text-xs text-ink-soft sm:hidden">{t.screening.scrollHint}</p>
-      <div className="-mx-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
+      <div ref={scroller} className="-mx-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="w-full min-w-[784px] sm:min-w-0"
