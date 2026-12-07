@@ -19,6 +19,7 @@ using Seatline.Api.Emails;
 using Seatline.Api.OpenApi;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
+using Seatline.Api.Sales;
 using Seatline.Api.Tickets;
 
 // QuestPDF draws the ticket PDFs; the Community licence covers this portfolio project.
@@ -138,6 +139,7 @@ services.AddScoped<TicketBackfill>();
 // --- Door ------------------------------------------------------------------------------------
 services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
+services.AddScoped<SalesQueries>();
 services.AddSingleton<IOccupancyNotifier, SignalROccupancyNotifier>();
 
 // --- Confirmation emails (transactional outbox) ------------------------------------------------
