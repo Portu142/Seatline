@@ -64,3 +64,56 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
+
+  e2e:
+    name: E2E · Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COMPOSE: docker compose -f docker-compose.yml -f docker-compose.e2e.yml
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Build and start the stack
+        run: $COMPOSE up -d --build
+
+      - name: Wait for the API and the web app
+        run: |
+          for url in http://localhost:8080/health http://localhost:4173; do
+            for _ in $(seq 60); do
+              curl --silent --fail --output /dev/null "$url" && continue 2
+              sleep 2
+            done
+            echo "::error::$url did not come up"
+            $COMPOSE logs
+            exit 1
+          done
+
+      - name: Install Playwright
+        working-directory: e2e
+        run: |
+          # No install scripts: ffmpeg-static (media script only) would download a ~70 MB binary; the browsers come next.
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+
+      - name: Test
+        working-directory: e2e
+        run: npx playwright test
+
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: e2e/playwright-report
+          retention-days: 7
+
+      - name: Stack logs
+        if: failure()
+        run: $COMPOSE logs --no-color

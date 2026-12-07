@@ -2,6 +2,9 @@ import { apiFetch, apiFetchBlob, apiFetchText } from './api'
 
 export type TicketStatus = 'Valid' | 'Used' | 'Cancelled'
 
+/** What the customer sees: a valid ticket whose screening is over was never used. */
+export type TicketDisplayStatus = TicketStatus | 'NotUsed'
+
 export interface TicketScreening {
   id: string
   movieTitle: string
@@ -13,6 +16,8 @@ export interface TicketScreening {
 export interface Ticket {
   id: string
   orderId: string
+  /** When the order was paid; tells apart several orders for one screening. */
+  orderPaidAt: string
   status: TicketStatus
   row: string
   number: number
@@ -68,6 +73,18 @@ export function groupByScreening(tickets: Ticket[], now: number): { upcoming: Ti
     past: all.filter((group) => !isUpcoming(group)).sort((a, b) => startsAt(b) - startsAt(a)),
   }
 }
+
+/** `NotUsed` for a Valid ticket once its screening has ended; every other status is shown as stored. */
+export function displayStatus(ticket: Ticket, now: Date): TicketDisplayStatus {
+  return ticket.status === 'Valid' && now.getTime() >= Date.parse(ticket.screening.endsAt) ? 'NotUsed' : ticket.status
+}
+
+/** How many past screenings the list shows before "Show older". */
+export const PAST_GROUPS_SHOWN = 3
+
+/** The most recent past groups, or all of them once expanded. */
+export const pastGroupsShown = <T>(past: T[], expanded: boolean): T[] =>
+  expanded ? past : past.slice(0, PAST_GROUPS_SHOWN)
 
 /** Saves a blob through a temporary link, then releases the object URL. */
 export function downloadBlob(blob: Blob, fileName: string) {

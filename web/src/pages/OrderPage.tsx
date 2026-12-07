@@ -6,6 +6,7 @@ import { PdfDownloadButton } from '../components/PdfDownloadButton'
 import { QrDialog } from '../components/QrDialog'
 import { TicketRow } from '../components/TicketRow'
 import { locale, t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type Order } from '../lib/purchase'
@@ -83,9 +84,12 @@ function OrderView({ id }: { id: string }) {
   }
   if (order.isError) {
     return (
-      <p role="alert" className="alert my-12">
-        {t.order.loadError(order.error.message)}
-      </p>
+      <LoadError
+        className="alert my-12"
+        message={t.order.loadError}
+        error={order.error}
+        onRetry={() => void order.refetch()}
+      />
     )
   }
 
@@ -158,6 +162,7 @@ function OrderView({ id }: { id: string }) {
 function OrderTickets({ orderId }: { orderId: string }) {
   const [qrTicket, setQrTicket] = useState<Ticket | null>(null)
   const [emailOpen, setEmailOpen] = useState(false)
+  const [now] = useState(() => new Date())
   const tickets = useQuery({ queryKey: queryKeys.tickets, queryFn: ticketsApi.list })
 
   // One order is one screening, so its tickets only need the seat order.
@@ -180,15 +185,18 @@ function OrderTickets({ orderId }: { orderId: string }) {
           {t.order.ticketsLoading}
         </p>
       ) : tickets.isError ? (
-        <p role="alert" className="alert mt-3">
-          {t.order.ticketsError(tickets.error.message)}
-        </p>
+        <LoadError
+          className="alert mt-3"
+          message={t.order.ticketsError}
+          error={tickets.error}
+          onRetry={() => void tickets.refetch()}
+        />
       ) : (
         mine &&
         mine.length > 0 && (
           <ul className="mt-3 divide-y divide-rule border-y border-rule">
             {mine.map((ticket) => (
-              <TicketRow key={ticket.id} ticket={ticket} onShowQr={setQrTicket} />
+              <TicketRow key={ticket.id} ticket={ticket} now={now} onShowQr={setQrTicket} />
             ))}
           </ul>
         )

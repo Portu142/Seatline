@@ -5,16 +5,23 @@ import { PdfDownloadButton } from '../components/PdfDownloadButton'
 import { QrDialog } from '../components/QrDialog'
 import { TicketRow } from '../components/TicketRow'
 import { t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
-import { formatDay, formatTime, localDate } from '../lib/dates'
-import { groupByScreening, ticketsApi, type Ticket, type TicketGroup } from '../lib/tickets'
+import { formatDay, formatShortDate, formatTime, localDate } from '../lib/dates'
+import { groupByScreening, pastGroupsShown, ticketsApi, type Ticket, type TicketGroup } from '../lib/tickets'
 
 export function TicketsPage() {
   const [qrTicket, setQrTicket] = useState<Ticket | null>(null)
+  const [showAllPast, setShowAllPast] = useState(false)
   const tickets = useQuery({ queryKey: queryKeys.tickets, queryFn: ticketsApi.list })
 
-  const [now] = useState(() => Date.now())
-  const grouped = useMemo(() => (tickets.data ? groupByScreening(tickets.data, now) : null), [tickets.data, now])
+  const [now] = useState(() => new Date())
+  const grouped = useMemo(
+    () => (tickets.data ? groupByScreening(tickets.data, now.getTime()) : null),
+    [tickets.data, now],
+  )
+
+  const hiddenPast = grouped && !showAllPast ? grouped.past.length - pastGroupsShown(grouped.past, false).length : 0
 
   return (
     <div className="max-w-3xl py-12">
@@ -26,9 +33,12 @@ export function TicketsPage() {
         </p>
       )}
       {tickets.isError && (
-        <p role="alert" className="alert mt-6">
-          {t.tickets.loadError(tickets.error.message)}
-        </p>
+        <LoadError
+          className="alert mt-6"
+          message={t.tickets.loadError}
+          error={tickets.error}
+          onRetry={() => void tickets.refetch()}
+        />
       )}
 
       {grouped && grouped.upcoming.length === 0 && grouped.past.length === 0 && (
@@ -47,7 +57,7 @@ export function TicketsPage() {
           </h2>
           <div className="mt-3 space-y-6">
             {grouped.upcoming.map((group) => (
-              <ScreeningGroup key={group.screening.id} group={group} onShowQr={setQrTicket} />
+              <ScreeningGroup key={group.screening.id} group={group} now={now} onShowQr={setQrTicket} />
             ))}
           </div>
         </section>
@@ -59,10 +69,15 @@ export function TicketsPage() {
             {t.tickets.past}
           </h2>
           <div className="mt-3 space-y-6 opacity-60">
-            {grouped.past.map((group) => (
-              <ScreeningGroup key={group.screening.id} group={group} onShowQr={setQrTicket} />
+            {pastGroupsShown(grouped.past, showAllPast).map((group) => (
+              <ScreeningGroup key={group.screening.id} group={group} now={now} onShowQr={setQrTicket} />
             ))}
           </div>
+          {hiddenPast > 0 && (
+            <button type="button" className="btn-secondary mt-6" onClick={() => setShowAllPast(true)}>
+              {t.tickets.showOlder(hiddenPast)}
+            </button>
+          )}
         </section>
       )}
 
@@ -71,11 +86,31 @@ export function TicketsPage() {
   )
 }
 
-function ScreeningGroup({ group, onShowQr }: { group: TicketGroup; onShowQr: (ticket: Ticket) => void }) {
+function ScreeningGroup({
+  group,
+  now,
+  onShowQr,
+}: {
+  group: TicketGroup
+  now: Date
+  onShowQr: (ticket: Ticket) => void
+}) {
   const { screening } = group
   // The PDF belongs to an order; a screening can hold tickets from more than one, and a fully
   // cancelled order has no PDF to offer.
-  const orderIds = [...new Set(group.tickets.filter((x) => x.status !== 'Cancelled').map((x) => x.orderId))]
+  const live = group.tickets.filter((x) => x.status !== 'Cancelled')
+  const orders = [...new Map(live.map((x) => [x.orderId, x.orderPaidAt]))]
+    .sort((a, b) => Date.parse(a[1]) - Date.parse(b[1]))
+    .map(([orderId, paidAt]) => ({
+      orderId,
+      time: `${formatShortDate(paidAt)}, ${formatTime(paidAt)}`,
+      seats: live.filter((x) => x.orderId === orderId).map((x) => `${x.row}${x.number}`),
+    }))
+  // Orders paid in the same minute would read the same, so those also name their seats.
+  const label = (order: (typeof orders)[number]) => {
+    const clash = orders.some((o) => o !== order && o.time === order.time)
+    return t.tickets.pdfFor(clash ? `${order.time} · ${order.seats.join(', ')}` : order.time)
+  }
 
   return (
     <article className="border-l-4 border-ticket bg-paper-2 px-4 py-4">
@@ -89,16 +124,15 @@ function ScreeningGroup({ group, onShowQr }: { group: TicketGroup; onShowQr: (ti
 
       <ul className="mt-4 divide-y divide-rule border-y border-rule">
         {group.tickets.map((ticket) => (
-          <TicketRow key={ticket.id} ticket={ticket} onShowQr={onShowQr} />
+          <TicketRow key={ticket.id} ticket={ticket} now={now} onShowQr={onShowQr} />
         ))}
       </ul>
 
-      {orderIds.length > 0 && (
+      {orders.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-3">
-          {orderIds.map((orderId) => (
-            <PdfDownloadButton key={orderId} orderId={orderId}>
-              {t.tickets.downloadPdf}
-              {orderIds.length > 1 && ` (${orderId.replaceAll('-', '').slice(0, 8)})`}
+          {orders.map((order) => (
+            <PdfDownloadButton key={order.orderId} orderId={order.orderId}>
+              {orders.length > 1 ? label(order) : t.tickets.downloadPdf}
             </PdfDownloadButton>
           ))}
         </div>

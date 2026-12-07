@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router'
 import { locale, t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type Order } from '../lib/purchase'
@@ -45,9 +46,12 @@ export function SimulatedPaymentPage() {
   }
   if (order.isError) {
     return (
-      <p role="alert" className="alert my-12">
-        {t.payment.loadError(order.error.message)}
-      </p>
+      <LoadError
+        className="alert my-12"
+        message={t.payment.loadError}
+        error={order.error}
+        onRetry={() => void order.refetch()}
+      />
     )
   }
 

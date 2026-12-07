@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,7 @@ namespace Seatline.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthPolicies.Admin)]
 [Route("api/admin/movies")]
-public sealed class AdminMoviesController(AppDbContext db, TimeProvider clock) : ControllerBase
+public sealed partial class AdminMoviesController(AppDbContext db, TimeProvider clock) : ControllerBase
 {
     [HttpPost]
     [ProducesResponseType<MovieDto>(StatusCodes.Status201Created)]
@@ -84,14 +85,19 @@ public sealed class AdminMoviesController(AppDbContext db, TimeProvider clock) :
     private ActionResult? PosterError(MovieRequest request)
     {
         if (request.PosterUrl is null
+            || SitePoster().IsMatch(request.PosterUrl)
             || (Uri.TryCreate(request.PosterUrl, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps))
         {
             return null;
         }
 
-        ModelState.AddModelError(nameof(MovieRequest.PosterUrl), "PosterUrl must be an absolute https URL.");
+        ModelState.AddModelError(
+            nameof(MovieRequest.PosterUrl), "PosterUrl must be an absolute https URL or a /posters/<name>.svg path.");
         return ValidationProblem(ModelState);
     }
+
+    [GeneratedRegex(@"^/posters/[a-z0-9-]+\.svg\z")]
+    private static partial Regex SitePoster();
 
     private static void Apply(Movie movie, MovieRequest request)
     {

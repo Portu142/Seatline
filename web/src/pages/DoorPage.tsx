@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { QrScanner } from '../components/QrScanner'
 import { VerdictOverlay } from '../components/VerdictOverlay'
 import { t } from '../i18n'
+import { humanError } from '../lib/errors'
+import { LoadError } from '../components/LoadError'
 import { ApiError } from '../lib/api'
 import { formatTime } from '../lib/dates'
 import { cinemaDate, createDuplicateFilter, defaultScreening, doorApi, doorKeys, type TicketVerdict } from '../lib/door'
@@ -72,7 +74,7 @@ export function DoorPage() {
         // No verdict came back (network or server error): let the camera retry the same code without moving it
         // away. A 429 keeps the filter, so a code held in view does not hammer the rate limit.
         if (!(failure instanceof ApiError) || failure.status >= 500) shouldProcess.reset()
-        setError(t.door.checkFailed(failure instanceof Error ? failure.message : String(failure)))
+        setError(`${t.door.checkFailed} ${humanError(failure)}`)
       }
     },
   })
@@ -106,8 +108,8 @@ export function DoorPage() {
   }
 
   return (
-    <section aria-labelledby="door-heading" className="mx-auto max-w-xl py-6 sm:py-10">
-      <h1 id="door-heading" className="sr-only">
+    <section aria-labelledby="door-heading" className="mx-auto max-w-xl py-4 sm:py-10">
+      <h1 id="door-heading" className="font-display text-3xl sm:text-4xl">
         {t.door.title}
       </h1>
 
@@ -117,15 +119,18 @@ export function DoorPage() {
         </p>
       )}
       {screenings.isError && (
-        <p role="alert" className="alert">
-          {t.door.loadError(screenings.error.message)}
-        </p>
+        <LoadError
+          className="alert"
+          message={t.door.loadError}
+          error={screenings.error}
+          onRetry={() => void screenings.refetch()}
+        />
       )}
       {screenings.isSuccess && list.length === 0 && <p className="text-ink-soft">{t.door.empty}</p>}
 
       {selected && (
         <>
-          <div className="flex items-end justify-between gap-4">
+          <div className="mt-3 flex items-end justify-between gap-4">
             <label className="min-w-0 flex-1 text-sm font-medium text-ink-soft">
               {t.door.screening}
               <select
@@ -145,7 +150,7 @@ export function DoorPage() {
             </label>
             <p className="shrink-0 text-right" aria-label={t.door.counter(selected.inside, selected.sold)}>
               <span aria-hidden="true">
-                <span className="font-display text-5xl">{selected.inside}</span>
+                <span className="font-display text-4xl sm:text-5xl">{selected.inside}</span>
                 <span className="font-display text-2xl text-ink-soft"> / {selected.sold}</span>
                 <span className="block text-sm text-ink-soft">{t.door.inside}</span>
               </span>
@@ -156,7 +161,7 @@ export function DoorPage() {
             <p className="mt-2 text-sm text-ink-soft">{t.door.opensAtHint(formatTime(selected.opensAt))}</p>
           )}
 
-          <div className="mt-5">
+          <div className="mt-4 sm:mt-5">
             <QrScanner onCode={onCameraCode} />
           </div>
 

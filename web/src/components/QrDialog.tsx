@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Dialog } from './Dialog'
 import { t } from '../i18n'
+import { LoadError } from './LoadError'
 import { queryKeys } from '../lib/catalog'
 import { ticketsApi, type Ticket } from '../lib/tickets'
 
@@ -38,9 +39,12 @@ function QrBody({ ticket }: { ticket: Ticket }) {
         {url ? (
           <img src={url} alt={t.tickets.qrAlt(seat, ticket.screening.movieTitle)} className="size-full" />
         ) : qr.isError ? (
-          <p role="alert" className="text-sm text-[#b4232c]">
-            {t.tickets.qrError(qr.error.message)}
-          </p>
+          <LoadError
+            className="text-sm text-[#b4232c]"
+            message={t.tickets.qrError}
+            error={qr.error}
+            onRetry={() => void qr.refetch()}
+          />
         ) : (
           <p role="status" className="text-sm text-[#4a4a4a]">
             {t.tickets.qrLoading}

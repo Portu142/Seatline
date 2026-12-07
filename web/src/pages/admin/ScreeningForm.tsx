@@ -4,8 +4,9 @@ import { useId, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { t } from '../../i18n'
-import { ApiError } from '../../lib/api'
+import { LoadError } from '../../components/LoadError'
 import { catalogApi, queryKeys } from '../../lib/catalog'
+import { humanError, isClientError } from '../../lib/errors'
 import { formatTime, localToUtcIso, nextDays } from '../../lib/dates'
 
 const CLEANING_GAP_MINUTES = 15
@@ -79,7 +80,7 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
     },
     onError: (error) =>
       setServerError(
-        error instanceof ApiError ? (error.status === 409 ? t.screeningForm.overlap : error.message) : t.errors.network,
+        isClientError(error) ? (error.status === 409 ? t.screeningForm.overlap : error.message) : humanError(error),
       ),
   })
 
@@ -111,10 +112,13 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
       </p>
     )
   }
-  if (movies.isError || auditoriums.isError || !auditorium) {
+  if (movies.isError || auditoriums.isError) {
+    return <LoadError className="text-alert" error={movies.error ?? auditoriums.error} />
+  }
+  if (!auditorium) {
     return (
       <p role="alert" className="text-alert">
-        {movies.error?.message ?? auditoriums.error?.message ?? t.screeningForm.noAuditorium}
+        {t.screeningForm.noAuditorium}
       </p>
     )
   }

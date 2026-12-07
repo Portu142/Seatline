@@ -33,6 +33,29 @@ public sealed class ScreeningTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task Screening_detail_includes_the_film_details()
+    {
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+        var created = await admin.PostAsJsonAsync(
+            "/api/admin/movies",
+            new MovieRequest($"Detail movie {Guid.NewGuid():N}", "A caretaker keeps a greenhouse alive.", 104, "16",
+                "/posters/glass-orchard.svg"),
+            Ct);
+        var movie = (await created.Content.ReadFromJsonAsync<MovieDto>(Ct))!;
+        var screening = await CatalogApi.CreateScreeningAsync(admin, movie.Id, factory.NextSlot());
+        using var anonymous = factory.CreateClient();
+
+        var detail = (await anonymous.GetFromJsonAsync<ScreeningDetailDto>($"/api/screenings/{screening.Id}", Ct))!;
+
+        Assert.Equal(screening.Id, detail.Id);
+        Assert.Equal(movie.Title, detail.MovieTitle);
+        Assert.Equal("A caretaker keeps a greenhouse alive.", detail.Synopsis);
+        Assert.Equal(104, detail.DurationMinutes);
+        Assert.Equal("16", detail.AgeRating);
+        Assert.Equal("/posters/glass-orchard.svg", detail.PosterUrl);
+    }
+
+    [Fact]
     public async Task Overlapping_screening_is_rejected_with_409()
     {
         using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");

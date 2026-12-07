@@ -90,8 +90,11 @@ public sealed class TicketEndpointTests(SeatlineApiFactory factory)
         var soonOrder = await BuyAsync(host, mine, soon.Id, "C6", "C5");
         await BuyAsync(host, other, theirs.Id, "C7");
         var now = DateTimeOffset.UtcNow;
+        var soonPaidAt = now.AddDays(-2);
         await factory.WithDbAsync(async db =>
         {
+            await db.Orders.Where(o => o.Id == soonOrder).ExecuteUpdateAsync(
+                o => o.SetProperty(x => x.PaidAt, soonPaidAt), Ct);
             await db.Screenings.Where(s => s.Id == soon.Id).ExecuteUpdateAsync(
                 s => s.SetProperty(x => x.StartsAt, now.AddHours(1)).SetProperty(x => x.EndsAt, now.AddHours(3)), Ct);
             await db.Screenings.Where(s => s.Id == later.Id).ExecuteUpdateAsync(
@@ -105,6 +108,8 @@ public sealed class TicketEndpointTests(SeatlineApiFactory factory)
         Assert.Equal([soonOrder, soonOrder, laterOrder, pastOrder], tickets.Select(t => t.OrderId));
         Assert.Equal(["C5", "C6", "C3", "C4"], tickets.Select(t => $"{t.Row}{t.Number}"));
         Assert.All(tickets, t => Assert.Equal("Valid", t.Status));
+        Assert.All(tickets.Where(t => t.OrderId == soonOrder), t => Assert.Equal(soonPaidAt.ToUnixTimeMilliseconds(), t.OrderPaidAt.ToUnixTimeMilliseconds()));
+        Assert.All(tickets.Where(t => t.OrderId != soonOrder), t => Assert.InRange(t.OrderPaidAt, now.AddMinutes(-5), now.AddMinutes(5)));
         var first = tickets[0];
         Assert.Equal(soon.Id, first.Screening.Id);
         Assert.False(string.IsNullOrWhiteSpace(first.Screening.MovieTitle));

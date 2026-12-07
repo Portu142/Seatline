@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+<title>Paper Moons over Valparo</title>
+<defs><clipPath id="p"><rect x="24" y="24" width="352" height="392"/></clipPath></defs>
+<rect width="400" height="600" fill="#f5e9c8"/>
+<rect x="24" y="24" width="352" height="392" fill="#2b2f6b"/>
+<g clip-path="url(#p)">
+<g fill="#f5e9c8" opacity="0.75"><circle cx="360.5" cy="170.8" r="1.3"/><circle cx="112.4" cy="87.4" r="1.3"/><circle cx="294.3" cy="81.9" r="1.3"/><circle cx="100.2" cy="176.6" r="1.3"/><circle cx="264.9" cy="147.9" r="1.3"/><circle cx="136.3" cy="103.1" r="1.3"/><circle cx="93.8" cy="75.5" r="1.3"/><circle cx="228.1" cy="69.5" r="1.3"/><circle cx="217.9" cy="55.1" r="1.3"/><circle cx="155.3" cy="133.6" r="1.3"/><circle cx="94.6" cy="111.8" r="1.3"/><circle cx="346.1" cy="32" r="1.3"/><circle cx="335.1" cy="32.5" r="1.3"/><circle cx="207.7" cy="190.2" r="1.3"/><circle cx="56" cy="137.4" r="1.3"/><circle cx="276.5" cy="71.8" r="1.3"/><circle cx="149.1" cy="193.9" r="1.3"/><circle cx="101" cy="125.9" r="1.3"/><circle cx="216.7" cy="142.7" r="1.3"/><circle cx="263.2" cy="84.6" r="1.3"/><circle cx="213.8" cy="102.6" r="1.3"/><circle cx="111.7" cy="41.5" r="1.3"/><circle cx="326.3" cy="94.6" r="1.3"/><circle cx="291.1" cy="121.6" r="1.3"/><circle cx="263.6" cy="181.4" r="1.3"/><circle cx="282.9" cy="74.7" r="1.3"/><circle cx="335.4" cy="103.1" r="1.3"/><circle cx="41.5" cy="41.1" r="1.3"/><circle cx="52.6" cy="125.7" r="1.3"/><circle cx="359.3" cy="83.6" r="1.3"/></g>
+<path d="M228 24V82" stroke="#f5e9c8" stroke-width="1.2" opacity=".7"/>
+<path d="M228 82A52 52 0 1 0 228 186A40 52 0 1 1 228 82Z" fill="#f5e9c8"/>
+<path d="M200 98Q186 134 200 170" fill="none" stroke="#2b2f6b" stroke-width="1" stroke-dasharray="3 3" opacity=".4"/>
+<circle cx="196" cy="122" r="3" fill="#2b2f6b"/>
+<path d="M190 146Q198 152 206 146" fill="none" stroke="#2b2f6b" stroke-width="2" stroke-linecap="round"/>
+<path d="M120 24V81" stroke="#f5e9c8" stroke-width="1" opacity=".6"/><polygon points="120,81 122.9,88 130.5,88.6 124.7,93.5 126.5,100.9 120,97 113.5,100.9 115.3,93.5 109.5,88.6 117.1,88" fill="#d9653b"/><path d="M312 24V109" stroke="#f5e9c8" stroke-width="1" opacity=".6"/><polygon points="312,109 314.4,114.7 320.6,115.2 315.9,119.3 317.3,125.3 312,122 306.7,125.3 308.1,119.3 303.4,115.2 309.6,114.7" fill="#d9653b"/><path d="M160 24V143" stroke="#f5e9c8" stroke-width="1" opacity=".6"/><polygon points="160,143 161.9,147.5 166.7,147.8 163,151 164.1,155.7 160,153.2 155.9,155.7 157,151 153.3,147.8 158.1,147.5" fill="#d9653b"/>
+<path d="M24 330L24 300Q120 300 200 360L230 372H24Z" fill="#2b2f6b" opacity=".6"/>
+<rect x="24" y="262" width="48" height="70" fill="#d9653b"/><path d="M21 262L48.0 248L75 262Z" fill="#2b2f6b" opacity=".85"/><rect x="34" y="274" width="8" height="10" fill="#f5e9c8" opacity=".85"/><rect x="54" y="274" width="8" height="10" fill="#f5e9c8" opacity=".85"/><rect x="64" y="284" width="40" height="60" fill="#f5e9c8"/><path d="M61 284L84.0 270L107 284Z" fill="#2b2f6b" opacity=".85"/><rect x="74" y="296" width="8" height="10" fill="#2b2f6b" opacity=".85"/><rect x="86" y="296" width="8" height="10" fill="#d9653b" opacity=".85"/><rect x="98" y="300" width="46" height="56" fill="#2f8f8a"/><path d="M95 300L121.0 286L147 300Z" fill="#2b2f6b" opacity=".85"/><rect x="108" y="312" width="8" height="10" fill="#f5e9c8" opacity=".85"/><rect x="126" y="312" width="8" height="10" fill="#d9653b" opacity=".85"/><rect x="138" y="318" width="40" height="50" fill="#d9653b"/><path d="M135 318L158.0 304L181 318Z" fill="#2b2f6b" opacity=".85"/><rect x="148" y="330" width="8" height="10" fill="#f5e9c8" opacity=".85"/><rect x="160" y="330" width="8" height="10" fill="#f5e9c8" opacity=".85"/><rect x="172" y="330" width="48" height="40" fill="#f5e9c8"/><path d="M169 330L196.0 316L223 330Z" fill="#2b2f6b" opacity=".85"/><rect x="182" y="342" width="8" height="10" fill="#2b2f6b" opacity=".85"/><rect x="202" y="342" width="8" height="10" fill="#d9653b" opacity=".85"/><rect x="300" y="300" width="44" height="70" fill="#f5e9c8"/><path d="M297 300L322.0 286L347 300Z" fill="#2b2f6b" opacity=".85"/><rect x="310" y="312" width="8" height="10" fill="#2b2f6b" opacity=".85"/><rect x="326" y="312" width="8" height="10" fill="#d9653b" opacity=".85"/><rect x="334" y="284" width="42" height="90" fill="#2f8f8a"/><path d="M331 284L355.0 270L379 284Z" fill="#2b2f6b" opacity=".85"/><rect x="344" y="296" width="8" height="10" fill="#f5e9c8" opacity=".85"/><rect x="358" y="296" width="8" height="10" fill="#d9653b" opacity=".85"/>
+<path d="M288 300H346" stroke="#2b2f6b" stroke-width="3"/>
+<g stroke="#f5e9c8" stroke-width="2.2" stroke-linecap="round"><path d="M318 298L308 270L328 298M318 270V298"/></g>
+<rect x="296" y="252" width="48" height="12" rx="3" fill="#d9653b" transform="rotate(-38 318 262)"/>
+<rect x="334" y="232" width="10" height="16" rx="2" fill="#f5e9c8" transform="rotate(-38 318 262)"/>
+<g fill="#1d2050"><circle cx="54" cy="234" r="7"/><path d="M46 244Q54 238 62 244L66 262H42Z"/></g>
+<path d="M58 246L74 236M66 232H84M75 228V238" stroke="#1d2050" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M68 233L88 276M84 233L96 276M75 238L92 270" stroke="#f5e9c8" stroke-width=".8" opacity=".8"/>
+<g fill="#d9653b"><circle cx="92" cy="268" r="4"/><path d="M88 272H96L98 286H86Z"/></g>
+<rect x="24" y="368" width="352" height="48" fill="#2f8f8a"/>
+<g stroke="#f5e9c8" stroke-width="2" stroke-linecap="round" opacity=".7"><path d="M121.7 384.9h10"/><path d="M235 382.7h17"/><path d="M208.4 391.2h10"/><path d="M197.3 407.6h17"/><path d="M80.3 401.1h10"/><path d="M213.1 380.6h17"/><path d="M278.6 395.3h10"/><path d="M133.7 399.8h17"/><path d="M198.1 402.5h10"/><path d="M315.5 407.1h17"/><path d="M307.7 406.1h10"/><path d="M347.1 399h17"/><path d="M104.3 402h10"/><path d="M326.2 402.6h17"/><path d="M278.9 372h10"/><path d="M65.9 405.2h17"/><path d="M54.6 387.2h10"/><path d="M132.6 406.6h17"/></g>
+<path d="M250 362H296L288 372H258Z" fill="#f5e9c8"/><path d="M272 362V340L286 360Z" fill="#d9653b"/>
+</g>
+<g font-family="Archivo, 'Archivo Narrow', 'Arial Narrow', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<text x="24" y="442" font-size="11.5" font-weight="700" letter-spacing="2.4" fill="#d9653b">ONE IMPOSSIBLE SHOW</text>
+<g font-size="54" font-weight="800" fill="#2b2f6b"><text x="24" y="495" textLength="324" lengthAdjust="spacingAndGlyphs">PAPER MOONS</text><text x="24" y="545" textLength="345.6" lengthAdjust="spacingAndGlyphs">OVER VALPARO</text></g>
+<rect x="24" y="560" width="352" height="1.5" fill="#2b2f6b" opacity=".5"/>
+<g font-size="9.5" font-weight="700" letter-spacing="2" fill="#2b2f6b" opacity=".8">
+<text x="24" y="580">SEATLINE ORIGINALS</text>
+<text x="376" y="580" text-anchor="end">05 / 06</text>
+</g>
+</g>
+</svg>

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+<title>The Lighthouse Cartographer</title>
+<defs><clipPath id="p"><rect x="24" y="24" width="352" height="392"/></clipPath></defs>
+<rect width="400" height="600" fill="#ece2cb"/>
+<rect x="24" y="24" width="352" height="392" fill="#1e3a4f"/>
+<g clip-path="url(#p)">
+<g stroke="#ece2cb" stroke-width="1" opacity=".13"><path d="M68 24V416"/><path d="M112 24V416"/><path d="M156 24V416"/><path d="M200 24V416"/><path d="M244 24V416"/><path d="M288 24V416"/><path d="M332 24V416"/><path d="M24 68H376"/><path d="M24 112H376"/><path d="M24 156H376"/><path d="M24 200H376"/><path d="M24 244H376"/><path d="M24 288H376"/><path d="M24 332H376"/><path d="M24 376H376"/></g>
+<path d="M376 146C330 154 322 214 292 230C258 248 272 290 236 310C200 330 150 322 120 356C100 378 62 380 18 394" transform="translate(-40 -30)" fill="none" stroke="#ece2cb" stroke-width="1.5" stroke-dasharray="1 5" stroke-linecap="round" opacity=".45"/>
+<path d="M376 146C330 154 322 214 292 230C258 248 272 290 236 310C200 330 150 322 120 356C100 378 62 380 18 394" transform="translate(-20 -15)" fill="none" stroke="#ece2cb" stroke-width="1.5" stroke-dasharray="7 6" opacity=".7"/>
+<g transform="translate(92 236)"><circle r="34" fill="none" stroke="#ece2cb" stroke-width="1.2" opacity=".55"/><circle r="26" fill="none" stroke="#ece2cb" stroke-width=".8" stroke-dasharray="2 3" opacity=".55"/><path d="M0-44L6-6L44 0L6 6L0 44L-6 6L-44 0L-6-6Z" fill="#ece2cb"/><path d="M0-44L6-6L0 0ZM44 0L6 6L0 0ZM0 44L-6 6L0 0ZM-44 0L-6-6L0 0Z" fill="#1e3a4f" opacity=".35"/><path d="M-20-20L20 20M20-20L-20 20" stroke="#ece2cb" stroke-width="1.2" opacity=".55"/><path d="M-3-50V-60L3-50V-60" fill="none" stroke="#ece2cb" stroke-width="1.4"/></g>
+<path d="M336 94L24 18L24 190Z" fill="#f2c14e" opacity=".22"/>
+<path d="M336 94L24 58L24 140Z" fill="#f2c14e" opacity=".9"/>
+<path d="M376 146C330 154 322 214 292 230C258 248 272 290 236 310C200 330 150 322 120 356C100 378 62 380 18 394L18 420L380 420Z" fill="#ece2cb"/>
+<g fill="none" stroke="#1e3a4f" stroke-width="1.2" opacity=".35">
+<path d="M376 146C330 154 322 214 292 230C258 248 272 290 236 310C200 330 150 322 120 356C100 378 62 380 18 394" transform="translate(16 16)"/><path d="M376 146C330 154 322 214 292 230C258 248 272 290 236 310C200 330 150 322 120 356C100 378 62 380 18 394" transform="translate(34 32)"/>
+<path d="M376 146C330 154 322 214 292 230C258 248 272 290 236 310C200 330 150 322 120 356C100 378 62 380 18 394" transform="translate(54 50)" stroke-dasharray="4 4"/></g>
+<path d="M150 384l8 8m0-8l-8 8" stroke="#c2553a" stroke-width="2.4" stroke-linecap="round"/>
+<path d="M154 388C190 372 214 352 250 344" fill="none" stroke="#c2553a" stroke-width="1.6" stroke-dasharray="3 4"/>
+<path d="M304 202Q314 186 338 183Q360 180 380 160V240H304Z" fill="#ece2cb"/>
+<path d="M323 190L349 190L345 112L327 112Z" fill="#f7f1e3"/>
+<g clip-path="url(#t)"><defs><clipPath id="t"><path d="M323 190L349 190L345 112L327 112Z"/></clipPath></defs>
+<g fill="#c2553a"><rect x="320" y="124" width="32" height="14"/><rect x="320" y="152" width="32" height="14"/><rect x="320" y="180" width="32" height="12"/></g></g>
+<rect x="322" y="106" width="28" height="6" fill="#1e3a4f"/>
+<rect x="328" y="88" width="16" height="18" fill="#f2c14e"/>
+<path d="M328 88V106M336 88V106M344 88V106" stroke="#1e3a4f" stroke-width="1.5"/>
+<path d="M324 88L348 88L336 74Z" fill="#c2553a"/>
+<circle cx="336" cy="71" r="2.5" fill="#c2553a"/>
+</g>
+<g font-family="Archivo, 'Archivo Narrow', 'Arial Narrow', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<text x="24" y="442" font-size="11.5" font-weight="700" letter-spacing="2.4" fill="#c2553a">THE COAST MOVES EVERY NIGHT</text>
+<g font-size="54" font-weight="800" fill="#1e3a4f"><text x="24" y="495" textLength="352" lengthAdjust="spacingAndGlyphs">THE LIGHTHOUSE</text><text x="24" y="545" textLength="340.9" lengthAdjust="spacingAndGlyphs">CARTOGRAPHER</text></g>
+<rect x="24" y="560" width="352" height="1.5" fill="#1e3a4f" opacity=".5"/>
+<g font-size="9.5" font-weight="700" letter-spacing="2" fill="#1e3a4f" opacity=".8">
+<text x="24" y="580">SEATLINE ORIGINALS</text>
+<text x="376" y="580" text-anchor="end">01 / 06</text>
+</g>
+</g>
+</svg>

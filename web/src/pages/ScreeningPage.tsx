@@ -2,12 +2,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { useAuth } from '../auth/useAuth'
-import { HoldPanel } from '../components/HoldPanel'
+import { HoldAction, HoldPanel } from '../components/HoldPanel'
+import { MobileBuyBar } from '../components/MobileBuyBar'
+import { Poster } from '../components/Poster'
+import { RatingBadge } from '../components/RatingBadge'
 import { SeatLegend, SeatMap } from '../components/SeatMap'
 import { language, locale, t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
-import { remainingSeconds } from '../lib/countdown'
+import { remainingSeconds, serverOffsetMs } from '../lib/countdown'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type MyHold, type SeatMap as SeatMapData, type SeatMapSeat } from '../lib/purchase'
 import {
@@ -166,8 +170,10 @@ function Screening({ id }: { id: string }) {
     },
   )
 
+  // How far the server clock is ahead of this device's, learnt when the hold was created (0 for a hold found on load).
+  const [serverOffset, setServerOffset] = useState(0)
   const now = useNow(hold !== null)
-  const remaining = hold && now > 0 ? remainingSeconds(hold.expiresAt, now) : null
+  const remaining = hold && now > 0 ? remainingSeconds(hold.expiresAt, now, serverOffset) : null
 
   // The countdown reached zero: the hold is over for us even before the sweeper frees the seats.
   const expiredHoldId = remaining === 0 ? hold?.holdId : undefined
@@ -192,6 +198,7 @@ function Screening({ id }: { id: string }) {
         pendingPaymentUrl: null,
       }
       queryClient.setQueryData<MyHold | null>(queryKeys.myHold(id), next)
+      setServerOffset(serverOffsetMs(created.serverNow, Date.now()))
       setTrackedHoldId(created.holdId)
       setSelected(created.seats.map((seat) => seat.id))
     },
@@ -235,7 +242,8 @@ function Screening({ id }: { id: string }) {
 
   if (screening.isPending || seatMap.isPending) {
     return (
-      <p role="status" className="py-12 text-ink-soft">
+      // A full screen tall, like the page it stands in for, so the footer is not on screen before and pushed away after.
+      <p role="status" className="min-h-screen py-12 text-ink-soft">
         {t.screening.loading}
       </p>
     )
@@ -245,9 +253,21 @@ function Screening({ id }: { id: string }) {
     const notFound = loadError instanceof ApiError && loadError.status === 404
     return (
       <div className="py-12">
-        <p role="alert" className="alert">
-          {notFound ? t.screening.notFound : t.screening.loadError(loadError?.message ?? '')}
-        </p>
+        {notFound ? (
+          <p role="alert" className="alert">
+            {t.screening.notFound}
+          </p>
+        ) : (
+          <LoadError
+            className="alert"
+            message={t.screening.loadError}
+            error={loadError}
+            onRetry={() => {
+              void screening.refetch()
+              void seatMap.refetch()
+            }}
+          />
+        )}
         <Link to="/" className="mt-6 inline-block text-sm font-medium underline underline-offset-4">
           {t.screening.back}
         </Link>
@@ -282,20 +302,63 @@ function Screening({ id }: { id: string }) {
     holdMutation.mutate(seatIds)
   }
 
+  const total = euro.format(chosenSeats.length * show.price)
+  const panelRemaining = heldExactly ? remaining : null
+  // One primary action, shown by the desktop panel and the phone bar alike (only one of them is visible at a time).
+  const action = closed ? null : (
+    <HoldAction
+      count={chosenSeats.length}
+      total={total}
+      remaining={panelRemaining}
+      holdDiffers={hold !== null && !heldExactly}
+      anonymous={authStatus === 'anonymous'}
+      waiting={authStatus === 'loading'}
+      holding={holdMutation.isPending}
+      paying={payMutation.isPending || payMutation.isSuccess}
+      onContinue={onContinue}
+      onPay={() => hold && payMutation.mutate(hold.holdId)}
+    />
+  )
+
   return (
     <div className="pt-8 pb-0 sm:pt-12 lg:pb-16">
       <Link to="/" className="text-sm font-medium text-ink-soft transition-colors hover:text-ink">
         {t.screening.back}
       </Link>
-      <header className="mt-3">
-        <h1 className="font-display text-[clamp(2.5rem,6vw,4.5rem)] break-words">{show.movieTitle}</h1>
-        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-ink-soft">
-          <span className="font-medium text-ink">
-            {formatDay(localDate(show.startsAt))}, {formatTime(show.startsAt)}
-          </span>
-          <span>{t.screening.hall}</span>
-          <span>{t.screening.perSeat(euro.format(show.price))}</span>
-        </p>
+      <header className="mt-3 flex gap-4 sm:gap-8">
+        {/* Small poster on phones keeps the header short enough for the seat map to be one scroll away. Both are
+            eager: only one shows per breakpoint and they share one URL, so the browser fetches the image once. */}
+        <Poster
+          title={show.movieTitle}
+          posterUrl={show.posterUrl}
+          size="sm"
+          loading="eager"
+          className="mt-1 shrink-0 sm:hidden"
+        />
+        <Poster
+          title={show.movieTitle}
+          posterUrl={show.posterUrl}
+          size="lg"
+          loading="eager"
+          className="hidden shrink-0 sm:block"
+        />
+        <div className="min-w-0 flex-1">
+          <h1 className="font-display text-[clamp(2rem,6vw,4.5rem)] break-words">{show.movieTitle}</h1>
+          <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-ink-soft">
+            <span className="font-medium text-ink">
+              {formatDay(localDate(show.startsAt))}, {formatTime(show.startsAt)}
+            </span>
+            <span>{t.screening.hall}</span>
+            <span>{t.screening.perSeat(euro.format(show.price))}</span>
+            <span>{t.billboard.minutes(show.durationMinutes)}</span>
+            <RatingBadge rating={show.ageRating} />
+          </p>
+          {show.synopsis && (
+            <p className="mt-3 line-clamp-3 max-w-prose text-sm text-ink-soft sm:mt-4 sm:line-clamp-none sm:text-base">
+              {show.synopsis}
+            </p>
+          )}
+        </div>
       </header>
 
       {(closed || notice) && (
@@ -309,22 +372,16 @@ function Screening({ id }: { id: string }) {
           <SeatMap seats={seats} selected={selectedSet} mine={mine} onToggle={onToggle} readOnly={closed} />
           <SeatLegend />
         </div>
-        <div className="sticky bottom-0 z-10 -mx-4 mt-8 border-t border-rule bg-paper px-4 py-4 sm:-mx-6 sm:px-6 lg:top-6 lg:bottom-auto lg:mx-0 lg:mt-0 lg:border-t-0 lg:bg-transparent lg:p-0">
+        <div className="hidden lg:sticky lg:top-6 lg:block">
           <HoldPanel
             seatNames={chosenSeats.map((seat) => t.screening.seatName(seat.row, seat.number))}
-            total={euro.format(chosenSeats.length * show.price)}
-            remaining={heldExactly ? remaining : null}
-            holdDiffers={hold !== null && !heldExactly}
-            anonymous={authStatus === 'anonymous'}
-            waiting={authStatus === 'loading'}
-            closed={closed}
-            holding={holdMutation.isPending}
-            paying={payMutation.isPending || payMutation.isSuccess}
-            onContinue={onContinue}
-            onPay={() => hold && payMutation.mutate(hold.holdId)}
+            total={total}
+            remaining={panelRemaining}
+            action={action}
           />
         </div>
       </div>
+      <MobileBuyBar seats={chosenSeats} total={total} remaining={panelRemaining} action={action} />
     </div>
   )
 }

@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { OccupancyMap } from '../../components/OccupancyMap'
 import { t } from '../../i18n'
+import { LoadError } from '../../components/LoadError'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
 import { barSegments, occupancyApi, occupancyKeys, type Occupancy } from '../../lib/occupancy'
 import { useOccupancyUpdates } from '../../lib/useOccupancyUpdates'
@@ -78,11 +79,7 @@ export function OccupancyPage() {
           {t.occupancy.loading}
         </p>
       )}
-      {day.isError && (
-        <p role="alert" className="mt-6 text-alert">
-          {day.error.message}
-        </p>
-      )}
+      {day.isError && <LoadError className="mt-6 text-alert" error={day.error} onRetry={() => void day.refetch()} />}
       {day.data && day.data.length === 0 && <p className="mt-6 text-ink-soft">{t.screenings.empty(formatDay(date))}</p>}
       {day.data && day.data.length > 0 && (
         <ul className="mt-4 divide-y divide-rule border-y border-rule">
@@ -91,7 +88,7 @@ export function OccupancyPage() {
             const toCome = Math.max(0, o.sold - o.inside)
             return (
               <li key={o.screeningId} className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3.5">
-                <div className="w-48 shrink-0">
+                <div className="w-full shrink-0 sm:w-48">
                   <span className={`font-display text-2xl ${cancelled ? 'text-ink-soft line-through' : ''}`}>
                     {formatTime(o.startsAt)}
                   </span>
@@ -141,11 +138,7 @@ export function OccupancyPage() {
             {t.occupancy.loadingMap}
           </p>
         )}
-        {map.isError && (
-          <p role="alert" className="text-alert">
-            {map.error.message}
-          </p>
-        )}
+        {map.isError && <LoadError className="text-alert" error={map.error} onRetry={() => void map.refetch()} />}
         {map.data && <OccupancyMap map={map.data} />}
       </Dialog>
     </section>

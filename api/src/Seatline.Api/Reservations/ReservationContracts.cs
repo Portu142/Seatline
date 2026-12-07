@@ -8,7 +8,9 @@ public sealed record SeatRefDto(Guid Id, string Row, int Number)
     public string ToLabel() => $"{Row}{Number}";
 }
 
-public sealed record HoldDto(Guid HoldId, Guid ScreeningId, IReadOnlyList<SeatRefDto> Seats, DateTimeOffset ExpiresAt);
+/// <param name="ServerNow">The server's clock when the hold was created, so clients can correct a skewed device clock.</param>
+public sealed record HoldDto(
+    Guid HoldId, Guid ScreeningId, IReadOnlyList<SeatRefDto> Seats, DateTimeOffset ExpiresAt, DateTimeOffset ServerNow);
 
 /// <summary>One seat of a screening. <see cref="State"/> is <c>available</c>, <c>held</c> or <c>sold</c>.</summary>
 public sealed record SeatStateDto(Guid Id, string Row, int Number, string Kind, string State, bool HeldByMe);

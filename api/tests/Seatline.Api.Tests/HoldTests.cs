@@ -109,6 +109,9 @@ public sealed class HoldTests(SeatlineApiFactory factory)
             hold.ExpiresAt,
             DateTimeOffset.UtcNow.AddMinutes(10).AddSeconds(-30),
             DateTimeOffset.UtcNow.AddMinutes(10).AddSeconds(5));
+        // The server's own clock, so the web countdown can ignore a wrong device clock.
+        Assert.InRange(hold.ServerNow, DateTimeOffset.UtcNow.AddSeconds(-30), DateTimeOffset.UtcNow.AddSeconds(5));
+        Assert.InRange(hold.ExpiresAt - hold.ServerNow, TimeSpan.FromMinutes(10).Subtract(TimeSpan.FromSeconds(5)), TimeSpan.FromMinutes(10).Add(TimeSpan.FromSeconds(5)));
 
         var map = await MapAsync(me, screening.Id);
         Assert.Equal(screening.Id, map.ScreeningId);

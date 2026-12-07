@@ -1,0 +1,497 @@
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
+using Seatline.Api.Emails;
+using Seatline.Api.Payments;
+using Seatline.Api.Reservations;
+using Seatline.Api.Tickets;
+
+namespace Seatline.Api.Data;
+
+/// <summary>
+/// Sells seats in the demo week so every screen (seat map, occupancy, sales, "My tickets", door) shows a cinema in
+/// use. It writes exactly the rows a confirmed purchase produces (a Paid simulated order with its seats, one Sold
+/// reservation and one ticket per seat) but never an email to send. Buyers are hidden audience accounts, plus a
+/// small history for <c>customer@</c>, whose two orders get a <see cref="OutgoingEmailStatus.NotSent"/> email row
+/// (composed like <see cref="TicketBackfill"/> does, never claimed by the sender) so the in-app viewer can show it. A screening is filled only while it has no order (any status) and no
+/// reservation, so real sales are never mixed with seeded ones. Each screening is one transaction: the unique
+/// indexes still apply, and a violation rolls back that screening only. On every run, tickets of seeded orders whose
+/// screening has since started are marked Used by the same per-order rule (see <c>AgeAsync</c>), so a long-lived
+/// database keeps looking used.
+/// </summary>
+public static class DemoSalesSeeder
+{
+    public const int AudienceCount = 12;
+
+    /// <summary>Seats every upcoming screening keeps free, so the demo can always buy (the 85 % cap leaves 30).</summary>
+    public const int MinFreeSeatsUpcoming = 30;
+
+    /// <summary>
+    /// Payment ids of seeded orders start with this, unlike real simulated payments (<c>sim_pay_</c>) and Stripe
+    /// (<c>pi_</c>): <see cref="TicketBackfill"/> uses it to leave them without a confirmation email row.
+    /// </summary>
+    public const string PaymentIdPrefix = "sim_seed_";
+
+    private const string CustomerEmail = "customer@seatline.dev";
+    private const string ValidatorEmail = "validator@seatline.dev";
+    private const double MinFill = 0.15;
+    private const double MaxFill = 0.85;
+    private const double NoShowChance = 0.1;
+    private const int HallSeats = HallLayout.Rows * HallLayout.SeatsPerRow;
+    private const int HalfRow = HallLayout.SeatsPerRow / 2;
+
+    private static readonly string[] AudienceNames =
+    [
+        "Marta Gil", "Javier Soler", "Carmen Vidal", "Pablo Herrero", "Elena Campos", "Sergio Pastor",
+        "Irene Molina", "Álvaro Castro", "Nuria Prieto", "Hugo Serrano", "Alba Lozano", "Diego Cano",
+    ];
+
+    public static string AudienceEmail(int n) => $"audience-{n}@seatline.invalid";
+
+    public static string PaymentId(Guid orderId) => $"{PaymentIdPrefix}{orderId:N}";
+
+    /// <summary>
+    /// Share of the hall (0.15-0.85) sold for a screening: low on weekday afternoons, higher in the evening and from
+    /// Friday to Sunday, with a deterministic per-screening variation.
+    /// </summary>
+    public static double TargetFill(Guid screeningId, DateTimeOffset startsAt, TimeZoneInfo zone)
+    {
+        var local = TimeZoneInfo.ConvertTime(startsAt, zone);
+        var time = local.TimeOfDay;
+        var fill = time < new TimeSpan(17, 0, 0) ? 0.22
+            : time < new TimeSpan(20, 0, 0) ? 0.38
+            : time < new TimeSpan(22, 30, 0) ? 0.58
+            : 0.48;
+        if (local.DayOfWeek is DayOfWeek.Friday or DayOfWeek.Saturday or DayOfWeek.Sunday)
+        {
+            fill += 0.17;
+        }
+
+        fill += (new Random(Seed(screeningId)).NextDouble() * 2 - 1) * 0.12;
+        return Math.Clamp(fill, MinFill, MaxFill);
+    }
+
+    /// <summary>
+    /// Fills every eligible screening of the demo fortnight and returns how many were filled, then lets the tickets of
+    /// seeded orders whose screening has started be used.
+    /// </summary>
+    public static async Task<int> SeedAsync(
+        AppDbContext db,
+        UserManager<AppUser> users,
+        TicketDocuments documents,
+        TicketEmailComposer composer,
+        TimeProvider clock,
+        ScreeningOptions options,
+        CancellationToken ct)
+    {
+        var filled = await FillEligibleAsync(db, users, documents, composer, clock, options, ct);
+        var validator = (await users.FindByEmailAsync(ValidatorEmail))?.Id;
+        var customer = (await users.FindByEmailAsync(CustomerEmail))?.Id;
+        await AgeAsync(db, clock.GetUtcNow(), validator, customer, ct);
+        return filled;
+    }
+
+    private static async Task<int> FillEligibleAsync(
+        AppDbContext db,
+        UserManager<AppUser> users,
+        TicketDocuments documents,
+        TicketEmailComposer composer,
+        TimeProvider clock,
+        ScreeningOptions options,
+        CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(options.TimeZone);
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
+        var windowStart = DemoCatalogSeeder.ToUtc(today.AddDays(-DemoCatalogSeeder.DaysBack), TimeSpan.Zero, zone);
+        var windowEnd = DemoCatalogSeeder.ToUtc(today.AddDays(DemoCatalogSeeder.DaysAhead), TimeSpan.Zero, zone);
+
+        var screenings = await db.Screenings.AsNoTracking()
+            .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
+                && s.Status == ScreeningStatus.Scheduled
+                && s.StartsAt >= windowStart
+                && s.StartsAt < windowEnd
+                && !db.Orders.Any(o => o.ScreeningId == s.Id)
+                && !db.SeatReservations.Any(r => r.ScreeningId == s.Id))
+            .OrderBy(s => s.StartsAt)
+            .Select(s => new Candidate(s.Id, s.StartsAt, s.Price))
+            .ToListAsync(ct);
+        if (screenings.Count == 0)
+        {
+            return 0;
+        }
+
+        var audience = await EnsureAudienceAsync(users, clock, ct);
+        var validator = (await users.FindByEmailAsync(ValidatorEmail))?.Id;
+
+        // customer@ gets a tidy history (one upcoming order, one past order with used tickets) only on a clean account.
+        var customer = await users.FindByEmailAsync(CustomerEmail);
+        Candidate? customerUpcoming = null;
+        Candidate? customerPast = null;
+        if (customer is not null && !await db.Orders.AnyAsync(o => o.UserId == customer.Id, ct))
+        {
+            var upcoming = screenings.Where(s => s.StartsAt > now).ToList();
+            customerUpcoming = upcoming.FirstOrDefault(s => s.StartsAt > now.AddDays(1)) ?? upcoming.LastOrDefault();
+            var past = screenings.Where(s => s.StartsAt < now).ToList();
+            customerPast = past.LastOrDefault(s => s.StartsAt < now.AddHours(-3)) ?? past.FirstOrDefault();
+        }
+
+        var filled = 0;
+        foreach (var screening in screenings)
+        {
+            Guid? customerId = screening == customerUpcoming || screening == customerPast ? customer!.Id : null;
+            if (await FillAsync(db, documents, composer, screening, audience, customerId, validator, now, zone, ct))
+            {
+                filled++;
+            }
+        }
+
+        return filled;
+    }
+
+    private static async Task<bool> FillAsync(
+        AppDbContext db,
+        TicketDocuments documents,
+        TicketEmailComposer composer,
+        Candidate screening,
+        IReadOnlyList<Guid> audience,
+        Guid? customerId,
+        Guid? validatorId,
+        DateTimeOffset now,
+        TimeZoneInfo zone,
+        CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            // Re-checked inside the transaction: a customer may have held a seat since the candidates were read.
+            if (await db.Orders.AnyAsync(o => o.ScreeningId == screening.Id, ct)
+                || await db.SeatReservations.AnyAsync(r => r.ScreeningId == screening.Id, ct))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return false;
+            }
+
+            var started = screening.StartsAt <= now;
+            var plan = new SalePlan(screening, now, started, validatorId, new Random(Seed(screening.Id)));
+            var target = (int)Math.Round(TargetFill(screening.Id, screening.StartsAt, zone) * HallSeats);
+            if (!started)
+            {
+                target = Math.Min(target, HallSeats - MinFreeSeatsUpcoming);
+            }
+
+            if (customerId is { } customer)
+            {
+                var (order, tickets) = plan.Add(db, customer, ["F9", "F10"], OrderLanguages.Spanish, forceUsed: true);
+                var document = await documents.ForIssuedAsync(order, tickets, ct);
+                db.OutgoingEmails.Add(composer.Compose(document, sendingEnabled: false, order.PaidAt!.Value));
+            }
+
+            while (plan.Sold < target)
+            {
+                var size = Math.Min(plan.GroupSize(), target - plan.Sold);
+                var seats = plan.PickSeats(size);
+                if (seats.Count == 0)
+                {
+                    break;
+                }
+
+                var language = plan.Random.NextDouble() < 0.75 ? OrderLanguages.Spanish : OrderLanguages.English;
+                plan.Add(db, audience[plan.Random.Next(audience.Count)], seats, language, forceUsed: false);
+            }
+
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException e) when (PostgresErrors.IsUniqueViolation(e))
+        {
+            // Someone took one of these seats meanwhile (or another instance is seeding): leave this screening alone.
+            await transaction.RollbackAsync(CancellationToken.None);
+            return false;
+        }
+        finally
+        {
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    private static async Task<IReadOnlyList<Guid>> EnsureAudienceAsync(
+        UserManager<AppUser> users, TimeProvider clock, CancellationToken ct)
+    {
+        var ids = new List<Guid>(AudienceCount);
+        for (var n = 1; n <= AudienceCount; n++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var email = AudienceEmail(n);
+            if (await users.FindByEmailAsync(email) is { } existing)
+            {
+                ids.Add(existing.Id);
+                continue;
+            }
+
+            var user = new AppUser
+            {
+                UserName = email,
+                Email = email,
+                EmailConfirmed = true,
+                DisplayName = AudienceNames[(n - 1) % AudienceNames.Length],
+                CreatedAt = clock.GetUtcNow(),
+            };
+
+            // Nobody signs in as an audience member: the password is random and thrown away.
+            Check(await users.CreateAsync(user, RandomPassword()), email);
+            Check(await users.AddToRoleAsync(user, Roles.Customer), email);
+            ids.Add(user.Id);
+        }
+
+        return ids;
+    }
+
+    private static void Check(IdentityResult result, string email)
+    {
+        if (!result.Succeeded)
+        {
+            throw new InvalidOperationException(
+                $"Could not seed {email}: {string.Join("; ", result.Errors.Select(e => e.Description))}");
+        }
+    }
+
+    /// <summary>32 random letters and digits with at least one of each kind the password rules ask for.</summary>
+    private static string RandomPassword()
+    {
+        const string chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        while (true)
+        {
+            var password = RandomNumberGenerator.GetString(chars, 32);
+            if (password.Any(char.IsUpper) && password.Any(char.IsLower) && password.Any(char.IsDigit))
+            {
+                return password;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Marks as Used the tickets of seeded orders whose screening has started, with the draws <see cref="SalePlan"/>
+    /// uses (seeded by the order id): about one group in ten never shows up, the others arrive between the door
+    /// opening and 13 minutes into the film, and only once that moment has passed. Only Valid tickets change, so a
+    /// ticket is never un-used and a second run changes nothing. Real orders are never touched.
+    /// </summary>
+    private static async Task AgeAsync(
+        AppDbContext db, DateTimeOffset now, Guid? validatorId, Guid? customerId, CancellationToken ct)
+    {
+        var orderIds = await db.Tickets.AsNoTracking()
+            .Where(t => t.Status == TicketStatus.Valid
+                && db.Screenings.Any(s => s.Id == t.ScreeningId
+                    && s.Status == ScreeningStatus.Scheduled && s.StartsAt <= now)
+                && db.Orders.Any(o => o.Id == t.OrderId
+                    && o.ProviderPaymentId != null && o.ProviderPaymentId.StartsWith(PaymentIdPrefix)))
+            .Select(t => t.OrderId)
+            .Distinct()
+            .ToListAsync(ct);
+        if (orderIds.Count == 0)
+        {
+            return;
+        }
+
+        var orders = await db.Orders.AsNoTracking()
+            .Where(o => orderIds.Contains(o.Id))
+            .Join(db.Screenings, o => o.ScreeningId, s => s.Id, (o, s) => new { o.Id, o.UserId, s.StartsAt })
+            .ToDictionaryAsync(o => o.Id, ct);
+        var tickets = (await db.Tickets.Where(t => orderIds.Contains(t.OrderId)).ToListAsync(ct)).ToLookup(t => t.OrderId);
+
+        foreach (var (orderId, order) in orders)
+        {
+            var arrivals = new Random(Seed(orderId));
+            var rolledNoShow = arrivals.NextDouble() < NoShowChance;
+            if (rolledNoShow && order.UserId != customerId)
+            {
+                continue;
+            }
+
+            MarkArrived(tickets[orderId], arrivals, order.StartsAt, now, validatorId);
+        }
+
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+    }
+
+    /// <summary>
+    /// The group arrives together between the door opening (45 min before) and 13 min into the film, a few seconds
+    /// apart per ticket. Whoever has not arrived by <paramref name="now"/> keeps a Valid ticket. The draws are made for
+    /// every ticket in seat order, used or not, so a replay lands on the same moments.
+    /// </summary>
+    private static void MarkArrived(
+        IEnumerable<Ticket> tickets, Random arrivals, DateTimeOffset startsAt, DateTimeOffset now, Guid? validatorId)
+    {
+        var arrival = startsAt.AddMinutes(-45 + arrivals.NextDouble() * 58);
+        foreach (var ticket in tickets.OrderBy(t => t.Row, StringComparer.Ordinal).ThenBy(t => t.Number))
+        {
+            if (ticket.Status == TicketStatus.Valid && arrival <= now)
+            {
+                ticket.Status = TicketStatus.Used;
+                ticket.UsedAt = arrival;
+                ticket.UsedByUserId = validatorId;
+            }
+
+            arrival = arrival.AddSeconds(arrivals.Next(4, 20));
+        }
+    }
+
+    /// <summary>A seed from every byte of the id (stable across runtimes, unlike <see cref="Guid.GetHashCode"/>).</summary>
+    private static int Seed(Guid id)
+    {
+        var bytes = id.ToByteArray();
+        return BitConverter.ToInt32(bytes, 0) ^ BitConverter.ToInt32(bytes, 4)
+            ^ BitConverter.ToInt32(bytes, 8) ^ BitConverter.ToInt32(bytes, 12);
+    }
+
+    private sealed record Candidate(Guid Id, DateTimeOffset StartsAt, decimal Price);
+
+    /// <summary>The seats of one screening being sold, group by group, and the rows each group adds.</summary>
+    private sealed class SalePlan(
+        Candidate screening, DateTimeOffset now, bool started, Guid? validatorId, Random random)
+    {
+        private const int PreferredFirstRow = 3; // D
+        private const int PreferredLastRow = 7; // H
+        private const double MaxNoShowShare = 0.15;
+
+        private readonly bool[,] _taken = new bool[HallLayout.Rows, HallLayout.SeatsPerRow];
+        private int _noShows;
+
+        public Random Random { get; } = random;
+
+        public int Sold { get; private set; }
+
+        /// <summary>Mostly couples, some singles and small groups.</summary>
+        public int GroupSize() => Random.NextDouble() switch
+        {
+            < 0.15 => 1,
+            < 0.60 => 2,
+            < 0.82 => 3,
+            _ => 4,
+        };
+
+        /// <summary>
+        /// Adjacent seats in one half of a row, usually rows D-H; when none fit, any free seats in rows D-H, then
+        /// anywhere. Empty only when the hall is full.
+        /// </summary>
+        public IReadOnlyList<string> PickSeats(int size)
+        {
+            for (var attempt = 0; attempt < 24; attempt++)
+            {
+                var row = Random.NextDouble() < 0.8
+                    ? Random.Next(PreferredFirstRow, PreferredLastRow + 1)
+                    : Random.Next(HallLayout.Rows);
+                var half = Random.Next(2) * HalfRow;
+                var starts = Enumerable.Range(half, HalfRow - size + 1)
+                    .Where(first => Enumerable.Range(first, size).All(seat => !_taken[row, seat]))
+                    .ToList();
+                if (starts.Count > 0)
+                {
+                    var first = starts[Random.Next(starts.Count)];
+                    return [.. Enumerable.Range(first, size).Select(seat => Label(row, seat))];
+                }
+            }
+
+            var preferred = FreeSeats(PreferredFirstRow, PreferredLastRow).Take(size).ToList();
+            return preferred.Count == size ? preferred : [.. FreeSeats(0, HallLayout.Rows - 1).Take(size)];
+        }
+
+        /// <summary>One purchase: the Paid order, its Sold reservations and its tickets (used at the door if past).</summary>
+        public (Order Order, IReadOnlyList<Ticket> Tickets) Add(
+            AppDbContext db, Guid userId, IReadOnlyList<string> labels, string language, bool forceUsed)
+        {
+            var latest = new[] { now, screening.StartsAt.AddMinutes(-10) }.Min();
+            var paidAt = latest.AddMinutes(-Random.Next(0, 3 * 24 * 60));
+            var createdAt = paidAt.AddMinutes(-Random.Next(1, 5));
+            var orderId = Guid.CreateVersion7(createdAt);
+            var holdId = Guid.CreateVersion7(createdAt);
+
+            var order = new Order
+            {
+                Id = orderId,
+                UserId = userId,
+                ScreeningId = screening.Id,
+                HoldId = holdId,
+                Amount = labels.Count * screening.Price,
+                Status = OrderStatus.Paid,
+                Provider = PaymentProviders.Simulated,
+                ProviderSessionId = $"sim_{orderId:N}",
+                ProviderPaymentId = PaymentId(orderId),
+                CreatedAt = createdAt,
+                PaidAt = paidAt,
+                Language = language,
+                Seats = [.. labels.Select(label => new OrderSeat
+                {
+                    SeatId = HallLayout.SeatId(label[..1], int.Parse(label[1..])),
+                    Row = label[..1],
+                    Number = int.Parse(label[1..]),
+                })],
+            };
+            db.Orders.Add(order);
+            db.SeatReservations.AddRange(order.Seats.Select(seat => new SeatReservation
+            {
+                Id = Guid.CreateVersion7(createdAt),
+                ScreeningId = screening.Id,
+                SeatId = seat.SeatId,
+                UserId = userId,
+                HoldId = holdId,
+                Status = ReservationStatus.Sold,
+                ExpiresAt = null,
+                CreatedAt = createdAt,
+            }));
+
+            var tickets = Ticket.IssueFor(order, paidAt);
+            if (started)
+            {
+                // Per order, not per screening: AgeAsync replays the same draws later, so nothing flips on a restart.
+                var arrivals = new Random(Seed(orderId));
+                var rolledNoShow = arrivals.NextDouble() < NoShowChance;
+                if (forceUsed || !(rolledNoShow && NoShowAllowed(tickets.Count)))
+                {
+                    MarkArrived(tickets, arrivals, screening.StartsAt, now, validatorId);
+                }
+            }
+
+            db.Tickets.AddRange(tickets);
+            foreach (var seat in order.Seats)
+            {
+                _taken[seat.Row[0] - 'A', seat.Number - 1] = true;
+            }
+
+            Sold += labels.Count;
+            return (order, tickets);
+        }
+
+        /// <summary>A group that rolled a no-show stays away unless that would exceed 15 % of the tickets sold so far.</summary>
+        private bool NoShowAllowed(int seats)
+        {
+            if (_noShows + seats > MaxNoShowShare * Sold)
+            {
+                return false;
+            }
+
+            _noShows += seats;
+            return true;
+        }
+
+        private IEnumerable<string> FreeSeats(int firstRow, int lastRow)
+        {
+            for (var row = firstRow; row <= lastRow; row++)
+            {
+                for (var seat = 0; seat < HallLayout.SeatsPerRow; seat++)
+                {
+                    if (!_taken[row, seat])
+                    {
+                        yield return Label(row, seat);
+                    }
+                }
+            }
+        }
+
+        private static string Label(int row, int seat) => $"{(char)('A' + row)}{seat + 1}";
+    }
+}

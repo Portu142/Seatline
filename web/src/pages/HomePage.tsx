@@ -1,11 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { PosterPlaceholder } from '../components/PosterPlaceholder'
+import { BillboardSkeleton } from '../components/BillboardSkeleton'
+import { Poster } from '../components/Poster'
+import { RatingBadge } from '../components/RatingBadge'
 import { t } from '../i18n'
+import { LoadError } from '../components/LoadError'
 import { catalogApi, queryKeys, type Movie } from '../lib/catalog'
 import { formatDay, formatTime, localDate, nextDays } from '../lib/dates'
 import { purchaseApi, type PublicScreening } from '../lib/purchase'
+
+/** Billboard rows whose poster is likely on screen at first paint, so it is not lazy-loaded. */
+const EAGER_POSTERS = 2
 
 interface BillboardEntry {
   movieId: string
@@ -78,18 +84,20 @@ export function HomePage() {
           ))}
         </div>
 
-        {screenings.isPending && (
-          <p role="status" className="mt-6 text-ink-soft">
-            {t.billboard.loading}
-          </p>
-        )}
+        {/* The rows need the film details too, so the skeleton holds until both have arrived (or failed). */}
+        {screenings.isPending || (screenings.data && movies.isPending) ? <BillboardSkeleton /> : null}
         {screenings.isError && (
-          <p role="alert" className="mt-6 alert">
-            {t.billboard.loadError(screenings.error.message)}
-          </p>
+          <LoadError
+            className="mt-6 alert"
+            message={t.billboard.loadError}
+            error={screenings.error}
+            onRetry={() => void screenings.refetch()}
+          />
         )}
-        {screenings.data && entries.length === 0 && <p className="mt-6 text-ink-soft">{t.billboard.empty}</p>}
-        {entries.length > 0 && (
+        {screenings.data && !movies.isPending && entries.length === 0 && (
+          <p className="mt-6 text-ink-soft">{t.billboard.empty}</p>
+        )}
+        {entries.length > 0 && !movies.isPending && (
           <ul aria-label={t.billboard.caption(formatDay(day))} className="mt-4 border-t border-rule">
             {entries.map((entry, i) => (
               <li
@@ -97,28 +105,24 @@ export function HomePage() {
                 className="flex animate-[row-in_500ms_var(--ease-out)_both] gap-4 border-b border-rule py-5 sm:gap-6"
                 style={{ animationDelay: `${i * 60}ms` }}
               >
-                {entry.movie?.posterUrl ? (
-                  <img
-                    src={entry.movie.posterUrl}
-                    alt=""
-                    loading="lazy"
-                    className="h-30 w-20 shrink-0 rounded-sm object-cover sm:h-36 sm:w-24"
-                  />
-                ) : (
-                  <PosterPlaceholder title={entry.title} className="h-30 w-20 shrink-0 sm:h-36 sm:w-24" />
-                )}
+                <Poster
+                  title={entry.title}
+                  posterUrl={entry.movie?.posterUrl ?? null}
+                  size="md"
+                  loading={i < EAGER_POSTERS ? 'eager' : 'lazy'}
+                  className="shrink-0"
+                />
                 <div className="min-w-0 flex-1">
                   <h3 className="font-display text-3xl break-words">{entry.title}</h3>
                   {entry.movie && (
                     <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-soft">
                       <span>{t.billboard.minutes(entry.movie.durationMinutes)}</span>
-                      <span
-                        className="rounded-sm border border-ink-soft px-1.5 py-px text-xs font-semibold"
-                        title={t.billboard.ageRatingLabel(entry.movie.ageRating)}
-                      >
-                        <span aria-hidden="true">{t.billboard.ageRating(entry.movie.ageRating)}</span>
-                        <span className="sr-only">{t.billboard.ageRatingLabel(entry.movie.ageRating)}</span>
-                      </span>
+                      <RatingBadge rating={entry.movie.ageRating} />
+                    </p>
+                  )}
+                  {entry.movie?.synopsis && (
+                    <p className="mt-2 line-clamp-2 max-w-prose text-sm text-ink-soft md:line-clamp-3">
+                      {entry.movie.synopsis}
                     </p>
                   )}
                   <ul aria-label={t.billboard.times(entry.title)} className="mt-4 flex flex-wrap gap-2">

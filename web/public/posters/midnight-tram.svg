@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+<title>Midnight Tram to Nowhere</title>
+<defs><clipPath id="p"><rect x="24" y="24" width="352" height="392"/></clipPath></defs>
+<rect width="400" height="600" fill="#1b1a36"/>
+<rect x="24" y="24" width="352" height="392" fill="#262449"/>
+<g clip-path="url(#p)">
+<g fill="#efe6d2" opacity="0.7"><circle cx="63" cy="63.1" r="1.2"/><circle cx="57.9" cy="93.8" r="1.2"/><circle cx="193" cy="117.5" r="1.2"/><circle cx="133.4" cy="97.3" r="1.2"/><circle cx="156.9" cy="79.3" r="1.2"/><circle cx="225.6" cy="30.8" r="1.2"/><circle cx="180.1" cy="47.9" r="1.2"/><circle cx="173.8" cy="116" r="1.2"/><circle cx="261.4" cy="36.6" r="1.2"/><circle cx="304.6" cy="101.7" r="1.2"/><circle cx="87.7" cy="41.7" r="1.2"/><circle cx="284" cy="141.1" r="1.2"/><circle cx="358.8" cy="107.9" r="1.2"/><circle cx="139.1" cy="60.5" r="1.2"/><circle cx="368.2" cy="103.3" r="1.2"/><circle cx="250.6" cy="60.8" r="1.2"/><circle cx="118.4" cy="112.6" r="1.2"/><circle cx="349.1" cy="82.5" r="1.2"/><circle cx="116.1" cy="41" r="1.2"/><circle cx="96.1" cy="33.4" r="1.2"/><circle cx="324.3" cy="36.9" r="1.2"/><circle cx="262.4" cy="72.4" r="1.2"/><circle cx="259.9" cy="47.8" r="1.2"/><circle cx="284.9" cy="66.5" r="1.2"/><circle cx="350.6" cy="115.5" r="1.2"/><circle cx="54.4" cy="75.1" r="1.2"/></g>
+<circle cx="312" cy="78" r="26" fill="#efe6d2"/><circle cx="324" cy="70" r="24" fill="#262449"/>
+<path d="M24 118L376 104" stroke="#efe6d2" stroke-width="1.5" opacity=".55"/>
+<path d="M24 126L376 112" stroke="#efe6d2" stroke-width="1" opacity=".3"/>
+<path d="M44 324V150Q44 138 56 138H70" fill="none" stroke="#efe6d2" stroke-width="4" opacity=".85"/>
+<path d="M60 136H82L78 144H64Z" fill="#efe6d2"/>
+<path d="M66 144L84 144L120 324L24 324Z" fill="#f0a830" opacity=".18"/>
+<path d="M232 188L250 150L268 188M250 150L238 116L276 112" fill="none" stroke="#efe6d2" stroke-width="2" stroke-linejoin="round"/>
+<rect x="126" y="186" width="270" height="16" rx="5" fill="#3b8b83"/>
+<rect x="112" y="198" width="290" height="104" rx="16" fill="#4fb3a9"/>
+<rect x="140" y="191" width="60" height="12" rx="2" fill="#262449"/>
+<g fill="#f0a830" opacity=".7"><circle cx="152" cy="197" r="1.5"/><circle cx="162" cy="197" r="1.5"/><circle cx="172" cy="197" r="1.5"/><circle cx="182" cy="197" r="1.5"/></g>
+<path d="M112 228Q112 214 128 214H160V256H112Z" fill="#f0a830"/>
+<g fill="#f0a830"><rect x="178" y="216" width="36" height="40" rx="3"/><rect x="226" y="216" width="36" height="40" rx="3"/><rect x="322" y="216" width="36" height="40" rx="3"/></g>
+<rect x="274" y="214" width="38" height="78" rx="3" fill="#262449" opacity=".55"/>
+<path d="M293 214V292" stroke="#4fb3a9" stroke-width="2"/>
+<rect x="112" y="266" width="290" height="5" fill="#efe6d2" opacity=".85"/>
+<circle cx="118" cy="286" r="4" fill="#efe6d2"/>
+<g fill="#262449"><circle cx="170" cy="304" r="9"/><circle cx="200" cy="304" r="9"/><circle cx="318" cy="304" r="9"/><circle cx="348" cy="304" r="9"/></g>
+<rect x="24" y="318" width="352" height="20" fill="#efe6d2" opacity=".92"/>
+<path d="M24 320H376" stroke="#f0a830" stroke-width="3" stroke-dasharray="10 6"/>
+<g stroke="#efe6d2" opacity=".3"><path d="M24 352H376M24 368H376" stroke-width="1.5"/><path d="M30 348V372M48 348V372M66 348V372M84 348V372M102 348V372M120 348V372M138 348V372M156 348V372M174 348V372M192 348V372M210 348V372M228 348V372M246 348V372M264 348V372M282 348V372M300 348V372M318 348V372M336 348V372M354 348V372M372 348V372" stroke-width="3"/></g>
+<path d="M96 318V178" stroke="#efe6d2" stroke-width="3"/>
+<circle cx="96" cy="168" r="13" fill="#efe6d2"/><circle cx="96" cy="168" r="7" fill="none" stroke="#262449" stroke-width="2.5"/>
+<rect x="87" y="190" width="18" height="24" fill="#efe6d2"/><rect x="90" y="193" width="12" height="18" fill="none" stroke="#262449" stroke-width="1" stroke-dasharray="2 2" opacity=".5"/>
+<g fill="#16152e"><circle cx="70" cy="262" r="8"/><path d="M60 274Q70 268 80 274L84 318H56Z"/></g>
+<path d="M80 286L90 284" stroke="#16152e" stroke-width="4" stroke-linecap="round"/>
+<rect x="88" y="279" width="10" height="7" fill="#f0a830" transform="rotate(-12 93 282)"/>
+</g>
+<g font-family="Archivo, 'Archivo Narrow', 'Arial Narrow', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<text x="24" y="442" font-size="11.5" font-weight="700" letter-spacing="2.4" fill="#f0a830">A STOP ON NO TIMETABLE</text>
+<g font-size="54" font-weight="800" fill="#efe6d2"><text x="24" y="495" textLength="350.4" lengthAdjust="spacingAndGlyphs">MIDNIGHT TRAM</text><text x="24" y="545" textLength="297.6" lengthAdjust="spacingAndGlyphs">TO NOWHERE</text></g>
+<rect x="24" y="560" width="352" height="1.5" fill="#efe6d2" opacity=".5"/>
+<g font-size="9.5" font-weight="700" letter-spacing="2" fill="#efe6d2" opacity=".8">
+<text x="24" y="580">SEATLINE ORIGINALS</text>
+<text x="376" y="580" text-anchor="end">02 / 06</text>
+</g>
+</g>
+</svg>

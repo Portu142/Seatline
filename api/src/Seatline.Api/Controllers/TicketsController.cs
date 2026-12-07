@@ -24,8 +24,12 @@ public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImag
         var userId = User.GetUserId();
         var now = clock.GetUtcNow();
         var rows = await db.Tickets.AsNoTracking()
-            .Where(t => db.Orders.Any(o => o.Id == t.OrderId && o.UserId == userId))
-            .Join(db.Screenings, t => t.ScreeningId, s => s.Id, (t, s) => new { Ticket = t, Screening = s })
+            .Join(
+                db.Orders.Where(o => o.UserId == userId),
+                t => t.OrderId,
+                o => o.Id,
+                (t, o) => new { Ticket = t, Order = o })
+            .Join(db.Screenings, x => x.Ticket.ScreeningId, s => s.Id, (x, s) => new { x.Ticket, x.Order, Screening = s })
             .Join(
                 db.Auditoriums,
                 x => x.Screening.AuditoriumId,
@@ -34,6 +38,7 @@ public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImag
                 {
                     x.Ticket.Id,
                     x.Ticket.OrderId,
+                    OrderPaidAt = x.Order.PaidAt ?? x.Order.CreatedAt,
                     x.Ticket.Status,
                     x.Ticket.Row,
                     x.Ticket.Number,
@@ -53,6 +58,7 @@ public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImag
             .Select(r => new TicketDto(
                 r.Id,
                 r.OrderId,
+                r.OrderPaidAt,
                 r.Status.ToString(),
                 r.Row,
                 r.Number,

@@ -10,6 +10,11 @@ export function formatTime(iso: string): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+/** "2 Dec" (or "2 dic") for an ISO instant, local time, in the interface language. */
+export function formatShortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(locale, { day: 'numeric', month: 'short' })
+}
+
 /** "Fri, 28 Nov" (or "vie, 28 nov") for a yyyy-MM-dd local date, in the interface language. */
 export function formatDay(date: string): string {
   const [year, month, day] = date.split('-').map(Number)

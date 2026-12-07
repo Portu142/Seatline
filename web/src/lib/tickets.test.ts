@@ -3,7 +3,9 @@ import {
   EMAIL_PREPARING_LIMIT_MS,
   EMAIL_PREPARING_POLL_MS,
   emailSettled,
+  displayStatus,
   groupByScreening,
+  pastGroupsShown,
   preparingPollInterval,
   type Ticket,
 } from './tickets'
@@ -14,6 +16,7 @@ function ticket(id: string, screeningId: string, startsAt: string, endsAt: strin
   return {
     id,
     orderId: 'o1',
+    orderPaidAt: '2026-12-01T17:04:00Z',
     status: 'Valid',
     row,
     number,
@@ -72,5 +75,35 @@ describe('preparingPollInterval', () => {
     expect(preparingPollInterval(now, now + EMAIL_PREPARING_LIMIT_MS - 1)).toBe(EMAIL_PREPARING_POLL_MS)
     expect(preparingPollInterval(now, now + EMAIL_PREPARING_LIMIT_MS)).toBe(false)
     expect(EMAIL_PREPARING_LIMIT_MS).toBe(120_000)
+  })
+})
+
+describe('displayStatus', () => {
+  const screening = ticket('t', 's', '2026-12-02T20:00:00Z', '2026-12-02T22:00:00Z')
+
+  test('a valid ticket stays valid before the screening and while it runs', () => {
+    expect(displayStatus(screening, new Date('2026-12-02T19:00:00Z'))).toBe('Valid')
+    expect(displayStatus(screening, new Date('2026-12-02T21:00:00Z'))).toBe('Valid')
+  })
+
+  test('a valid ticket becomes not used once the screening has ended', () => {
+    expect(displayStatus(screening, new Date('2026-12-02T22:00:00Z'))).toBe('NotUsed')
+    expect(displayStatus(screening, new Date('2026-12-05T10:00:00Z'))).toBe('NotUsed')
+  })
+
+  test('used and cancelled tickets keep their status after the screening', () => {
+    const later = new Date('2026-12-05T10:00:00Z')
+    expect(displayStatus({ ...screening, status: 'Used' }, later)).toBe('Used')
+    expect(displayStatus({ ...screening, status: 'Cancelled' }, later)).toBe('Cancelled')
+  })
+})
+
+describe('pastGroupsShown', () => {
+  const groups = Array.from({ length: 5 }, (_, i) => i)
+
+  test('shows only the three most recent until expanded', () => {
+    expect(pastGroupsShown(groups, false)).toEqual([0, 1, 2])
+    expect(pastGroupsShown(groups, true)).toEqual(groups)
+    expect(pastGroupsShown([0, 1], false)).toEqual([0, 1])
   })
 })

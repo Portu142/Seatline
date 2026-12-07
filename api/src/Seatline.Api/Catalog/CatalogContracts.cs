@@ -10,7 +10,7 @@ public sealed record MovieRequest(
     [Required, StringLength(2000)] string Synopsis,
     [Range(1, 400)] int DurationMinutes,
     [Required, AllowedValues("TP", "7", "12", "16", "18")] string AgeRating,
-    [Url] string? PosterUrl);
+    [StringLength(500)] string? PosterUrl);
 
 public sealed record SeatDto(Guid Id, string Row, int Number, string Kind);
 
@@ -21,6 +21,21 @@ public sealed record ScreeningDto(
     Guid Id,
     Guid MovieId,
     string MovieTitle,
+    Guid AuditoriumId,
+    DateTimeOffset StartsAt,
+    DateTimeOffset EndsAt,
+    decimal Price,
+    string Status);
+
+/// <summary>One screening with its film's details, for the screening page.</summary>
+public sealed record ScreeningDetailDto(
+    Guid Id,
+    Guid MovieId,
+    string MovieTitle,
+    string Synopsis,
+    int DurationMinutes,
+    string AgeRating,
+    string? PosterUrl,
     Guid AuditoriumId,
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,

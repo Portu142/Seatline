@@ -29,14 +29,15 @@ public sealed class ScreeningsController(AppDbContext db, TimeProvider clock) : 
     }
 
     [HttpGet("{id:guid}")]
-    [ProducesResponseType<ScreeningDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ScreeningDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<ScreeningDto>> Get(Guid id, CancellationToken ct)
+    public async Task<ActionResult<ScreeningDetailDto>> Get(Guid id, CancellationToken ct)
     {
         var screening = await db.Screenings.AsNoTracking()
             .Where(s => s.Id == id)
-            .Select(s => new ScreeningDto(
-                s.Id, s.MovieId, s.Movie.Title, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
+            .Select(s => new ScreeningDetailDto(
+                s.Id, s.MovieId, s.Movie.Title, s.Movie.Synopsis, s.Movie.DurationMinutes, s.Movie.AgeRating,
+                s.Movie.PosterUrl, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
             .FirstOrDefaultAsync(ct);
         return screening is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.")

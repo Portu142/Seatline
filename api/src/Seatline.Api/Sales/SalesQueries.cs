@@ -1,0 +1,56 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Seatline.Api.Catalog;
+using Seatline.Api.Data;
+using Seatline.Api.Payments;
+using Seatline.Api.Tickets;
+
+namespace Seatline.Api.Sales;
+
+/// <summary>Box office sales per cinema day, read from tickets of Paid orders.</summary>
+public sealed class SalesQueries(AppDbContext db, TimeProvider clock, IOptions<ScreeningOptions> options)
+{
+    private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(options.Value.TimeZone);
+
+    private sealed record DayScreening(
+        Guid Id, string MovieTitle, DateTimeOffset StartsAt, decimal Price, int Capacity);
+
+    private sealed record SoldCount(Guid ScreeningId, int Sold);
+
+    /// <summary>
+    /// Scheduled screenings starting on the day (default today, cinema time), soonest first, with tickets sold and
+    /// revenue. Refunded orders, live holds and Cancelled tickets are not sales.
+    /// </summary>
+    public async Task<DaySalesDto> DayAsync(DateOnly? date, CancellationToken ct)
+    {
+        var day = date ?? CinemaDays.Today(clock.GetUtcNow(), _zone);
+        var (from, to) = CinemaDays.Range(day, _zone);
+
+        var screenings = await db.Screenings.AsNoTracking()
+            .Where(s => s.StartsAt >= from && s.StartsAt < to && s.Status == ScreeningStatus.Scheduled)
+            .OrderBy(s => s.StartsAt)
+            .Join(
+                db.Auditoriums,
+                s => s.AuditoriumId,
+                a => a.Id,
+                (s, a) => new DayScreening(s.Id, s.Movie.Title, s.StartsAt, s.Price, a.Rows * a.SeatsPerRow))
+            .ToListAsync(ct);
+
+        var ids = screenings.Select(s => s.Id).ToList();
+        var sold = await db.Tickets.AsNoTracking()
+            .Where(t => ids.Contains(t.ScreeningId) && t.Status != TicketStatus.Cancelled)
+            .Join(db.Orders.Where(o => o.Status == OrderStatus.Paid), t => t.OrderId, o => o.Id, (t, _) => t)
+            .GroupBy(t => t.ScreeningId)
+            .Select(g => new SoldCount(g.Key, g.Count()))
+            .ToDictionaryAsync(c => c.ScreeningId, c => c.Sold, ct);
+
+        var rows = screenings.Select(s =>
+        {
+            var count = sold.GetValueOrDefault(s.Id);
+            return new ScreeningSalesDto(s.Id, s.MovieTitle, s.StartsAt, s.Capacity, count, count * s.Price);
+        }).ToList();
+
+        return new DaySalesDto(
+            day, rows.Sum(r => r.TicketsSold), rows.Sum(r => r.Revenue), rows.Sum(r => r.Capacity), rows);
+    }
+}

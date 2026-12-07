@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Emails;
 using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Data;
@@ -16,7 +17,7 @@ public sealed class SeedOptions
 
     public string DemoPassword { get; init; } = string.Empty;
 
-    /// <summary>Seed fictional demo movies and keep a rolling week of screenings (see <see cref="DemoCatalogSeeder"/>).</summary>
+    /// <summary>Seed fictional demo movies and keep a rolling fortnight of screenings and seeded sales (see <see cref="DemoCatalogSeeder"/>).</summary>
     public bool DemoCatalog { get; init; }
 }
 
@@ -25,10 +26,18 @@ public static partial class DatabaseInitializer
 {
     public static readonly IReadOnlyList<(string Email, string DisplayName, string Role)> DemoAccounts =
     [
-        ("customer@seatline.dev", "Demo Customer", Roles.Customer),
-        ("admin@seatline.dev", "Demo Box Office", Roles.Admin),
-        ("validator@seatline.dev", "Demo Door Staff", Roles.Validator),
+        ("customer@seatline.dev", "Lucía Ortega", Roles.Customer),
+        ("admin@seatline.dev", "Daniel Ruiz", Roles.Admin),
+        ("validator@seatline.dev", "Sara Núñez", Roles.Validator),
     ];
+
+    /// <summary>Names the demo accounts had before they got people-like ones; only these are renamed.</summary>
+    private static readonly Dictionary<string, string> LegacyDisplayNames = new(StringComparer.Ordinal)
+    {
+        ["customer@seatline.dev"] = "Demo Customer",
+        ["admin@seatline.dev"] = "Demo Box Office",
+        ["validator@seatline.dev"] = "Demo Door Staff",
+    };
 
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken ct = default)
     {
@@ -86,6 +95,25 @@ public static partial class DatabaseInitializer
                 db.ChangeTracker.Clear();
                 LogDemoCatalogSkipped(logger, e);
             }
+
+            // Same rule for the seeded sales (each screening is its own transaction, so a failure keeps the others).
+            try
+            {
+                var filled = await DemoSalesSeeder.SeedAsync(
+                    db,
+                    sp.GetRequiredService<UserManager<AppUser>>(),
+                    sp.GetRequiredService<TicketDocuments>(),
+                    sp.GetRequiredService<TicketEmailComposer>(),
+                    clock,
+                    sp.GetRequiredService<IOptions<ScreeningOptions>>().Value,
+                    ct);
+                LogSeededSales(logger, filled);
+            }
+            catch (Exception e) when (e is DbUpdateException or InvalidOperationException)
+            {
+                db.ChangeTracker.Clear();
+                LogDemoSalesSkipped(logger, e);
+            }
         }
     }
 
@@ -100,8 +128,15 @@ public static partial class DatabaseInitializer
         var userManager = sp.GetRequiredService<UserManager<AppUser>>();
         foreach (var (email, displayName, role) in DemoAccounts)
         {
-            if (await userManager.FindByEmailAsync(email) is not null)
+            if (await userManager.FindByEmailAsync(email) is { } existing)
             {
+                // Rename only while the account still carries its old placeholder name; a hand-edited name stays.
+                if (LegacyDisplayNames.TryGetValue(email, out var legacy) && existing.DisplayName == legacy)
+                {
+                    existing.DisplayName = displayName;
+                    await userManager.UpdateAsync(existing);
+                }
+
                 continue;
             }
 
@@ -140,6 +175,13 @@ public static partial class DatabaseInitializer
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Demo catalog seeding failed and was skipped; the API starts without the new demo screenings")]
     private static partial void LogDemoCatalogSkipped(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo sales into {Screenings} screenings")]
+    private static partial void LogSeededSales(ILogger logger, int screenings);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Demo sales seeding failed and was skipped; the API starts without the remaining demo sales")]
+    private static partial void LogDemoSalesSkipped(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo user {Email} with role {Role}")]
     private static partial void LogSeededUser(ILogger logger, string email, string role);
