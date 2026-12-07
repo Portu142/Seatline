@@ -7,7 +7,7 @@ namespace Seatline.Api.Data;
 public readonly record struct DemoCatalogResult(int MoviesCreated, int ScreeningsCreated);
 
 /// <summary>
-/// Seeds fictional movies (only into an empty catalog) and keeps a rolling week of screenings topped up,
+/// Seeds fictional movies (only into an empty catalog) and keeps a rolling fortnight of screenings (a week back, a week ahead) topped up,
 /// so a freshly deployed demo always has upcoming screenings. Safe to run on every start: slots that would overlap
 /// an existing Scheduled screening are skipped (and <see cref="DatabaseInitializer"/> never lets a failure here
 /// block startup).

@@ -16,8 +16,10 @@ namespace Seatline.Api.Data;
 /// reservation and one ticket per seat) but never an email to send. Buyers are hidden audience accounts, plus a
 /// small history for <c>customer@</c>, whose two orders get a <see cref="OutgoingEmailStatus.NotSent"/> email row
 /// (composed like <see cref="TicketBackfill"/> does, never claimed by the sender) so the in-app viewer can show it. A screening is filled only while it has no order (any status) and no
-/// reservation, so seeded screenings are never touched again and real sales never mixed with seeded ones. Each
-/// screening is one transaction: the unique indexes still apply, and a violation rolls back that screening only.
+/// reservation, so real sales are never mixed with seeded ones. Each screening is one transaction: the unique
+/// indexes still apply, and a violation rolls back that screening only. On every run, tickets of seeded orders whose
+/// screening has since started are marked Used by the same per-order rule (see <c>AgeAsync</c>), so a long-lived
+/// database keeps looking used.
 /// </summary>
 public static class DemoSalesSeeder
 {
@@ -36,6 +38,7 @@ public static class DemoSalesSeeder
     private const string ValidatorEmail = "validator@seatline.dev";
     private const double MinFill = 0.15;
     private const double MaxFill = 0.85;
+    private const double NoShowChance = 0.1;
     private const int HallSeats = HallLayout.Rows * HallLayout.SeatsPerRow;
     private const int HalfRow = HallLayout.SeatsPerRow / 2;
 
@@ -70,8 +73,27 @@ public static class DemoSalesSeeder
         return Math.Clamp(fill, MinFill, MaxFill);
     }
 
-    /// <summary>Fills every eligible screening of the demo week and returns how many were filled.</summary>
+    /// <summary>
+    /// Fills every eligible screening of the demo fortnight and returns how many were filled, then lets the tickets of
+    /// seeded orders whose screening has started be used.
+    /// </summary>
     public static async Task<int> SeedAsync(
+        AppDbContext db,
+        UserManager<AppUser> users,
+        TicketDocuments documents,
+        TicketEmailComposer composer,
+        TimeProvider clock,
+        ScreeningOptions options,
+        CancellationToken ct)
+    {
+        var filled = await FillEligibleAsync(db, users, documents, composer, clock, options, ct);
+        var validator = (await users.FindByEmailAsync(ValidatorEmail))?.Id;
+        var customer = (await users.FindByEmailAsync(CustomerEmail))?.Id;
+        await AgeAsync(db, clock.GetUtcNow(), validator, customer, ct);
+        return filled;
+    }
+
+    private static async Task<int> FillEligibleAsync(
         AppDbContext db,
         UserManager<AppUser> users,
         TicketDocuments documents,
@@ -251,6 +273,73 @@ public static class DemoSalesSeeder
         }
     }
 
+    /// <summary>
+    /// Marks as Used the tickets of seeded orders whose screening has started, with the draws <see cref="SalePlan"/>
+    /// uses (seeded by the order id): about one group in ten never shows up, the others arrive between the door
+    /// opening and 13 minutes into the film, and only once that moment has passed. Only Valid tickets change, so a
+    /// ticket is never un-used and a second run changes nothing. Real orders are never touched.
+    /// </summary>
+    private static async Task AgeAsync(
+        AppDbContext db, DateTimeOffset now, Guid? validatorId, Guid? customerId, CancellationToken ct)
+    {
+        var orderIds = await db.Tickets.AsNoTracking()
+            .Where(t => t.Status == TicketStatus.Valid
+                && db.Screenings.Any(s => s.Id == t.ScreeningId
+                    && s.Status == ScreeningStatus.Scheduled && s.StartsAt <= now)
+                && db.Orders.Any(o => o.Id == t.OrderId
+                    && o.ProviderPaymentId != null && o.ProviderPaymentId.StartsWith(PaymentIdPrefix)))
+            .Select(t => t.OrderId)
+            .Distinct()
+            .ToListAsync(ct);
+        if (orderIds.Count == 0)
+        {
+            return;
+        }
+
+        var orders = await db.Orders.AsNoTracking()
+            .Where(o => orderIds.Contains(o.Id))
+            .Join(db.Screenings, o => o.ScreeningId, s => s.Id, (o, s) => new { o.Id, o.UserId, s.StartsAt })
+            .ToDictionaryAsync(o => o.Id, ct);
+        var tickets = (await db.Tickets.Where(t => orderIds.Contains(t.OrderId)).ToListAsync(ct)).ToLookup(t => t.OrderId);
+
+        foreach (var (orderId, order) in orders)
+        {
+            var arrivals = new Random(Seed(orderId));
+            var rolledNoShow = arrivals.NextDouble() < NoShowChance;
+            if (rolledNoShow && order.UserId != customerId)
+            {
+                continue;
+            }
+
+            MarkArrived(tickets[orderId], arrivals, order.StartsAt, now, validatorId);
+        }
+
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+    }
+
+    /// <summary>
+    /// The group arrives together between the door opening (45 min before) and 13 min into the film, a few seconds
+    /// apart per ticket. Whoever has not arrived by <paramref name="now"/> keeps a Valid ticket. The draws are made for
+    /// every ticket in seat order, used or not, so a replay lands on the same moments.
+    /// </summary>
+    private static void MarkArrived(
+        IEnumerable<Ticket> tickets, Random arrivals, DateTimeOffset startsAt, DateTimeOffset now, Guid? validatorId)
+    {
+        var arrival = startsAt.AddMinutes(-45 + arrivals.NextDouble() * 58);
+        foreach (var ticket in tickets.OrderBy(t => t.Row, StringComparer.Ordinal).ThenBy(t => t.Number))
+        {
+            if (ticket.Status == TicketStatus.Valid && arrival <= now)
+            {
+                ticket.Status = TicketStatus.Used;
+                ticket.UsedAt = arrival;
+                ticket.UsedByUserId = validatorId;
+            }
+
+            arrival = arrival.AddSeconds(arrivals.Next(4, 20));
+        }
+    }
+
     /// <summary>A seed from every byte of the id (stable across runtimes, unlike <see cref="Guid.GetHashCode"/>).</summary>
     private static int Seed(Guid id)
     {
@@ -356,22 +445,14 @@ public static class DemoSalesSeeder
             }));
 
             var tickets = Ticket.IssueFor(order, paidAt);
-            if (started && (forceUsed || !NoShow(tickets.Count)))
+            if (started)
             {
-                // The group arrives together, between the door opening (45 min before) and 15 min into the film.
-                // In a screening that started moments ago, whoever has not arrived yet keeps a Valid ticket.
-                var arrival = screening.StartsAt.AddMinutes(-45 + Random.NextDouble() * 58);
-                foreach (var ticket in tickets)
+                // Per order, not per screening: AgeAsync replays the same draws later, so nothing flips on a restart.
+                var arrivals = new Random(Seed(orderId));
+                var rolledNoShow = arrivals.NextDouble() < NoShowChance;
+                if (forceUsed || !(rolledNoShow && NoShowAllowed(tickets.Count)))
                 {
-                    if (arrival > now)
-                    {
-                        break;
-                    }
-
-                    ticket.Status = TicketStatus.Used;
-                    ticket.UsedAt = arrival;
-                    ticket.UsedByUserId = validatorId;
-                    arrival = arrival.AddSeconds(Random.Next(4, 20));
+                    MarkArrived(tickets, arrivals, screening.StartsAt, now, validatorId);
                 }
             }
 
@@ -385,10 +466,10 @@ public static class DemoSalesSeeder
             return (order, tickets);
         }
 
-        /// <summary>About one group in ten never shows up, never more than 15 % of a full hall's tickets.</summary>
-        private bool NoShow(int seats)
+        /// <summary>A group that rolled a no-show stays away unless that would exceed 15 % of the tickets sold so far.</summary>
+        private bool NoShowAllowed(int seats)
         {
-            if (Random.NextDouble() >= 0.1 || _noShows + seats > MaxNoShowShare * Sold)
+            if (_noShows + seats > MaxNoShowShare * Sold)
             {
                 return false;
             }

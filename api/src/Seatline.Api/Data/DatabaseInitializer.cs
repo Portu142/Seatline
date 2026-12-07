@@ -17,7 +17,7 @@ public sealed class SeedOptions
 
     public string DemoPassword { get; init; } = string.Empty;
 
-    /// <summary>Seed fictional demo movies and keep a rolling week of screenings (see <see cref="DemoCatalogSeeder"/>).</summary>
+    /// <summary>Seed fictional demo movies and keep a rolling fortnight of screenings and seeded sales (see <see cref="DemoCatalogSeeder"/>).</summary>
     public bool DemoCatalog { get; init; }
 }
 

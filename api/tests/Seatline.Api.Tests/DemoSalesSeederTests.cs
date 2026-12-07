@@ -336,6 +336,100 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
     }
 
     [Fact]
+    public async Task Tickets_of_screenings_that_have_started_since_are_used_on_the_next_run()
+    {
+        await SeedAsync();
+        var upcoming = (await ScreeningsAsync()).Where(s => s.StartsAt > Now).ToList();
+        var soon = upcoming.First(s => s.StartsAt > Now.AddHours(30));
+        var realOrder = await AddRealOrderAsync(soon);
+        var before = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToDictionary(t => t.Id);
+        Assert.All(before.Values.Where(t => upcoming.Any(s => s.Id == t.ScreeningId)), t => Assert.Equal(TicketStatus.Valid, t.Status));
+
+        _clock.Advance(TimeSpan.FromDays(2));
+        Assert.Equal(0, await SeedAsync());
+
+        var validator = await UserIdAsync("validator@seatline.dev");
+        var after = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToLookup(t => t.ScreeningId);
+        var now = _clock.GetUtcNow();
+        var passed = upcoming.Where(s => s.StartsAt <= now).ToList();
+        var ahead = upcoming.Where(s => s.StartsAt > now).ToList();
+        Assert.NotEmpty(passed);
+        Assert.NotEmpty(ahead);
+
+        var passedTickets = passed.SelectMany(s => after[s.Id]).Where(t => t.OrderId != realOrder).ToList();
+        var used = passedTickets.Where(t => t.Status == TicketStatus.Used).ToList();
+        Assert.True(used.Count >= 0.8 * passedTickets.Count, $"{used.Count} of {passedTickets.Count} used");
+        Assert.True(used.Count < passedTickets.Count, "a few groups never show up");
+        foreach (var ticket in used)
+        {
+            var start = passed.Single(s => s.Id == ticket.ScreeningId).StartsAt;
+            Assert.InRange(ticket.UsedAt!.Value, start.AddMinutes(-45), start.AddMinutes(15));
+            Assert.Equal(validator, ticket.UsedByUserId);
+        }
+
+        // The customer's upcoming order was one of them.
+        Assert.All(ahead.SelectMany(s => after[s.Id]), t => Assert.Equal(TicketStatus.Valid, t.Status));
+        // A real purchase is never touched, nor is any ticket that was already used.
+        var real = await _db.Tickets.AsNoTracking().SingleAsync(t => t.OrderId == realOrder, Ct);
+        Assert.Equal(TicketStatus.Valid, real.Status);
+        Assert.Null(real.UsedAt);
+        Assert.All(
+            before.Values.Where(t => t.Status == TicketStatus.Used),
+            t => Assert.Equal(t.UsedAt, after[t.ScreeningId].Single(a => a.Id == t.Id).UsedAt));
+
+        // A second run changes nothing.
+        var snapshot = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToDictionary(t => t.Id, t => (t.Status, t.UsedAt));
+        Assert.Equal(0, await SeedAsync());
+        var again = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToDictionary(t => t.Id, t => (t.Status, t.UsedAt));
+        Assert.Equal(snapshot, again);
+    }
+
+    [Fact]
+    public async Task Customer_upcoming_order_is_used_once_its_screening_has_started()
+    {
+        await SeedAsync();
+        var customer = await UserIdAsync("customer@seatline.dev");
+        var order = await _db.Orders.AsNoTracking()
+            .Where(o => o.UserId == customer)
+            .Join(_db.Screenings, o => o.ScreeningId, s => s.Id, (o, s) => new { o.Id, s.StartsAt })
+            .SingleAsync(o => o.StartsAt > Now, Ct);
+
+        _clock.SetUtcNow(order.StartsAt.AddHours(1));
+        await SeedAsync();
+
+        var tickets = await _db.Tickets.AsNoTracking().Where(t => t.OrderId == order.Id).ToListAsync(Ct);
+        Assert.NotEmpty(tickets);
+        Assert.All(tickets, t => Assert.Equal(TicketStatus.Used, t.Status));
+    }
+
+    /// <summary>A paid order bought through the app (not seeded) with one Valid ticket, on a seat the seeder left free.</summary>
+    private async Task<Guid> AddRealOrderAsync(Screening screening)
+    {
+        var taken = (await _db.Tickets.Where(t => t.ScreeningId == screening.Id).Select(t => t.SeatId).ToListAsync(Ct)).ToHashSet();
+        var number = Enumerable.Range(1, HallLayout.SeatsPerRow).First(n => !taken.Contains(HallLayout.SeatId("A", n)));
+        var userId = await NewCustomerAsync();
+        var order = new Order
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            ScreeningId = screening.Id,
+            HoldId = Guid.NewGuid(),
+            Amount = screening.Price,
+            Status = OrderStatus.Paid,
+            Provider = PaymentProviders.Simulated,
+            ProviderPaymentId = "sim_pay_real",
+            CreatedAt = Now,
+            PaidAt = Now,
+            Seats = [new OrderSeat { SeatId = HallLayout.SeatId("A", number), Row = "A", Number = number }],
+        };
+        _db.Orders.Add(order);
+        _db.Tickets.AddRange(Ticket.IssueFor(order, Now));
+        await _db.SaveChangesAsync(Ct);
+        _db.ChangeTracker.Clear();
+        return order.Id;
+    }
+
+    [Fact]
     public async Task Never_enqueues_ticket_emails()
     {
         await SeedAsync();
