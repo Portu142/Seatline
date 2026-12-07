@@ -64,6 +64,9 @@ sales view with tickets, revenue and occupancy for any day of the fortnight.
 
 ![Box office sales for one day: 483 tickets, €4,105.50 revenue, 60% average occupancy, one bar per screening](docs/media/sales.png)
 
+**In English or Spanish.** The site follows the device language, and so does everything it says: film titles and
+synopses (the box office writes both), dates and prices, error messages, the confirmation email and the PDF tickets.
+
 ### Lighthouse
 
 Production web container (`docker compose`, nginx), median of 3 runs with `node e2e/scripts/lighthouse.mjs --runs 3`.

@@ -1,3 +1,5 @@
+import { language } from '../i18n'
+
 export const API_URL: string = import.meta.env.VITE_API_URL ?? 'http://localhost:8080'
 
 export type Role = 'customer' | 'admin' | 'validator'
@@ -89,6 +91,8 @@ async function rawResponse(path: string, init: RequestInit = {}, token?: string 
   const headers = new Headers(init.headers)
   if (init.body !== undefined) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
+  // The API answers film titles and synopses in this language, so they match the rest of the page.
+  headers.set('Accept-Language', language)
 
   const response = await fetch(`${API_URL}${path}`, { ...init, headers })
   if (!response.ok) throw await parseError(response)

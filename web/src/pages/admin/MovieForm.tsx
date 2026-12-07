@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { t } from '../../i18n'
-import { humanError, isClientError } from '../../lib/errors'
+import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
 import { ratingLabel } from '../../lib/ratings'
 import {
   AGE_RATINGS,
@@ -37,6 +37,8 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
     defaultValues: {
       title: movie?.title ?? '',
       synopsis: movie?.synopsis ?? '',
+      titleEs: movie?.titleEs ?? '',
+      synopsisEs: movie?.synopsisEs ?? '',
       durationMinutes: movie?.durationMinutes,
       ageRating: movie?.ageRating ?? 'TP',
       posterUrl: movie?.posterUrl ?? '',
@@ -50,7 +52,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
       await queryClient.invalidateQueries({ queryKey: queryKeys.movies })
       onDone()
     },
-    onError: (error) => setServerError(isClientError(error) ? error.message : humanError(error)),
+    onError: (error) => setServerError(isClientError(error) ? clientErrorMessage(error) : humanError(error)),
   })
 
   const onSubmit = (values: MovieFormValues) => {
@@ -68,6 +70,8 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+      <p className="text-sm text-ink-soft">{t.movieForm.languagesHint}</p>
+
       <div>
         <label htmlFor={id('title')} className="text-sm font-medium">
           {t.movieForm.title}
@@ -98,6 +102,38 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
           {...register('synopsis')}
         />
         {fieldError('synopsis')}
+      </div>
+
+      <div>
+        <label htmlFor={id('titleEs')} className="text-sm font-medium">
+          {t.movieForm.titleEs}
+        </label>
+        <input
+          id={id('titleEs')}
+          type="text"
+          maxLength={200}
+          className={inputClass}
+          aria-invalid={!!errors.titleEs}
+          aria-describedby={describedBy('titleEs')}
+          {...register('titleEs')}
+        />
+        {fieldError('titleEs')}
+      </div>
+
+      <div>
+        <label htmlFor={id('synopsisEs')} className="text-sm font-medium">
+          {t.movieForm.synopsisEs}
+        </label>
+        <textarea
+          id={id('synopsisEs')}
+          rows={4}
+          maxLength={2000}
+          className={inputClass}
+          aria-invalid={!!errors.synopsisEs}
+          aria-describedby={describedBy('synopsisEs')}
+          {...register('synopsisEs')}
+        />
+        {fieldError('synopsisEs')}
       </div>
 
       <div className="grid grid-cols-2 gap-4">

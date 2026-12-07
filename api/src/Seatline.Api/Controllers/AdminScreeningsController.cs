@@ -34,6 +34,7 @@ public sealed class AdminScreeningsController(
     {
         var now = clock.GetUtcNow();
         var (from, to) = CinemaDays.Range(date ?? CinemaDays.Today(now, _zone), _zone);
+        var spanish = RequestLanguage.IsSpanish(Request);
 
         return await db.Screenings.AsNoTracking()
             .Where(s => s.StartsAt >= from && s.StartsAt < to)
@@ -41,7 +42,7 @@ public sealed class AdminScreeningsController(
             .Select(s => new AdminScreeningDto(
                 s.Id,
                 s.MovieId,
-                s.Movie.Title,
+                spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
                 s.AuditoriumId,
                 s.StartsAt,
                 s.EndsAt,
@@ -133,7 +134,7 @@ public sealed class AdminScreeningsController(
         }
 
         return CreatedAtAction(
-            nameof(ScreeningsController.Get), "Screenings", new { id = screening.Id }, ToDto(screening, movie.Title));
+            nameof(ScreeningsController.Get), "Screenings", new { id = screening.Id }, ToDto(screening, movie.TitleIn(Spanish)));
     }
 
     [HttpPost("{id:guid}/cancel")]
@@ -163,7 +164,7 @@ public sealed class AdminScreeningsController(
             {
                 // Cancelled by a concurrent request while we waited for the lock.
                 await transaction.CommitAsync(ct);
-                return ToDto(screening, screening.Movie.Title);
+                return ToDto(screening, screening.Movie.TitleIn(Spanish));
             }
 
             // Drop the holds first (only Held rows, so a sale can never be deleted here), then refuse if anything
@@ -199,7 +200,7 @@ public sealed class AdminScreeningsController(
             await orders.ExpirePendingForScreeningAsync(id, CancellationToken.None);
         }
 
-        return ToDto(screening, screening.Movie.Title);
+        return ToDto(screening, screening.Movie.TitleIn(Spanish));
     }
 
     private async Task NotifyFreedAsync(Guid screeningId, IReadOnlyList<Guid> seatIds)
@@ -236,6 +237,8 @@ public sealed class AdminScreeningsController(
 
     private ObjectResult Overlap(string detail) =>
         Problem(statusCode: StatusCodes.Status409Conflict, title: "Screening overlaps another one.", detail: detail);
+
+    private bool Spanish => RequestLanguage.IsSpanish(Request);
 
     private DateTimeOffset Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone);
 

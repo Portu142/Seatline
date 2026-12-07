@@ -6,8 +6,12 @@ namespace Seatline.Api.Payments;
 
 public static class OrderQueries
 {
-    /// <summary>One of the user's orders as the API shows it. Null when it does not exist or is someone else's.</summary>
-    public static async Task<OrderDto?> GetDtoAsync(AppDbContext db, Guid orderId, Guid userId, CancellationToken ct)
+    /// <summary>
+    /// One of the user's orders as the API shows it, the film title in Spanish when <paramref name="spanish"/>.
+    /// Null when it does not exist or is someone else's.
+    /// </summary>
+    public static async Task<OrderDto?> GetDtoAsync(
+        AppDbContext db, Guid orderId, Guid userId, bool spanish, CancellationToken ct)
     {
         var order = await db.Orders.AsNoTracking()
             .Where(o => o.Id == orderId && o.UserId == userId)
@@ -29,7 +33,8 @@ public static class OrderQueries
 
         var screening = await db.Screenings.AsNoTracking()
             .Where(s => s.Id == order.ScreeningId)
-            .Select(s => new OrderScreeningDto(s.Id, s.Movie.Title, s.StartsAt, s.EndsAt))
+            .Select(s => new OrderScreeningDto(
+                s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.EndsAt))
             .SingleAsync(ct);
 
         return new OrderDto(

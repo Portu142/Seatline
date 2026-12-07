@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
 import { ApiError } from './api'
-import { humanError, isClientError } from './errors'
+import { clientErrorMessage, humanError, isClientError } from './errors'
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -49,4 +49,23 @@ test('only a 4xx other than 429 is a message written for the person', () => {
   expect(isClientError(new ApiError(429, 'whatever'))).toBe(false)
   expect(isClientError(new ApiError(502, 'Bad Gateway'))).toBe(false)
   expect(isClientError(new TypeError('Failed to fetch'))).toBe(false)
+})
+
+test('clientErrorMessage never shows the API sentence', () => {
+  const validation = new ApiError(400, 'StartsAt must be in the future.', {
+    title: 'One or more validation errors occurred.',
+    errors: { StartsAt: ['StartsAt must be in the future.'] },
+  })
+  const conflict = new ApiError(409, 'An account with this email already exists.', { title: 'Email already registered' })
+
+  expect(clientErrorMessage(validation)).toBe(t.errors.invalid)
+  expect(clientErrorMessage(conflict)).toBe(t.errors.generic)
+})
+
+test('clientErrorMessage translates known problems by title', () => {
+  const locked = new ApiError(401, 'Too many failed attempts. Try again in a few minutes.', { title: 'Account locked' })
+  const missing = new ApiError(404, 'Movie not found.', { title: 'Movie not found.' })
+
+  expect(clientErrorMessage(locked)).toBe(t.errors.locked)
+  expect(clientErrorMessage(missing)).toBe(t.errors.notFound)
 })

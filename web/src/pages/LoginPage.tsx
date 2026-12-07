@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { useAuth } from '../auth/useAuth'
 import { t } from '../i18n'
 import { type Role } from '../lib/api'
-import { humanError, isClientError } from '../lib/errors'
+import { clientErrorMessage, humanError, isClientError } from '../lib/errors'
 
 const loginSchema = z.object({
   email: z.email(t.login.invalidEmail),
@@ -36,7 +36,8 @@ function flashFilled(ids: string[]) {
 
 function loginErrorMessage(error: unknown): string {
   if (!isClientError(error)) return humanError(error)
-  return error.status === 401 ? t.login.wrongCredentials : error.message
+  if (error.body?.title === 'Account locked') return t.errors.locked
+  return error.status === 401 ? t.login.wrongCredentials : clientErrorMessage(error)
 }
 
 export function LoginPage() {

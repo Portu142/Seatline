@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'vitest'
-import { movieSchema } from './catalog'
+import { movieSchema, movieSynopsis, movieTitle } from './catalog'
 
-const valid = { title: 'The Glass Orchard', synopsis: 'Flowers.', durationMinutes: 118, ageRating: '12' } as const
+const valid = {
+  title: 'The Glass Orchard',
+  synopsis: 'Flowers.',
+  titleEs: 'El huerto de cristal',
+  synopsisEs: 'Flores.',
+  durationMinutes: 118,
+  ageRating: '12',
+} as const
 
 function posterAccepted(posterUrl: string) {
   return movieSchema.safeParse({ ...valid, posterUrl }).success
@@ -30,5 +37,22 @@ describe('movieSchema posterUrl (mirrors the API rule)', () => {
     expect(posterAccepted(`https://example.com/${'a'.repeat(480)}`)).toBe(true)
     expect(posterAccepted(`https://example.com/${'a'.repeat(481)}`)).toBe(false)
     expect(posterAccepted(`/posters/${'a'.repeat(488)}.svg`)).toBe(false)
+  })
+})
+
+describe('movieSchema Spanish texts', () => {
+  test('requires the Spanish title and synopsis', () => {
+    const result = movieSchema.safeParse({ ...valid, posterUrl: '', titleEs: '  ', synopsisEs: '' })
+    expect(result.success).toBe(false)
+    const fields = result.error?.issues.map((issue) => issue.path[0])
+    expect(fields).toEqual(expect.arrayContaining(['titleEs', 'synopsisEs']))
+  })
+})
+
+describe('movieTitle and movieSynopsis on an English page', () => {
+  test('show the original texts', () => {
+    const movie = { title: 'Saffron and Static', titleEs: 'Azafrán y estática', synopsis: 'Radio.', synopsisEs: 'Radio en español.' }
+    expect(movieTitle(movie)).toBe('Saffron and Static')
+    expect(movieSynopsis(movie)).toBe('Radio.')
   })
 })

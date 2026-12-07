@@ -21,6 +21,7 @@ public sealed class DoorValidation(
     TimeProvider clock,
     IOccupancyNotifier occupancy,
     IOptions<ScreeningOptions> options,
+    RequestLanguage language,
     ILogger<DoorValidation> logger)
 {
     /// <summary>Rate-limit policy for door scans, partitioned per signed-in user.</summary>
@@ -94,6 +95,7 @@ public sealed class DoorValidation(
             return new TicketVerdictDto(TicketVerdicts.Valid, null, seat, null, null, null);
         }
 
+        var spanish = language.Spanish;
         var ticket = await db.Tickets.AsNoTracking()
             .Where(t => t.Id == ticketId)
             .Join(db.Screenings, t => t.ScreeningId, s => s.Id, (t, s) => new
@@ -104,7 +106,7 @@ public sealed class DoorValidation(
                 t.Status,
                 t.ScreeningId,
                 t.UsedAt,
-                MovieTitle = s.Movie.Title,
+                MovieTitle = spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
                 s.StartsAt,
                 UsedBy = db.Users.Where(u => u.Id == t.UsedByUserId).Select(u => u.DisplayName).FirstOrDefault(),
             })

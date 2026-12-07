@@ -137,6 +137,8 @@ services.AddScoped<TicketDocuments>();
 services.AddScoped<TicketBackfill>();
 
 // --- Door ------------------------------------------------------------------------------------
+services.AddHttpContextAccessor();
+services.AddScoped<RequestLanguage>();
 services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
 services.AddScoped<SalesQueries>();

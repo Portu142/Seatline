@@ -8,7 +8,8 @@ using Seatline.Api.Tickets;
 namespace Seatline.Api.Sales;
 
 /// <summary>Box office sales per cinema day, read from tickets of Paid orders.</summary>
-public sealed class SalesQueries(AppDbContext db, TimeProvider clock, IOptions<ScreeningOptions> options)
+public sealed class SalesQueries(
+    AppDbContext db, TimeProvider clock, IOptions<ScreeningOptions> options, RequestLanguage language)
 {
     private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(options.Value.TimeZone);
 
@@ -25,6 +26,7 @@ public sealed class SalesQueries(AppDbContext db, TimeProvider clock, IOptions<S
     {
         var day = date ?? CinemaDays.Today(clock.GetUtcNow(), _zone);
         var (from, to) = CinemaDays.Range(day, _zone);
+        var spanish = language.Spanish;
 
         var screenings = await db.Screenings.AsNoTracking()
             .Where(s => s.StartsAt >= from && s.StartsAt < to && s.Status == ScreeningStatus.Scheduled)
@@ -33,7 +35,7 @@ public sealed class SalesQueries(AppDbContext db, TimeProvider clock, IOptions<S
                 db.Auditoriums,
                 s => s.AuditoriumId,
                 a => a.Id,
-                (s, a) => new DayScreening(s.Id, s.Movie.Title, s.StartsAt, s.Price, a.Rows * a.SeatsPerRow))
+                (s, a) => new DayScreening(s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.Price, a.Rows * a.SeatsPerRow))
             .ToListAsync(ct);
 
         var ids = screenings.Select(s => s.Id).ToList();

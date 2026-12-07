@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Payments;
 
@@ -29,7 +30,7 @@ public sealed class SimulatedPaymentsController(PaymentEventHandler payments, Ap
         }
 
         await payments.HandlePaidAsync(orderId, $"sim_pay_{orderId:N}", ct);
-        return await OrderQueries.GetDtoAsync(db, orderId, userId, ct) is { } order ? order : NotFoundProblem();
+        return await OrderQueries.GetDtoAsync(db, orderId, userId, RequestLanguage.IsSpanish(Request), ct) is { } order ? order : NotFoundProblem();
     }
 
     /// <summary>Leaves the payment page like Stripe's cancel link: the order stays Pending, so paying again reuses it.</summary>

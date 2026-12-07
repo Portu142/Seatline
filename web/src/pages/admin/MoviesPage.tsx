@@ -5,8 +5,8 @@ import { Poster } from '../../components/Poster'
 import { t } from '../../i18n'
 import { LoadError } from '../../components/LoadError'
 import { ratingLabel } from '../../lib/ratings'
-import { catalogApi, queryKeys, type Movie } from '../../lib/catalog'
-import { humanError, isClientError } from '../../lib/errors'
+import { catalogApi, movieTitle, queryKeys, type Movie } from '../../lib/catalog'
+import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
 import { MovieForm } from './MovieForm'
 
 type Editing = { kind: 'new' } | { kind: 'edit'; movie: Movie } | null
@@ -23,12 +23,12 @@ export function MoviesPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.movies }),
     onError: (error) =>
       setDeleteError(
-        isClientError(error) ? (error.status === 409 ? t.movies.hasScreenings : error.message) : humanError(error),
+        isClientError(error) ? (error.status === 409 ? t.movies.hasScreenings : clientErrorMessage(error)) : humanError(error),
       ),
   })
 
   const onDelete = (movie: Movie) => {
-    if (!window.confirm(t.movies.confirmDelete(movie.title))) return
+    if (!window.confirm(t.movies.confirmDelete(movieTitle(movie)))) return
     setDeleteError(null)
     remove.mutate(movie.id)
   }
@@ -39,7 +39,7 @@ export function MoviesPage() {
       <button
         type="button"
         onClick={() => setEditing({ kind: 'edit', movie })}
-        aria-label={t.movies.editLabel(movie.title)}
+        aria-label={t.movies.editLabel(movieTitle(movie))}
         className={`${actionClass} text-ink`}
       >
         {t.movies.editAction}
@@ -48,7 +48,7 @@ export function MoviesPage() {
         type="button"
         onClick={() => onDelete(movie)}
         disabled={remove.isPending}
-        aria-label={t.movies.deleteLabel(movie.title)}
+        aria-label={t.movies.deleteLabel(movieTitle(movie))}
         className={`${actionClass} text-alert disabled:opacity-60`}
       >
         {t.movies.deleteAction}
@@ -87,9 +87,9 @@ export function MoviesPage() {
           <ul className="mt-4 divide-y divide-rule border-y border-rule md:hidden" aria-label={t.movies.caption}>
             {movies.data.map((movie) => (
               <li key={movie.id} className="flex items-center gap-3 py-3">
-                <Poster title={movie.title} posterUrl={movie.posterUrl} size="sm" />
+                <Poster title={movieTitle(movie)} posterUrl={movie.posterUrl} size="sm" />
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-ink">{movie.title}</p>
+                  <p className="font-medium text-ink">{movieTitle(movie)}</p>
                   <p className="text-sm text-ink-soft">
                     {t.movies.minutes(movie.durationMinutes)}
                     {' · '}
@@ -125,9 +125,9 @@ export function MoviesPage() {
               {movies.data.map((movie) => (
                 <tr key={movie.id} className="border-b border-rule">
                   <td className="py-2 pr-3">
-                    <Poster title={movie.title} posterUrl={movie.posterUrl} size="sm" />
+                    <Poster title={movieTitle(movie)} posterUrl={movie.posterUrl} size="sm" />
                   </td>
-                  <td className="py-2 pr-3 font-medium text-ink">{movie.title}</td>
+                  <td className="py-2 pr-3 font-medium text-ink">{movieTitle(movie)}</td>
                   <td className="py-2 pr-3">{t.movies.minutes(movie.durationMinutes)}</td>
                   <td className="py-2 pr-3">{ratingLabel(movie.ageRating)}</td>
                   <td className="py-2 text-right whitespace-nowrap">{actions(movie)}</td>
