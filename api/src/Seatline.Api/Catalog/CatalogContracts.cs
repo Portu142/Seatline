@@ -27,6 +27,21 @@ public sealed record ScreeningDto(
     decimal Price,
     string Status);
 
+/// <summary>One screening with its film's details, for the screening page.</summary>
+public sealed record ScreeningDetailDto(
+    Guid Id,
+    Guid MovieId,
+    string MovieTitle,
+    string Synopsis,
+    int DurationMinutes,
+    string AgeRating,
+    string? PosterUrl,
+    Guid AuditoriumId,
+    DateTimeOffset StartsAt,
+    DateTimeOffset EndsAt,
+    decimal Price,
+    string Status);
+
 public sealed record AdminScreeningDto(
     Guid Id,
     Guid MovieId,

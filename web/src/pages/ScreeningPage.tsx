@@ -9,7 +9,7 @@ import { SeatLegend, SeatMap } from '../components/SeatMap'
 import { language, locale, t } from '../i18n'
 import { LoadError } from '../components/LoadError'
 import { ApiError } from '../lib/api'
-import { catalogApi, queryKeys } from '../lib/catalog'
+import { queryKeys } from '../lib/catalog'
 import { remainingSeconds, serverOffsetMs } from '../lib/countdown'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type MyHold, type SeatMap as SeatMapData, type SeatMapSeat } from '../lib/purchase'
@@ -59,8 +59,6 @@ function Screening({ id }: { id: string }) {
   const queryClient = useQueryClient()
 
   const screening = useQuery({ queryKey: queryKeys.screening(id), queryFn: () => purchaseApi.screening(id) })
-  // Film details (synopsis, rating, duration, poster) come from the catalog, which the billboard already cached.
-  const movies = useQuery({ queryKey: queryKeys.movies, queryFn: catalogApi.movies })
   const seatMap = useQuery({ queryKey: queryKeys.seatMap(id), queryFn: () => purchaseApi.seatMap(id) })
   const myHold = useQuery({
     queryKey: queryKeys.myHold(id),
@@ -241,7 +239,7 @@ function Screening({ id }: { id: string }) {
     },
   })
 
-  if (screening.isPending || seatMap.isPending || movies.isPending) {
+  if (screening.isPending || seatMap.isPending) {
     return (
       <p role="status" className="py-12 text-ink-soft">
         {t.screening.loading}
@@ -276,8 +274,6 @@ function Screening({ id }: { id: string }) {
   }
 
   const show = screening.data
-  // A catalog failure only drops the film details; the screening itself still works.
-  const movie = movies.data?.find((m) => m.id === show.movieId)
   const cancelled = show.status === 'Cancelled'
   const closed = cancelled || closedBySale
   const chosenSeats = selected
@@ -311,18 +307,8 @@ function Screening({ id }: { id: string }) {
       </Link>
       <header className="mt-3 flex gap-4 sm:gap-8">
         {/* Small poster on phones keeps the header short enough for the seat map to be one scroll away. */}
-        <Poster
-          title={show.movieTitle}
-          posterUrl={movie?.posterUrl ?? null}
-          size="sm"
-          className="mt-1 shrink-0 sm:hidden"
-        />
-        <Poster
-          title={show.movieTitle}
-          posterUrl={movie?.posterUrl ?? null}
-          size="lg"
-          className="hidden shrink-0 sm:block"
-        />
+        <Poster title={show.movieTitle} posterUrl={show.posterUrl} size="sm" className="mt-1 shrink-0 sm:hidden" />
+        <Poster title={show.movieTitle} posterUrl={show.posterUrl} size="lg" className="hidden shrink-0 sm:block" />
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-[clamp(2rem,6vw,4.5rem)] break-words">{show.movieTitle}</h1>
           <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-ink-soft">
@@ -331,12 +317,12 @@ function Screening({ id }: { id: string }) {
             </span>
             <span>{t.screening.hall}</span>
             <span>{t.screening.perSeat(euro.format(show.price))}</span>
-            {movie && <span>{t.billboard.minutes(movie.durationMinutes)}</span>}
-            {movie && <RatingBadge rating={movie.ageRating} />}
+            <span>{t.billboard.minutes(show.durationMinutes)}</span>
+            <RatingBadge rating={show.ageRating} />
           </p>
-          {movie?.synopsis && (
+          {show.synopsis && (
             <p className="mt-3 line-clamp-3 max-w-prose text-sm text-ink-soft sm:mt-4 sm:line-clamp-none sm:text-base">
-              {movie.synopsis}
+              {show.synopsis}
             </p>
           )}
         </div>

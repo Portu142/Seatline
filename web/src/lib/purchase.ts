@@ -74,9 +74,17 @@ export interface PublicScreening {
   status: 'Scheduled' | 'Cancelled'
 }
 
+/** The screening page's view: the listing fields plus the film's details. */
+export interface ScreeningDetail extends PublicScreening {
+  synopsis: string
+  durationMinutes: number
+  ageRating: string
+  posterUrl: string | null
+}
+
 export const purchaseApi = {
   screenings: () => apiFetch<PublicScreening[]>('/api/screenings'),
-  screening: (id: string) => apiFetch<PublicScreening>(`/api/screenings/${id}`),
+  screening: (id: string) => apiFetch<ScreeningDetail>(`/api/screenings/${id}`),
   seatMap: (id: string) => apiFetch<SeatMap>(`/api/screenings/${id}/seats`),
   hold: (screeningId: string, seatIds: string[]) =>
     apiFetch<Hold>(`/api/screenings/${screeningId}/holds`, {
