@@ -16,6 +16,16 @@ export const accounts = {
 
 const minute = 60_000
 
+/** The cinema's calendar day (Europe/Madrid) of an instant, as YYYY-MM-DD. */
+export function madridDay(at: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(at)
+}
+
+/** Whole days from one YYYY-MM-DD to another. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to) - Date.parse(from)) / (24 * 60 * minute))
+}
+
 /** Signs in through the API and returns the access token. */
 export async function apiLogin(request: APIRequestContext, email: string): Promise<string> {
   const response = await request.post(`${apiUrl}/api/auth/login`, { data: { email, password: demoPassword } })

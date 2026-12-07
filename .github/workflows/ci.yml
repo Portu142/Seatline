@@ -98,7 +98,8 @@ jobs:
       - name: Install Playwright
         working-directory: e2e
         run: |
-          npm ci
+          # No install scripts: ffmpeg-static (media script only) would download a ~70 MB binary; the browsers come next.
+          npm ci --ignore-scripts
           npx playwright install --with-deps chromium
 
       - name: Test

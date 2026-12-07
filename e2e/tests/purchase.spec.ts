@@ -1,5 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
-import { accounts, apiLogin, createMovie, createScreening, demoPassword, ticketCode, ticketIds } from './support'
+import {
+  accounts,
+  apiLogin,
+  createMovie,
+  createScreening,
+  demoPassword,
+  madridDay,
+  ticketCode,
+  ticketIds,
+} from './support'
 
 async function signInThroughTheForm(page: Page, email: string) {
   await page.goto('/login')
@@ -10,6 +19,13 @@ async function signInThroughTheForm(page: Page, email: string) {
 }
 
 test('customer buys two seats and the door admits one ticket once', async ({ page, request }) => {
+  // The door lists today's screenings only: a slot ten minutes out must not cross midnight in Madrid.
+  const now = Date.now()
+  test.skip(
+    madridDay(new Date(now)) !== madridDay(new Date(now + 10 * 60_000)),
+    'Within ten minutes of midnight in Madrid the screening would fall on the next cinema day; run it a little later.',
+  )
+
   const title = `E2E Night Run ${Date.now()}`
   const adminToken = await apiLogin(request, accounts.admin)
   const movieId = await createMovie(request, adminToken, title)

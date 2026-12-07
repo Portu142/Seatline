@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { accounts, apiLogin, createMovie, createScreening, demoPassword } from './support'
+import { accounts, apiLogin, createMovie, createScreening, daysBetween, demoPassword, madridDay } from './support'
 
 const WIDTH = 375
 const longTitle = 'The Unbelievably Extraordinary Voyage Of Captain Longname II'
@@ -24,10 +24,15 @@ test('no page overflows at 375 px', async ({ page, request }) => {
   // Three hours out, so it never overlaps the purchase spec's screening in the one hall.
   const screeningId = await createScreening(request, adminToken, movieId, 180)
 
+  // Late in the evening that is already tomorrow: open the billboard on the screening's day, and wait for its title.
+  const now = Date.now()
+  const dayIndex = daysBetween(madridDay(new Date(now)), madridDay(new Date(now + 180 * 60_000)))
   await page.goto('/')
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  await page.getByRole('group', { name: 'Choose a day' }).getByRole('button').nth(dayIndex).click()
+  await expect(page.getByRole('heading', { name: longTitle })).toBeVisible()
   await settled(page)
-  await expectNoHorizontalOverflow(page, 'home')
+  await expectNoHorizontalOverflow(page, 'home with the long title')
 
   await page.goto(`/screenings/${screeningId}`)
   await expect(page.getByRole('heading', { level: 1, name: longTitle })).toBeVisible()

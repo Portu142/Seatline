@@ -8,7 +8,8 @@ export default defineConfig({
   // One stack and one hall: the specs schedule screenings that must not overlap, so they run one after another.
   workers: 1,
   fullyParallel: false,
-  retries: process.env.CI ? 1 : 0,
+  // No retries: a retry would re-create its screenings in the same hall (409) and hide the real failure.
+  retries: 0,
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : [['list']],
   use: {
