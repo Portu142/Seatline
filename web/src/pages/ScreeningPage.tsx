@@ -326,7 +326,8 @@ function Screening({ id }: { id: string }) {
         {t.screening.back}
       </Link>
       <header className="mt-3 flex gap-4 sm:gap-8">
-        {/* Small poster on phones keeps the header short enough for the seat map to be one scroll away. */}
+        {/* Small poster on phones keeps the header short enough for the seat map to be one scroll away. Both are
+            eager: only one shows per breakpoint and they share one URL, so the browser fetches the image once. */}
         <Poster
           title={show.movieTitle}
           posterUrl={show.posterUrl}
@@ -334,7 +335,13 @@ function Screening({ id }: { id: string }) {
           loading="eager"
           className="mt-1 shrink-0 sm:hidden"
         />
-        <Poster title={show.movieTitle} posterUrl={show.posterUrl} size="lg" className="hidden shrink-0 sm:block" />
+        <Poster
+          title={show.movieTitle}
+          posterUrl={show.posterUrl}
+          size="lg"
+          loading="eager"
+          className="hidden shrink-0 sm:block"
+        />
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-[clamp(2rem,6vw,4.5rem)] break-words">{show.movieTitle}</h1>
           <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-ink-soft">

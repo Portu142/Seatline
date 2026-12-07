@@ -1,6 +1,5 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
-import { ScreeningPage } from './pages/ScreeningPage'
 import { RequireAuth } from './auth/RequireAuth'
 import { Layout } from './components/Layout'
 import { AccountPage } from './pages/AccountPage'
@@ -8,7 +7,10 @@ import { HomePage } from './pages/HomePage'
 import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { OrderPage } from './pages/OrderPage'
+import { ScreeningPage } from './pages/ScreeningPage'
 import { SimulatedPaymentPage } from './pages/SimulatedPaymentPage'
+
+// ScreeningPage stays eager: the seat map is the core customer page, and lazy loading it cost the >= 90 mobile score.
 
 // The door page carries the SignalR client and, once the camera starts, a QR reader.
 const DoorPage = lazy(() => import('./pages/DoorPage').then((module) => ({ default: module.DoorPage })))

@@ -28,7 +28,7 @@ export function MobileBuyBar({ seats, total, remaining, action }: MobileBuyBarPr
       className="sticky bottom-0 z-10 -mx-4 mt-6 border-t border-rule bg-paper px-4 py-3 sm:-mx-6 sm:px-6 lg:hidden"
     >
       <div className="mb-2 flex items-center justify-between gap-4">
-        <ul className="flex min-w-0 gap-1.5 overflow-x-auto" aria-label={t.screening.summary}>
+        <ul className="flex min-w-0 gap-1.5 overflow-x-auto">
           {seats.map((seat) => (
             <li
               key={seat.id}

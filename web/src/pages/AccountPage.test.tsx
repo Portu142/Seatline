@@ -86,6 +86,13 @@ describe('AccountPage', () => {
     expect(hrefs()).toContain('/tickets')
   })
 
+  test('the next screening card links to the tickets', () => {
+    renderAccount(['customer'], [ticket('2', 'soon', 'Soon Film', DAY)])
+
+    const title = [...container.querySelectorAll('a')].find((a) => a.textContent === 'Soon Film')
+    expect(title?.getAttribute('href')).toBe('/tickets')
+  })
+
   test('says so when nothing is coming up', () => {
     renderAccount(['customer'], [ticket('1', 'gone', 'Gone Film', -3 * DAY)])
 

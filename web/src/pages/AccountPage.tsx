@@ -80,7 +80,9 @@ export function AccountPage() {
           </h2>
           {next ? (
             <div className="mt-3 border-l-4 border-ticket bg-paper-2 px-4 py-4">
-              <p className="font-display text-3xl">{next.screening.movieTitle}</p>
+              <Link to="/tickets" className="font-display text-3xl hover:underline">
+                {next.screening.movieTitle}
+              </Link>
               <p className="mt-1 text-sm text-ink-soft">
                 {formatDay(localDate(next.screening.startsAt))} · {formatTime(next.screening.startsAt)} ·{' '}
                 {t.screeningForm.hallName(next.screening.hallName)}
