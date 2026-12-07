@@ -25,6 +25,13 @@ services:
         value: "true"
       - key: Seed__DemoPassword
         sync: false
+      # Fictional films, a rolling fortnight of screenings and seeded sales, so the demo looks like a cinema in use.
+      - key: Seed__DemoCatalog
+        value: "true"
+      - key: Screenings__DoorOpensMinutesBefore
+        value: "45"
+      - key: Screenings__TimeZone
+        value: Europe/Madrid
       - key: Cors__AllowedOrigins__0
         sync: false
       - key: Stripe__SecretKey

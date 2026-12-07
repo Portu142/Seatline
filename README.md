@@ -4,9 +4,78 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Cinema ticketing for a 200-seat hall.** Pick your seat on a live seat map, pay, and walk in with a QR ticket
-that can't be forged or used twice.
+that can't be forged or used twice. ASP.NET Core (.NET 10) + PostgreSQL + React 19, tested end to end.
 
-> 🚧 **Work in progress.** Target: deployed MVP on **23 Dec 2026**. This README grows with every release.
+![The Seatline billboard in dark mode: "The seat you want, without the queue." above the week's screenings](docs/media/hero.png)
+
+![Choosing two seats on the live seat map, paying on the simulated payment page and opening the ticket's QR code](docs/media/choosing-seats.gif)
+
+## Run it in one command
+
+Requirements: Docker with Compose v2.
+
+```bash
+git clone https://github.com/Portu142/seatline.git && cd seatline && docker compose up --build
+```
+
+Open http://localhost:4173. The API migrates the database and seeds a demo cinema on startup: six fictional films with
+original poster art, a rolling fortnight of screenings (last week and next week) and seats already sold, so every
+screen looks like a cinema in use. Payments are **simulated** out of the box (no account, no keys, no real money);
+[Stripe test mode](#paying-with-or-without-stripe) takes over when you add test keys. If `docker build` can't reach
+npm or NuGet on your machine, see [Docker builds behind a broken container network](#docker-builds-behind-a-broken-container-network).
+
+| What | URL |
+|---|---|
+| Web app | http://localhost:4173 |
+| API docs (Swagger UI) | http://localhost:8080/swagger |
+| Health | http://localhost:8080/health |
+| Mailpit (the ticket emails) | http://localhost:8025 |
+
+### Demo accounts
+
+The sign-in page has a "Try it without an account" picker that fills these in for you.
+
+| Who | Email | Role | Can |
+|---|---|---|---|
+| Lucía Ortega | `customer@seatline.dev` | customer | buy tickets, see them in **My tickets** |
+| Daniel Ruiz | `admin@seatline.dev` | admin (box office) | manage films and screenings, watch occupancy and sales, use the door |
+| Sara Núñez | `validator@seatline.dev` | validator (door staff) | validate tickets at `/door` |
+
+Password for all three: `Seatline2026!` (local default; set it with `DEMO_PASSWORD`).
+
+## Feature tour
+
+**Pick a seat on a live map.** Every seat of Hall 1, with what is free, sold or being chosen by someone else right now
+(SignalR pushes changes as they commit). Up to 8 seats are held for 10 minutes while you pay.
+
+![Seat map of a screening with three seats chosen and the €25.50 total beside the Continue button](docs/media/seat-map.png)
+
+**Walk in with a QR that works once.** Each ticket's QR is signed with HMAC-SHA256; at the door, staff scan it with
+the phone camera and get a full-screen verdict. The ticket is accepted by one conditional update, so the second scan
+of the same code says "Already used".
+
+<p>
+  <img src="docs/media/door-valid.png" alt="Door verdict on a phone: a green screen saying VALID, Row G, Seat 9" width="390">
+  <img src="docs/media/mobile-tickets.png" alt="My tickets on a phone: the scanned ticket shows Used, the other one Valid" width="390">
+</p>
+
+**Run the box office.** Films, screenings (overlaps are refused by the database), live occupancy per screening and a
+sales view with tickets, revenue and occupancy for any day of the fortnight.
+
+![Box office sales for one day: 483 tickets, €4,105.50 revenue, 60% average occupancy, one bar per screening](docs/media/sales.png)
+
+### Lighthouse
+
+Production web container (`docker compose`, nginx), median of 3 runs with `node e2e/scripts/lighthouse.mjs --runs 3`.
+
+| Page | Device | Performance | Accessibility | Best practices | SEO | CLS |
+|---|---|---|---|---|---|---|
+| Home | mobile | 99 | 100 | 100 | 100 | 0.076 |
+| Login | mobile | 100 | 100 | 100 | 100 | 0.011 |
+| Screening | mobile | 92 | 100 | 100 | 100 | 0.000 |
+| Home | desktop | 100 | 100 | 100 | 100 | 0.022 |
+| Login | desktop | 100 | 100 | 100 | 100 | 0.009 |
+| Screening | desktop | 100 | 100 | 100 | 100 | 0.000 |
 
 ## The two hard problems
 
@@ -151,7 +220,7 @@ names that screening).
   `BarcodeDetector` where it exists and zxing-wasm otherwise, served from our own assets (`html5-qrcode` was not used:
   last release in 2023). The camera starts only when staff tap the button and stops when they leave the page or the tab
   is hidden. Repeated reads of the same code within 3 seconds are ignored. Cameras need a **secure context**: `https`,
-  or `localhost` on the same machine. Phones therefore need the deployed https demo (not `http://<lan-ip>:4173`); a
+  or `localhost` on the same machine. Phones therefore need an https deployment (not `http://<lan-ip>:4173`); a
   manual code field works everywhere. With reduced motion the verdict is colour only.
 - **Endpoints.** `POST /api/door/validate` and `GET /api/door/screenings` (validator or admin);
   `GET /api/admin/occupancy` and `GET /api/admin/screenings/{id}/occupancy-map` (admin). Every verdict is a 200;
@@ -160,17 +229,7 @@ names that screening).
 
 Full reasoning and alternatives: [ADR 0005](docs/adr/0005-door-validation.md).
 
-## Try it
-
-| Role | Email | Can |
-|---|---|---|
-| Customer | `customer@seatline.dev` | buy tickets |
-| Box office (admin) | `admin@seatline.dev` | manage shows, see sales |
-| Door staff (validator) | `validator@seatline.dev` | validate tickets at `/door` |
-
-Password for all demo accounts: `Seatline2026!` (local default; set with `DEMO_PASSWORD`).
-
-Live demo: *coming with the first deployment.*
+## Payments, email and settings
 
 ### Paying: with or without Stripe
 
@@ -191,36 +250,28 @@ Buy a seat as the customer (simulated payment is fine), then open **My tickets**
 confirmation email in Mailpit at http://localhost:8025 (PDF attached). The same email is on the order page under
 "See the email we sent you".
 
-| Setting | Meaning |
+### Settings
+
+Everything has a working default in `docker-compose.yml`; copy `.env.example` to `.env` to change it. The main ones:
+
+| Setting (`.env` name) | Meaning |
 |---|---|
-| `Tickets__SigningKey` | Required, at least 32 characters. docker-compose has a development default (`TICKETS_SIGNING_KEY`) |
-| `Email__Enabled` | `true` sends through SMTP; `false` (default outside docker-compose) stores the email as `NotSent` |
-| `Email__From`, `Email__FromName`, `Email__PollSeconds` | Sender address, display name, outbox poll interval (5 s) |
-| `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__UseSsl` | SMTP server; docker-compose uses `mailpit:1025` without auth |
+| `Jwt__SigningKey` (`JWT_SIGNING_KEY`), `Tickets__SigningKey` (`TICKETS_SIGNING_KEY`) | Required, at least 32 characters each, never the same key. docker-compose has development defaults |
+| `Seed__DemoUsers`, `Seed__DemoPassword` (`DEMO_PASSWORD`) | The three demo accounts and their password |
+| `Seed__DemoCatalog` | Demo films, the rolling fortnight of screenings and their seeded sales (on in docker-compose) |
+| `Screenings__DoorOpensMinutesBefore` (`DOOR_OPENS_MINUTES_BEFORE`) | When the door starts admitting a screening (45 minutes before) |
+| `Screenings__TimeZone` | The cinema's time zone (`Europe/Madrid`): days, prices and the billboard follow it |
+| `Stripe__SecretKey`, `Stripe__WebhookSecret` (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) | Empty: simulated payments. Test keys only |
+| `Email__Enabled` (`EMAIL_ENABLED`) | `true` sends through SMTP (Mailpit in docker-compose); `false` (default elsewhere) stores the email as `NotSent` |
+| `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__UseSsl` | Sender and SMTP server; docker-compose uses `mailpit:1025` without auth |
+| `Cors__AllowedOrigins__0`, `Web__BaseUrl` | The web app's origin, and where payment pages send customers back |
+| `VITE_API_URL` | Build-time API URL for the web app |
 
+The full list, with production notes, is in [docs/deployment.md](docs/deployment.md#configuration-reference).
 
-## Run it locally
+## Developing
 
-Requirements: Docker with Compose v2.
-
-```bash
-git clone https://github.com/Portu142/seatline.git
-cd seatline
-docker compose up --build
-```
-
-| What | URL |
-|---|---|
-| Web app | http://localhost:4173 |
-| API docs (Swagger UI) | http://localhost:8080/swagger |
-| Health | http://localhost:8080/health |
-| Mailpit (test inbox) | http://localhost:8025 |
-
-The API applies EF Core migrations and seeds the demo accounts plus a demo catalog (fictional movies, a rolling week
-of screenings) on startup. Sign in as the admin and open http://localhost:4173/admin to manage movies and screenings. Copy `.env.example` to `.env` to
-change ports, passwords or the JWT key.
-
-### Developing without containers
+### Without containers
 
 ```bash
 docker compose up -d db                              # PostgreSQL on localhost:5433
@@ -253,6 +304,19 @@ stack for every run: the specs schedule screenings in the single hall, so a seco
 with it. `E2E_BASE_URL` and `E2E_API_URL` default to `http://localhost:4173` and `http://localhost:8080`;
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` points at an already installed Chromium.
 
+### Screenshots and GIF
+
+The images in this README come from `e2e/scripts/media.mjs` (Playwright; the GIF is the Playwright video turned into a
+palette-optimised GIF by the `ffmpeg` binary from `ffmpeg-static`). Run it against a fresh stack with a wide door
+window, so the door shot can admit one of today's tickets:
+
+```bash
+docker compose stop                                   # the media stack uses the same ports
+DOOR_OPENS_MINUTES_BEFORE=1440 docker compose -p seatline-media up -d --build
+(cd e2e && npm ci && node scripts/media.mjs)          # writes docs/media/
+docker compose -p seatline-media down -v && docker compose start
+```
+
 ### Docker builds behind a broken container network
 
 On some Docker-on-WSL2 setups the build container can't reach the package registries and `dotnet restore` or `npm ci`
@@ -279,8 +343,7 @@ docker compose up -d --no-build
 | Payments | Stripe Checkout (test mode) + signed idempotent webhook, or a simulated gateway when no keys are set |
 | Tickets | HMAC-signed QR codes (QRCoder), PDF (QuestPDF), email outbox + MailKit SMTP, Mailpit locally |
 | Door | `barcode-detector` (native BarcodeDetector or zxing-wasm), atomic conditional update, staff-only SignalR group |
-| End to end | Playwright (Chromium) against the Docker Compose stack, in CI |
-| Coming next | Polish |
+| End to end | Playwright (Chromium) against the Docker Compose stack, in CI; Lighthouse and README media scripts |
 
 ## How auth works
 
@@ -303,15 +366,29 @@ docker compose up -d --no-build
 | Tickets and email | `GET /api/tickets`, `GET /api/tickets/{id}/qr.svg`, `GET /api/orders/{id}/tickets.pdf`, `GET /api/orders/{id}/email` (signed in, owner only, 404 otherwise) |
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
 | Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
-| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel`, `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map` |
+| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel`, `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=` |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
-`/admin` has three tabs: **Movies** (list, create, edit, delete), **Screenings** (list by day, create with computed
-end time and inline overlap errors, cancel with confirmation) and **Occupancy** (live sold / inside / held per screening).
-Door staff use `/door`.
+`/admin` has four tabs: **Movies** (list, create, edit, delete), **Screenings** (list by day, create with computed
+end time and inline overlap errors, cancel with confirmation), **Occupancy** (live sold / inside / held per screening)
+and **Sales** (tickets, revenue and occupancy per day and per screening, updated live). Door staff use `/door`.
+
+## Deploy your own
+
+There is no public demo: Seatline runs on your machine with the command above, and payments stay simulated unless you
+add Stripe test keys. Everything needed to put it online is prepared but has not been deployed:
+
+- **API** on [Render](https://render.com) from [`render.yaml`](render.yaml) (Docker, free plan, `/health` check;
+  Render generates the JWT and ticket signing keys).
+- **Database** on [Neon](https://neon.tech) (free PostgreSQL; the API accepts its `postgresql://` URL as is).
+- **Web** on [Vercel](https://vercel.com) with root directory `web` and `VITE_API_URL` set to the API;
+  [`web/vercel.json`](web/vercel.json) handles client-side routes and asset caching.
+
+Step by step, every setting, the Stripe and email switches, and Railway / Fly.io alternatives:
+[docs/deployment.md](docs/deployment.md).
 
 ## Repository layout
 
@@ -321,6 +398,7 @@ web/                 React + TypeScript single-page app
 e2e/                 Playwright end-to-end tests (run against the Compose stack)
 docs/adr/            Architecture decision records
 docs/deployment.md   How to deploy (Render + Neon + Vercel, Railway, Fly.io)
+docs/media/          README screenshots and GIF (generated by e2e/scripts/media.mjs)
 docker-compose.yml   Local stack: API + PostgreSQL + web + Mailpit (+ Stripe CLI with `--profile stripe`)
 docker-compose.e2e.yml  Override for the end-to-end run: own project and volume, no demo catalogue
 ```
@@ -340,7 +418,7 @@ docker-compose.e2e.yml  Override for the end-to-end run: own project and volume,
 - [x] **3. Purchase** (done 29/11/2026): billboard, live seat map (SignalR), holds with countdown, Stripe test payments (or simulated) with idempotent webhooks, late-payment sale-or-refund
 - [x] **4. Tickets** (done 2/12/2026): signed QR codes, "My tickets", PDF, transactional email outbox with retries and an in-app viewer, no email no charge
 - [x] **5. Door & box office** (done 4/12/2026): QR scanning with animated verdicts, atomic one-time acceptance, live occupancy tab for staff
-- [ ] **6. Polish**: accessibility, Lighthouse ≥ 90, demo GIF
+- [x] **6. Polish** (done 7/12/2026): a demo cinema with original posters, a past week and seeded sales, box office sales tab, mobile layouts, clearer tickets and account pages, end-to-end tests in CI, Lighthouse ≥ 90 in every category on the measured pages, this README with screenshots and a GIF, deployment prepared
 
 ## License
 

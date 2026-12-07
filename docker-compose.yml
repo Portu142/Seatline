@@ -34,6 +34,8 @@ services:
       Seed__DemoUsers: "true"
       Seed__DemoCatalog: "true"
       Seed__DemoPassword: ${DEMO_PASSWORD:-Seatline2026!}
+      # Minutes before a screening starts that the door admits its tickets.
+      Screenings__DoorOpensMinutesBefore: ${DOOR_OPENS_MINUTES_BEFORE:-45}
       Cors__AllowedOrigins__0: http://localhost:4173
       Cors__AllowedOrigins__1: http://localhost:5173
       # Empty -> simulated payments. Set both (test mode only) to use Stripe Checkout.
