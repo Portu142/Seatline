@@ -88,7 +88,7 @@ export function OccupancyPage() {
             const toCome = Math.max(0, o.sold - o.inside)
             return (
               <li key={o.screeningId} className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3.5">
-                <div className="w-48 shrink-0">
+                <div className="w-full shrink-0 sm:w-48">
                   <span className={`font-display text-2xl ${cancelled ? 'text-ink-soft line-through' : ''}`}>
                     {formatTime(o.startsAt)}
                   </span>

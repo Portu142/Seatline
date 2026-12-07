@@ -27,6 +27,7 @@ export const en = {
     myTickets: 'My tickets',
     boxOffice: 'Box office',
     door: 'Door',
+    menu: 'Menu',
     signIn: 'Sign in',
     signOut: 'Sign out',
     footer: 'Demo project: no real money is charged.',

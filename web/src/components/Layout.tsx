@@ -2,6 +2,7 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { useAuth } from '../auth/useAuth'
 import { t } from '../i18n'
 import { Logo } from './Logo'
+import { MobileMenu } from './MobileMenu'
 import { ThemeToggle } from './ThemeToggle'
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
@@ -13,6 +14,42 @@ export function Layout() {
   const { user, hasRole, logout } = useAuth()
   const navigate = useNavigate()
 
+  // The one list of header links; it renders in the inline nav (sm and up) and in the mobile menu.
+  const links = (extra: string) => {
+    const link = (state: { isActive: boolean }) => `${navLink(state)} ${extra}`
+    return user ? (
+      <>
+        <NavLink to="/tickets" className={link}>
+          {t.layout.myTickets}
+        </NavLink>
+        <NavLink to="/account" className={link}>
+          {t.layout.account}
+        </NavLink>
+        {hasRole('validator', 'admin') && (
+          <NavLink to="/door" className={link}>
+            {t.layout.door}
+          </NavLink>
+        )}
+        {hasRole('admin') && (
+          <NavLink to="/admin" className={link}>
+            {t.layout.boxOffice}
+          </NavLink>
+        )}
+        <button
+          type="button"
+          onClick={() => void logout().then(() => navigate('/'))}
+          className={`py-1 text-sm font-medium whitespace-nowrap text-ink-soft transition-colors hover:text-ink ${extra} text-left`}
+        >
+          {t.layout.signOut}
+        </button>
+      </>
+    ) : (
+      <NavLink to="/login" className={link}>
+        {t.layout.signIn}
+      </NavLink>
+    )
+  }
+
   return (
     <div className="flex min-h-screen flex-col">
       <a
@@ -21,47 +58,25 @@ export function Layout() {
       >
         {t.layout.skipToContent}
       </a>
-      <header className="border-b border-rule">
+      <header className="relative border-b border-rule">
         <nav
           aria-label={t.layout.mainNav}
-          className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 sm:gap-x-5 sm:px-6"
+          className="mx-auto flex max-w-6xl items-center gap-x-4 px-4 py-3 sm:gap-x-5 sm:px-6"
         >
           <Link to="/" aria-label={t.layout.home} className="mr-auto flex items-center gap-2 text-ink">
             <Logo className="h-[26px] w-auto" />
-            <span className="hidden font-display text-[1.6rem] sm:inline">Seatline</span>
+            <span className="font-display text-[1.6rem]">Seatline</span>
           </Link>
-          {user ? (
-            <>
-              <NavLink to="/tickets" className={navLink}>
-                {t.layout.myTickets}
-              </NavLink>
-              <NavLink to="/account" className={navLink}>
-                {t.layout.account}
-              </NavLink>
-              {hasRole('validator', 'admin') && (
-                <NavLink to="/door" className={navLink}>
-                  {t.layout.door}
-                </NavLink>
-              )}
-              {hasRole('admin') && (
-                <NavLink to="/admin" className={navLink}>
-                  {t.layout.boxOffice}
-                </NavLink>
-              )}
-              <button
-                type="button"
-                onClick={() => void logout().then(() => navigate('/'))}
-                className="py-1 text-sm font-medium whitespace-nowrap text-ink-soft transition-colors hover:text-ink"
-              >
-                {t.layout.signOut}
-              </button>
-            </>
-          ) : (
-            <NavLink to="/login" className={navLink}>
-              {t.layout.signIn}
-            </NavLink>
-          )}
-          <ThemeToggle />
+          <div className="hidden items-center gap-x-5 sm:flex">
+            {links('')}
+            <ThemeToggle />
+          </div>
+          <MobileMenu>
+            <div className="flex flex-col">{links('block w-full border-b border-rule py-3')}</div>
+            <div className="mt-3">
+              <ThemeToggle />
+            </div>
+          </MobileMenu>
         </nav>
       </header>
 

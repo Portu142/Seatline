@@ -108,8 +108,8 @@ export function DoorPage() {
   }
 
   return (
-    <section aria-labelledby="door-heading" className="mx-auto max-w-xl py-6 sm:py-10">
-      <h1 id="door-heading" className="sr-only">
+    <section aria-labelledby="door-heading" className="mx-auto max-w-xl py-4 sm:py-10">
+      <h1 id="door-heading" className="font-display text-3xl sm:text-4xl">
         {t.door.title}
       </h1>
 
@@ -130,7 +130,7 @@ export function DoorPage() {
 
       {selected && (
         <>
-          <div className="flex items-end justify-between gap-4">
+          <div className="mt-3 flex items-end justify-between gap-4">
             <label className="min-w-0 flex-1 text-sm font-medium text-ink-soft">
               {t.door.screening}
               <select
@@ -150,7 +150,7 @@ export function DoorPage() {
             </label>
             <p className="shrink-0 text-right" aria-label={t.door.counter(selected.inside, selected.sold)}>
               <span aria-hidden="true">
-                <span className="font-display text-5xl">{selected.inside}</span>
+                <span className="font-display text-4xl sm:text-5xl">{selected.inside}</span>
                 <span className="font-display text-2xl text-ink-soft"> / {selected.sold}</span>
                 <span className="block text-sm text-ink-soft">{t.door.inside}</span>
               </span>
@@ -161,7 +161,7 @@ export function DoorPage() {
             <p className="mt-2 text-sm text-ink-soft">{t.door.opensAtHint(formatTime(selected.opensAt))}</p>
           )}
 
-          <div className="mt-5">
+          <div className="mt-4 sm:mt-5">
             <QrScanner onCode={onCameraCode} />
           </div>
 

@@ -38,6 +38,27 @@ export function MoviesPage() {
   }
 
   const actionClass = 'rounded-md px-2 py-1 text-sm font-medium hover:text-ink'
+  const actions = (movie: Movie) => (
+    <>
+      <button
+        type="button"
+        onClick={() => setEditing({ kind: 'edit', movie })}
+        aria-label={t.movies.editLabel(movie.title)}
+        className={`${actionClass} text-ink`}
+      >
+        {t.movies.editAction}
+      </button>
+      <button
+        type="button"
+        onClick={() => onDelete(movie)}
+        disabled={remove.isPending}
+        aria-label={t.movies.deleteLabel(movie.title)}
+        className={`${actionClass} text-alert disabled:opacity-60`}
+      >
+        {t.movies.deleteAction}
+      </button>
+    </>
+  )
 
   return (
     <section aria-labelledby="movies-heading">
@@ -66,8 +87,24 @@ export function MoviesPage() {
       )}
       {movies.data && movies.data.length === 0 && <p className="mt-6 text-ink-soft">{t.movies.empty}</p>}
       {movies.data && movies.data.length > 0 && (
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-sm">
+        <>
+          <ul className="mt-4 divide-y divide-rule border-y border-rule md:hidden" aria-label={t.movies.caption}>
+            {movies.data.map((movie) => (
+              <li key={movie.id} className="flex items-center gap-3 py-3">
+                <Poster title={movie.title} posterUrl={movie.posterUrl} size="sm" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-ink">{movie.title}</p>
+                  <p className="text-sm text-ink-soft">
+                    {t.movies.minutes(movie.durationMinutes)}
+                    {' · '}
+                    {ratingLabel(movie.ageRating)}
+                  </p>
+                  <div className="-ml-2 mt-1">{actions(movie)}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <table className="mt-4 hidden w-full text-left text-sm md:table">
             <caption className="sr-only">{t.movies.caption}</caption>
             <thead className="text-ink-soft">
               <tr className="border-b border-rule">
@@ -97,30 +134,12 @@ export function MoviesPage() {
                   <td className="py-2 pr-3 font-medium text-ink">{movie.title}</td>
                   <td className="py-2 pr-3">{t.movies.minutes(movie.durationMinutes)}</td>
                   <td className="py-2 pr-3">{ratingLabel(movie.ageRating)}</td>
-                  <td className="py-2 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => setEditing({ kind: 'edit', movie })}
-                      aria-label={t.movies.editLabel(movie.title)}
-                      className={`${actionClass} text-ink`}
-                    >
-                      {t.movies.editAction}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDelete(movie)}
-                      disabled={remove.isPending}
-                      aria-label={t.movies.deleteLabel(movie.title)}
-                      className={`${actionClass} text-alert disabled:opacity-60`}
-                    >
-                      {t.movies.deleteAction}
-                    </button>
-                  </td>
+                  <td className="py-2 text-right whitespace-nowrap">{actions(movie)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </>
       )}
 
       <Dialog

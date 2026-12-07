@@ -2,15 +2,15 @@ import { NavLink, Outlet } from 'react-router'
 import { t } from '../../i18n'
 
 const tabClass = ({ isActive }: { isActive: boolean }) =>
-  `rounded px-3.5 py-2 text-sm font-medium transition-colors duration-200 ${
+  `rounded px-3 py-2 text-sm whitespace-nowrap sm:px-3.5 font-medium transition-colors duration-200 ${
     isActive ? 'bg-ink text-paper' : 'text-ink-soft hover:text-ink'
   }`
 
 export function AdminLayout() {
   return (
-    <div className="py-12">
-      <h1 className="font-display text-6xl">{t.admin.title}</h1>
-      <nav aria-label={t.admin.sections} className="mt-6 flex gap-1">
+    <div className="py-8 sm:py-12">
+      <h1 className="font-display text-5xl sm:text-6xl">{t.admin.title}</h1>
+      <nav aria-label={t.admin.sections} className="mt-4 flex gap-1 overflow-x-auto sm:mt-6">
         <NavLink to="/admin/movies" className={tabClass}>
           {t.admin.movies}
         </NavLink>
@@ -24,7 +24,7 @@ export function AdminLayout() {
           {t.admin.sales}
         </NavLink>
       </nav>
-      <div className="mt-10">
+      <div className="mt-6 sm:mt-10">
         <Outlet />
       </div>
     </div>

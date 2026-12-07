@@ -49,6 +49,18 @@ export function ScreeningsPage() {
     setCancelError(null)
   }
 
+  const cancelButton = (s: AdminScreening) => (
+    <button
+      type="button"
+      onClick={() => onCancel(s)}
+      disabled={cancel.isPending}
+      aria-label={t.screenings.cancelLabel(s.movieTitle, formatTime(s.startsAt))}
+      className="btn-secondary py-1.5"
+    >
+      {t.admin.cancel}
+    </button>
+  )
+
   return (
     <section aria-labelledby="screenings-heading">
       <div className="flex items-center justify-between">
@@ -94,8 +106,34 @@ export function ScreeningsPage() {
         <p className="mt-6 text-ink-soft">{t.screenings.empty(formatDay(date))}</p>
       )}
       {screenings.data && screenings.data.length > 0 && (
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left">
+        <>
+          <ul
+            className="mt-4 divide-y divide-rule border-y border-rule md:hidden"
+            aria-label={t.screenings.caption(formatDay(date))}
+          >
+            {screenings.data.map((s) => {
+              const cancelled = s.status === 'Cancelled'
+              const struck = cancelled ? 'text-ink-soft line-through decoration-1' : ''
+              return (
+                <li key={s.id} className="flex items-center gap-x-4 py-3.5">
+                  <div className="min-w-0 flex-1">
+                    <p className={struck}>
+                      <span className="font-display text-2xl">{formatTime(s.startsAt)}</span>
+                      <span className="ml-1.5 text-sm text-ink-soft">{t.screenings.until(formatTime(s.endsAt))}</span>
+                    </p>
+                    <p className={`font-medium ${struck}`}>{s.movieTitle}</p>
+                    <p className="text-sm text-ink-soft tabular-nums">
+                      <span className={struck}>{euro.format(s.price)}</span>
+                      {' · '}
+                      {cancelled ? t.screenings.cancelled : t.screenings.soldHeld(s.soldSeats, s.heldSeats)}
+                    </p>
+                  </div>
+                  {!cancelled && <div className="shrink-0">{cancelButton(s)}</div>}
+                </li>
+              )
+            })}
+          </ul>
+          <table className="mt-4 hidden w-full text-left md:table">
             <caption className="sr-only">{t.screenings.caption(formatDay(date))}</caption>
             <thead className="text-sm text-ink-soft">
               <tr className="border-b border-rule">
@@ -146,25 +184,13 @@ export function ScreeningsPage() {
                         </div>
                       )}
                     </td>
-                    <td className="py-3.5 text-right">
-                      {!cancelled && (
-                        <button
-                          type="button"
-                          onClick={() => onCancel(s)}
-                          disabled={cancel.isPending}
-                          aria-label={t.screenings.cancelLabel(s.movieTitle, formatTime(s.startsAt))}
-                          className="btn-secondary py-1.5"
-                        >
-                          {t.admin.cancel}
-                        </button>
-                      )}
-                    </td>
+                    <td className="py-3.5 text-right">{!cancelled && cancelButton(s)}</td>
                   </tr>
                 )
               })}
             </tbody>
           </table>
-        </div>
+        </>
       )}
 
       <Dialog open={adding} onClose={() => setAdding(false)} title={t.screenings.add}>

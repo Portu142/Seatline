@@ -29,6 +29,7 @@ export const es: Messages = {
     myTickets: 'Mis entradas',
     boxOffice: 'Taquilla',
     door: 'Puerta',
+    menu: 'Menú',
     signIn: 'Iniciar sesión',
     signOut: 'Cerrar sesión',
     footer: 'Proyecto de demostración: no se cobra dinero real.',
