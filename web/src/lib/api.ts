@@ -1,5 +1,3 @@
-import { t } from '../i18n'
-
 export const API_URL: string = import.meta.env.VITE_API_URL ?? 'http://localhost:8080'
 
 export type Role = 'customer' | 'admin' | 'validator'
@@ -84,7 +82,6 @@ async function parseError(response: Response): Promise<ApiError> {
   } catch {
     // Body was not JSON (e.g. 429 from the rate limiter); keep the status text.
   }
-  if (response.status === 429) message = t.errors.tooManyAttempts
   return new ApiError(response.status, message, extensions)
 }
 

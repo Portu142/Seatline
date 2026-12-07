@@ -5,8 +5,8 @@ import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { t } from '../../i18n'
 import { LoadError } from '../../components/LoadError'
-import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys } from '../../lib/catalog'
+import { humanError, isClientError } from '../../lib/errors'
 import { formatTime, localToUtcIso, nextDays } from '../../lib/dates'
 
 const CLEANING_GAP_MINUTES = 15
@@ -80,7 +80,7 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
     },
     onError: (error) =>
       setServerError(
-        error instanceof ApiError ? (error.status === 409 ? t.screeningForm.overlap : error.message) : t.errors.network,
+        isClientError(error) ? (error.status === 409 ? t.screeningForm.overlap : error.message) : humanError(error),
       ),
   })
 

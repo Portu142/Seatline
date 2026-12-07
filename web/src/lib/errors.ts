@@ -12,6 +12,11 @@ const KNOWN_TITLES: Record<string, string> = {
   'Screening is not on sale.': t.errors.notOnSale,
 }
 
+/** A rejected request whose message was written for the person (validation, conflict, bad credentials). */
+export function isClientError(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429
+}
+
 /** A message safe to show a person for any failure; the original is logged for developers. */
 export function humanError(error: unknown): string {
   console.error(error)

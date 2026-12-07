@@ -4,9 +4,9 @@ import { Dialog } from '../../components/Dialog'
 import { Poster } from '../../components/Poster'
 import { t } from '../../i18n'
 import { LoadError } from '../../components/LoadError'
-import { ApiError } from '../../lib/api'
 import { ratingLabel } from '../../lib/ratings'
 import { catalogApi, queryKeys, type Movie } from '../../lib/catalog'
+import { humanError, isClientError } from '../../lib/errors'
 import { MovieForm } from './MovieForm'
 
 type Editing = { kind: 'new' } | { kind: 'edit'; movie: Movie } | null
@@ -23,11 +23,7 @@ export function MoviesPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.movies }),
     onError: (error) =>
       setDeleteError(
-        error instanceof ApiError
-          ? error.status === 409
-            ? t.movies.hasScreenings
-            : error.message
-          : t.movies.deleteFailed,
+        isClientError(error) ? (error.status === 409 ? t.movies.hasScreenings : error.message) : humanError(error),
       ),
   })
 

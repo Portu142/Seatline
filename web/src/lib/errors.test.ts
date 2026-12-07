@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
 import { ApiError } from './api'
-import { humanError } from './errors'
+import { humanError, isClientError } from './errors'
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -41,4 +41,12 @@ test('the original error is logged', () => {
   const error = new TypeError('Failed to fetch')
   humanError(error)
   expect(console.error).toHaveBeenCalledWith(error)
+})
+
+test('only a 4xx other than 429 is a message written for the person', () => {
+  expect(isClientError(new ApiError(400, 'Title is required.'))).toBe(true)
+  expect(isClientError(new ApiError(409, 'Overlaps.'))).toBe(true)
+  expect(isClientError(new ApiError(429, 'whatever'))).toBe(false)
+  expect(isClientError(new ApiError(502, 'Bad Gateway'))).toBe(false)
+  expect(isClientError(new TypeError('Failed to fetch'))).toBe(false)
 })

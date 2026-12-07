@@ -6,8 +6,6 @@ export const es: Messages = {
     title: 'Seatline · Entradas de cine',
   },
   errors: {
-    network: 'No se puede conectar con el servidor. ¿Está la API en marcha?',
-    tooManyAttempts: 'Demasiados intentos. Espera un minuto y vuelve a probar.',
     offline: 'No se ha podido conectar con Seatline. Comprueba tu conexión y vuelve a probar.',
     tooMany: 'Demasiadas peticiones. Espera un minuto y vuelve a probar.',
     server: 'Seatline ha tenido un problema. Vuelve a probar en un momento.',
@@ -313,7 +311,6 @@ export const es: Messages = {
     editLabel: (title: string) => `Editar ${title}`,
     deleteLabel: (title: string) => `Borrar ${title}`,
     confirmDelete: (title: string) => `¿Borrar «${title}»? No se puede deshacer.`,
-    deleteFailed: 'No se ha podido borrar la película.',
     hasScreenings: 'Esta película tiene sesiones (programadas o canceladas), así que no se puede borrar.',
   },
   movieForm: {

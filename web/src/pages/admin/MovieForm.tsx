@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { t } from '../../i18n'
-import { ApiError } from '../../lib/api'
+import { humanError, isClientError } from '../../lib/errors'
 import { ratingLabel } from '../../lib/ratings'
 import {
   AGE_RATINGS,
@@ -50,7 +50,7 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
       await queryClient.invalidateQueries({ queryKey: queryKeys.movies })
       onDone()
     },
-    onError: (error) => setServerError(error instanceof ApiError ? error.message : t.errors.network),
+    onError: (error) => setServerError(isClientError(error) ? error.message : humanError(error)),
   })
 
   const onSubmit = (values: MovieFormValues) => {

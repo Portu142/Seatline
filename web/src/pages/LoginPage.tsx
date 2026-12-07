@@ -5,7 +5,8 @@ import { Navigate, useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { useAuth } from '../auth/useAuth'
 import { t } from '../i18n'
-import { ApiError, type Role } from '../lib/api'
+import { type Role } from '../lib/api'
+import { humanError, isClientError } from '../lib/errors'
 
 const loginSchema = z.object({
   email: z.email(t.login.invalidEmail),
@@ -34,7 +35,7 @@ function flashFilled(ids: string[]) {
 }
 
 function loginErrorMessage(error: unknown): string {
-  if (!(error instanceof ApiError)) return t.errors.network
+  if (!isClientError(error)) return humanError(error)
   return error.status === 401 ? t.login.wrongCredentials : error.message
 }
 

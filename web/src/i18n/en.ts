@@ -4,8 +4,6 @@ export const en = {
     title: 'Seatline · Cinema tickets',
   },
   errors: {
-    network: 'Could not reach the server. Is the API running?',
-    tooManyAttempts: 'Too many attempts. Wait a minute and try again.',
     offline: 'Couldn’t reach Seatline. Check your connection and try again.',
     tooMany: 'Too many requests. Wait a minute and try again.',
     server: 'Seatline had a problem on its side. Try again in a moment.',
@@ -308,7 +306,6 @@ export const en = {
     editLabel: (title: string) => `Edit ${title}`,
     deleteLabel: (title: string) => `Delete ${title}`,
     confirmDelete: (title: string) => `Delete "${title}"? This cannot be undone.`,
-    deleteFailed: 'Could not delete the movie.',
     hasScreenings: 'This movie has screenings (scheduled or cancelled), so it cannot be deleted.',
   },
   movieForm: {
