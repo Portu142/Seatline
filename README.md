@@ -260,7 +260,7 @@ Everything has a working default in `docker-compose.yml`; copy `.env.example` to
 | `Seed__DemoUsers`, `Seed__DemoPassword` (`DEMO_PASSWORD`) | The three demo accounts and their password |
 | `Seed__DemoCatalog` | Demo films, the rolling fortnight of screenings and their seeded sales (on in docker-compose) |
 | `Screenings__DoorOpensMinutesBefore` (`DOOR_OPENS_MINUTES_BEFORE`) | When the door starts admitting a screening (45 minutes before) |
-| `Screenings__TimeZone` | The cinema's time zone (`Europe/Madrid`): days, prices and the billboard follow it |
+| `Screenings__TimeZone` | The cinema's time zone (`Europe/Madrid`): cinema days, the billboard and the sales days follow it |
 | `Stripe__SecretKey`, `Stripe__WebhookSecret` (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) | Empty: simulated payments. Test keys only |
 | `Email__Enabled` (`EMAIL_ENABLED`) | `true` sends through SMTP (Mailpit in docker-compose); `false` (default elsewhere) stores the email as `NotSent` |
 | `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__UseSsl` | Sender and SMTP server; docker-compose uses `mailpit:1025` without auth |
@@ -287,6 +287,10 @@ cd api && dotnet test
 
 Web checks: `cd web && npm run lint && npm run format:check && npm test && npm run build`.
 
+The demo data assumes a fresh database. A development database that already holds real purchases from before the
+sales seeder first ran keeps those screenings sparse (a screening with any order or reservation is never filled). To
+demo from a clean state, start from a fresh volume: `docker compose down -v && docker compose up -d`.
+
 ### End-to-end tests
 
 Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, and no
@@ -311,7 +315,7 @@ palette-optimised GIF by the `ffmpeg` binary from `ffmpeg-static`). Run it again
 window, so the door shot can admit one of today's tickets:
 
 ```bash
-docker compose stop                                   # the media stack uses the same ports
+docker compose stop                                   # the media stack uses the same ports; build failing? see the --network host section below
 DOOR_OPENS_MINUTES_BEFORE=1440 docker compose -p seatline-media up -d --build
 (cd e2e && npm ci && node scripts/media.mjs)          # writes docs/media/
 docker compose -p seatline-media down -v && docker compose start
