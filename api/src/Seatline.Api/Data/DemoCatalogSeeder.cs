@@ -33,33 +33,54 @@ public static class DemoCatalogSeeder
 
     // Every title is invented. Durations stay at or below 120 min so that, with the cleaning buffer,
     // each fits the shortest gap between two slots (21:00 to 23:15) and all four slots run daily.
-    private static readonly (string Title, string Synopsis, int Minutes, string Rating)[] Movies =
+    private static readonly SeedMovie[] Movies =
     [
-        ("The Lighthouse Cartographer",
-         "A retired mapmaker takes a last commission: chart a coastline that moves every night. "
-         + "Her apprentice swears the cliffs are walking, and the only witness is the beam of an unmanned light.",
-         104, "7"),
-        ("Midnight Tram to Nowhere",
-         "A night-shift conductor notices a stop that appears on no timetable. Tonight, for the first time, "
-         + "somebody is waiting on the platform, holding a ticket with his own name on it.",
-         96, "12"),
-        ("Saffron and Static",
-         "Two rival radio hosts in a mountain town are stranded in the studio during a week-long storm. "
-         + "To keep the signal alive they must trade secrets, recipes and, eventually, the truth.",
-         112, "TP"),
-        ("The Glass Orchard",
-         "When an heirloom greenhouse begins to bloom out of season, three estranged siblings return to "
-         + "sell it. Every flower that opens reveals a memory none of them agrees on.",
-         118, "12"),
-        ("Paper Moons over Valparo",
-         "A street puppeteer and a rooftop astronomer team up to stage one impossible show before the "
-         + "harbor lights go out for good. A warm, noisy fable about borrowed courage.",
-         92, "TP"),
-        ("Orbit of the Last Quiet Hour",
-         "On a failing space station, the only engineer left has sixty minutes of silence before the air "
-         + "runs thin. A tense chamber thriller about what we say when nobody can answer.",
-         109, "16"),
+        new("The Lighthouse Cartographer",
+            "A retired mapmaker takes a last commission: chart a coastline that moves every night. "
+            + "Her apprentice swears the cliffs are walking, and the only witness is the beam of an unmanned light.",
+            104, "7",
+            "La cartógrafa del faro",
+            "Una cartógrafa jubilada acepta un último encargo: trazar una costa que se mueve cada noche. "
+            + "Su aprendiz jura que los acantilados caminan, y el único testigo es el haz de un faro sin farero."),
+        new("Midnight Tram to Nowhere",
+            "A night-shift conductor notices a stop that appears on no timetable. Tonight, for the first time, "
+            + "somebody is waiting on the platform, holding a ticket with his own name on it.",
+            96, "12",
+            "Tranvía a ninguna parte",
+            "Un revisor del turno de noche descubre una parada que no figura en ningún horario. Esta noche, por "
+            + "primera vez, alguien espera en el andén con un billete que lleva el nombre del propio revisor."),
+        new("Saffron and Static",
+            "Two rival radio hosts in a mountain town are stranded in the studio during a week-long storm. "
+            + "To keep the signal alive they must trade secrets, recipes and, eventually, the truth.",
+            112, "TP",
+            "Azafrán y estática",
+            "Dos locutores rivales de un pueblo de montaña quedan atrapados en el estudio durante una tormenta "
+            + "de una semana. Para mantener la señal tendrán que intercambiar secretos, recetas y, al final, la verdad."),
+        new("The Glass Orchard",
+            "When an heirloom greenhouse begins to bloom out of season, three estranged siblings return to "
+            + "sell it. Every flower that opens reveals a memory none of them agrees on.",
+            118, "12",
+            "El huerto de cristal",
+            "Cuando el viejo invernadero familiar empieza a florecer fuera de temporada, tres hermanos distanciados "
+            + "vuelven para venderlo. Cada flor que se abre despierta un recuerdo en el que ninguno coincide."),
+        new("Paper Moons over Valparo",
+            "A street puppeteer and a rooftop astronomer team up to stage one impossible show before the "
+            + "harbor lights go out for good. A warm, noisy fable about borrowed courage.",
+            92, "TP",
+            "Lunas de papel sobre Valparo",
+            "Un titiritero callejero y una astrónoma de azotea se alían para montar un espectáculo imposible antes "
+            + "de que las luces del puerto se apaguen para siempre. Una fábula cálida y ruidosa sobre el valor prestado."),
+        new("Orbit of the Last Quiet Hour",
+            "On a failing space station, the only engineer left has sixty minutes of silence before the air "
+            + "runs thin. A tense chamber thriller about what we say when nobody can answer.",
+            109, "16",
+            "La última hora de silencio",
+            "En una estación espacial que se cae a pedazos, al único ingeniero que queda le esperan sesenta minutos "
+            + "de silencio antes de que se acabe el aire. Un thriller de cámara sobre lo que decimos cuando nadie puede responder."),
     ];
+
+    private sealed record SeedMovie(
+        string Title, string Synopsis, int Minutes, string Rating, string TitleEs, string SynopsisEs);
 
     private static readonly Dictionary<string, string> PosterSlugs = new(StringComparer.Ordinal)
     {
@@ -88,6 +109,8 @@ public static class DemoCatalogSeeder
             {
                 Title = m.Title,
                 Synopsis = m.Synopsis,
+                TitleEs = m.TitleEs,
+                SynopsisEs = m.SynopsisEs,
                 DurationMinutes = m.Minutes,
                 AgeRating = m.Rating,
                 PosterUrl = PosterPath(m.Title),
@@ -97,17 +120,22 @@ public static class DemoCatalogSeeder
             moviesCreated = Movies.Length;
         }
 
-        // Movies seeded by an earlier version have no poster yet: fill only the seeded titles, never a custom URL.
-        var seededTitles = PosterSlugs.Keys.ToList();
-        var unposted = await db.Movies
-            .Where(m => m.PosterUrl == null && seededTitles.Contains(m.Title))
+        // Movies seeded by an earlier version may lack a poster or the Spanish texts: fill only the seeded titles,
+        // and only what is missing, so a custom poster or translation written at the box office is never overwritten.
+        var seededTitles = Movies.Select(m => m.Title).ToList();
+        var incomplete = await db.Movies
+            .Where(m => (m.PosterUrl == null || m.TitleEs == null || m.SynopsisEs == null)
+                && seededTitles.Contains(m.Title))
             .ToListAsync(ct);
-        foreach (var movie in unposted)
+        foreach (var movie in incomplete)
         {
-            movie.PosterUrl = PosterPath(movie.Title);
+            var seed = Movies.Single(m => m.Title == movie.Title);
+            movie.PosterUrl ??= PosterPath(movie.Title);
+            movie.TitleEs ??= seed.TitleEs;
+            movie.SynopsisEs ??= seed.SynopsisEs;
         }
 
-        if (unposted.Count > 0)
+        if (incomplete.Count > 0)
         {
             await db.SaveChangesAsync(ct);
         }

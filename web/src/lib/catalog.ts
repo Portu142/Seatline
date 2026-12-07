@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { t } from '../i18n'
+import { language, locale, t } from '../i18n'
 import { apiFetch } from './api'
 
 export const AGE_RATINGS = ['TP', '7', '12', '16', '18'] as const
@@ -12,6 +12,10 @@ export interface Movie {
   durationMinutes: number
   ageRating: AgeRating
   posterUrl: string | null
+  /** Spanish title; null when the box office has not translated it. */
+  titleEs: string | null
+  /** Spanish synopsis; null when the box office has not translated it. */
+  synopsisEs: string | null
 }
 
 export interface MovieInput {
@@ -20,6 +24,23 @@ export interface MovieInput {
   durationMinutes: number
   ageRating: AgeRating
   posterUrl: string | null
+  titleEs: string | null
+  synopsisEs: string | null
+}
+
+/** The film's title in the page language; Spanish falls back to the original title. */
+export function movieTitle(movie: Pick<Movie, 'title' | 'titleEs'>): string {
+  return (language === 'es' && movie.titleEs) || movie.title
+}
+
+/** Films in alphabetical order of the title the page shows (the API sorts by the original title). */
+export function byShownTitle<T extends Pick<Movie, 'title' | 'titleEs'>>(movies: T[]): T[] {
+  return [...movies].sort((a, b) => movieTitle(a).localeCompare(movieTitle(b), locale))
+}
+
+/** The film's synopsis in the page language; Spanish falls back to the original synopsis. */
+export function movieSynopsis(movie: Pick<Movie, 'synopsis' | 'synopsisEs'>): string {
+  return (language === 'es' && movie.synopsisEs) || movie.synopsis
 }
 
 export type ScreeningStatus = 'Scheduled' | 'Cancelled'
@@ -80,6 +101,8 @@ const movieErrors = t.movieForm.errors
 export const movieSchema = z.object({
   title: z.string().trim().min(1, movieErrors.titleMissing).max(200, movieErrors.titleTooLong),
   synopsis: z.string().trim().min(1, movieErrors.synopsisMissing).max(2000, movieErrors.synopsisTooLong),
+  titleEs: z.string().trim().min(1, movieErrors.titleEsMissing).max(200, movieErrors.titleTooLong),
+  synopsisEs: z.string().trim().min(1, movieErrors.synopsisEsMissing).max(2000, movieErrors.synopsisTooLong),
   durationMinutes: z
     .number(movieErrors.durationMissing)
     .int(movieErrors.durationWhole)
@@ -115,7 +138,7 @@ const json = (method: string, body?: unknown): RequestInit => ({
 })
 
 export const catalogApi = {
-  movies: () => apiFetch<Movie[]>('/api/movies'),
+  movies: () => apiFetch<Movie[]>('/api/movies').then(byShownTitle),
   createMovie: (input: MovieInput) => apiFetch<Movie>('/api/admin/movies', json('POST', input)),
   updateMovie: (id: string, input: MovieInput) => apiFetch<Movie>(`/api/admin/movies/${id}`, json('PUT', input)),
   deleteMovie: (id: string) => apiFetch<void>(`/api/admin/movies/${id}`, json('DELETE')),

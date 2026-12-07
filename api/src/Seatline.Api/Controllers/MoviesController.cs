@@ -17,7 +17,7 @@ public sealed class MoviesController(AppDbContext db) : ControllerBase
     public async Task<ActionResult<IReadOnlyList<MovieDto>>> List(CancellationToken ct) =>
         await db.Movies.AsNoTracking()
             .OrderBy(m => m.Title)
-            .Select(m => new MovieDto(m.Id, m.Title, m.Synopsis, m.DurationMinutes, m.AgeRating, m.PosterUrl))
+            .Select(m => new MovieDto(m.Id, m.Title, m.Synopsis, m.DurationMinutes, m.AgeRating, m.PosterUrl, m.TitleEs, m.SynopsisEs))
             .ToListAsync(ct);
 
     [HttpGet("{id:guid}")]
@@ -27,7 +27,7 @@ public sealed class MoviesController(AppDbContext db) : ControllerBase
     {
         var movie = await db.Movies.AsNoTracking()
             .Where(m => m.Id == id)
-            .Select(m => new MovieDto(m.Id, m.Title, m.Synopsis, m.DurationMinutes, m.AgeRating, m.PosterUrl))
+            .Select(m => new MovieDto(m.Id, m.Title, m.Synopsis, m.DurationMinutes, m.AgeRating, m.PosterUrl, m.TitleEs, m.SynopsisEs))
             .FirstOrDefaultAsync(ct);
         return movie is null ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Movie not found.") : movie;
     }

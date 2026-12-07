@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Tickets;
 
@@ -23,6 +24,7 @@ public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImag
     {
         var userId = User.GetUserId();
         var now = clock.GetUtcNow();
+        var spanish = RequestLanguage.IsSpanish(Request);
         var rows = await db.Tickets.AsNoTracking()
             .Join(
                 db.Orders.Where(o => o.UserId == userId),
@@ -43,7 +45,7 @@ public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImag
                     x.Ticket.Row,
                     x.Ticket.Number,
                     ScreeningId = x.Screening.Id,
-                    x.Screening.Movie.Title,
+                    Title = spanish ? x.Screening.Movie.TitleEs ?? x.Screening.Movie.Title : x.Screening.Movie.Title,
                     x.Screening.StartsAt,
                     x.Screening.EndsAt,
                     HallName = a.Name,

@@ -155,6 +155,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             movie.HasKey(m => m.Id);
             movie.Property(m => m.Title).HasMaxLength(200).IsRequired();
             movie.Property(m => m.Synopsis).HasMaxLength(2000).IsRequired();
+            movie.Property(m => m.TitleEs).HasMaxLength(200);
+            movie.Property(m => m.SynopsisEs).HasMaxLength(2000);
             movie.Property(m => m.AgeRating).HasMaxLength(16).IsRequired();
             movie.Property(m => m.PosterUrl).HasMaxLength(500);
         });

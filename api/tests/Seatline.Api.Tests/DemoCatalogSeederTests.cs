@@ -201,11 +201,35 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         Assert.All(movies, m =>
         {
             Assert.NotEmpty(m.Synopsis);
+            Assert.False(string.IsNullOrWhiteSpace(m.TitleEs));
+            Assert.False(string.IsNullOrWhiteSpace(m.SynopsisEs));
+            Assert.NotEqual(m.Title, m.TitleEs);
             Assert.Equal(DemoCatalogSeeder.PosterPath(m.Title), m.PosterUrl);
             Assert.Matches(@"^/posters/[a-z0-9-]+\.svg$", m.PosterUrl!);
             Assert.Contains(m.AgeRating, new[] { "TP", "7", "12", "16", "18" });
             Assert.InRange(m.DurationMinutes, 90, 150);
         });
+    }
+
+    [Fact]
+    public async Task Fills_missing_spanish_texts_of_seeded_movies_but_keeps_custom_ones()
+    {
+        var clock = ClockAt("2026-12-01T08:00:00Z");
+        await DemoCatalogSeeder.SeedAsync(_db, clock, Options, Ct);
+        var movies = await _db.Movies.OrderBy(m => m.Title).ToListAsync(Ct);
+        var expected = movies[0].TitleEs;
+        movies[0].TitleEs = null;
+        movies[0].SynopsisEs = null;
+        movies[1].TitleEs = "Título propio";
+        await _db.SaveChangesAsync(Ct);
+        _db.ChangeTracker.Clear();
+
+        await DemoCatalogSeeder.SeedAsync(_db, clock, Options, Ct);
+
+        var after = await _db.Movies.AsNoTracking().OrderBy(m => m.Title).ToListAsync(Ct);
+        Assert.Equal(expected, after[0].TitleEs);
+        Assert.False(string.IsNullOrWhiteSpace(after[0].SynopsisEs));
+        Assert.Equal("Título propio", after[1].TitleEs);
     }
 
     [Fact]

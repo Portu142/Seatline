@@ -20,6 +20,8 @@ const movie: Movie = {
   durationMinutes: 104,
   ageRating: '12',
   posterUrl: '/posters/glass-orchard.svg',
+  titleEs: 'El huerto de cristal',
+  synopsisEs: 'Un guarda mantiene vivo un invernadero de árboles de cristal durante un largo invierno.',
 }
 
 function screeningToday(): PublicScreening {

@@ -106,8 +106,13 @@ public sealed partial class AdminMoviesController(AppDbContext db, TimeProvider 
         movie.DurationMinutes = request.DurationMinutes;
         movie.AgeRating = request.AgeRating;
         movie.PosterUrl = request.PosterUrl;
+        movie.TitleEs = Blank(request.TitleEs);
+        movie.SynopsisEs = Blank(request.SynopsisEs);
     }
 
+    /// <summary>An empty translation is no translation, so readers fall back to the original text.</summary>
+    private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
     private static MovieDto ToDto(Movie m) =>
-        new(m.Id, m.Title, m.Synopsis, m.DurationMinutes, m.AgeRating, m.PosterUrl);
+        new(m.Id, m.Title, m.Synopsis, m.DurationMinutes, m.AgeRating, m.PosterUrl, m.TitleEs, m.SynopsisEs);
 }

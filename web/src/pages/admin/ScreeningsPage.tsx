@@ -5,6 +5,7 @@ import { locale, t } from '../../i18n'
 import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys, type AdminScreening } from '../../lib/catalog'
+import { clientErrorMessage } from '../../lib/errors'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
 import { ScreeningForm } from './ScreeningForm'
 
@@ -33,7 +34,7 @@ export function ScreeningsPage() {
         error instanceof ApiError
           ? error.status === 409
             ? t.screenings.hasSoldSeats
-            : error.message
+            : clientErrorMessage(error)
           : t.screenings.cancelFailed,
       ),
   })

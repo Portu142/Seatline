@@ -10,11 +10,23 @@ const KNOWN_TITLES: Record<string, string> = {
   'Email not found.': t.errors.notFound,
   'Movie not found.': t.errors.notFound,
   'Screening is not on sale.': t.errors.notOnSale,
+  'Account locked': t.errors.locked,
 }
 
-/** A rejected request whose message was written for the person (validation, conflict, bad credentials). */
+/** A rejected request the person can act on (validation, conflict, bad credentials). */
 export function isClientError(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429
+}
+
+/**
+ * A translated message for a rejected request. The API's own sentences are English and written for developers, so
+ * they are never shown: a known problem gets its message, any other validation failure a generic one.
+ */
+export function clientErrorMessage(error: ApiError): string {
+  const title = typeof error.body?.title === 'string' ? error.body.title : error.message
+  const known = KNOWN_TITLES[title] ?? KNOWN_TITLES[error.message]
+  if (known) return known
+  return error.status === 400 ? t.errors.invalid : t.errors.generic
 }
 
 /** A message safe to show a person for any failure; the original is logged for developers. */

@@ -2,15 +2,25 @@ using System.ComponentModel.DataAnnotations;
 
 namespace Seatline.Api.Catalog;
 
+/// <summary>A catalog entry with both languages: Title and Synopsis are the original (English) texts.</summary>
 public sealed record MovieDto(
-    Guid Id, string Title, string Synopsis, int DurationMinutes, string AgeRating, string? PosterUrl);
+    Guid Id,
+    string Title,
+    string Synopsis,
+    int DurationMinutes,
+    string AgeRating,
+    string? PosterUrl,
+    string? TitleEs,
+    string? SynopsisEs);
 
 public sealed record MovieRequest(
     [Required, StringLength(200, MinimumLength = 1)] string Title,
     [Required, StringLength(2000)] string Synopsis,
     [Range(1, 400)] int DurationMinutes,
     [Required, AllowedValues("TP", "7", "12", "16", "18")] string AgeRating,
-    [StringLength(500)] string? PosterUrl);
+    [StringLength(500)] string? PosterUrl,
+    [StringLength(200)] string? TitleEs = null,
+    [StringLength(2000)] string? SynopsisEs = null);
 
 public sealed record SeatDto(Guid Id, string Row, int Number, string Kind);
 

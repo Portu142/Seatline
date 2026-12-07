@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
@@ -52,7 +53,7 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
     [ProducesResponseType<OrderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<OrderDto>> Get(Guid id, CancellationToken ct) =>
-        await OrderQueries.GetDtoAsync(db, id, User.GetUserId(), ct) is { } order
+        await OrderQueries.GetDtoAsync(db, id, User.GetUserId(), RequestLanguage.IsSpanish(Request), ct) is { } order
             ? order
             : Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
 

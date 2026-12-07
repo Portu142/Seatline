@@ -20,11 +20,12 @@ public sealed class ScreeningsController(AppDbContext db, TimeProvider clock) : 
     {
         var start = (from ?? clock.GetUtcNow()).ToUniversalTime();
         var end = (to ?? start.AddDays(7)).ToUniversalTime();
+        var spanish = RequestLanguage.IsSpanish(Request);
         return await db.Screenings.AsNoTracking()
             .Where(s => s.Status == ScreeningStatus.Scheduled && s.StartsAt >= start && s.StartsAt < end)
             .OrderBy(s => s.StartsAt)
             .Select(s => new ScreeningDto(
-                s.Id, s.MovieId, s.Movie.Title, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
+                s.Id, s.MovieId, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
             .ToListAsync(ct);
     }
 
@@ -33,10 +34,14 @@ public sealed class ScreeningsController(AppDbContext db, TimeProvider clock) : 
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ScreeningDetailDto>> Get(Guid id, CancellationToken ct)
     {
+        var spanish = RequestLanguage.IsSpanish(Request);
         var screening = await db.Screenings.AsNoTracking()
             .Where(s => s.Id == id)
             .Select(s => new ScreeningDetailDto(
-                s.Id, s.MovieId, s.Movie.Title, s.Movie.Synopsis, s.Movie.DurationMinutes, s.Movie.AgeRating,
+                s.Id,
+                s.MovieId,
+                spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
+                spanish ? s.Movie.SynopsisEs ?? s.Movie.Synopsis : s.Movie.Synopsis, s.Movie.DurationMinutes, s.Movie.AgeRating,
                 s.Movie.PosterUrl, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
             .FirstOrDefaultAsync(ct);
         return screening is null

@@ -44,7 +44,7 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
             .Where(t => t.OrderId == orderId)
             .OrderBy(t => t.Row).ThenBy(t => t.Number)
             .ToListAsync(ct);
-        var header = await LoadHeaderAsync(order.UserId, order.ScreeningId, ct);
+        var header = await LoadHeaderAsync(order.UserId, order.ScreeningId, order.Language, ct);
         return Build(order.Id, order.Language, header, tickets);
     }
 
@@ -54,7 +54,7 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
     /// </summary>
     public async Task<TicketDocument> ForIssuedAsync(Order order, IReadOnlyList<Ticket> tickets, CancellationToken ct)
     {
-        var header = await LoadHeaderAsync(order.UserId, order.ScreeningId, ct);
+        var header = await LoadHeaderAsync(order.UserId, order.ScreeningId, order.Language, ct);
         return Build(order.Id, order.Language, header, tickets);
     }
 
@@ -74,8 +74,10 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
                 .Select(t => new TicketLine(t.Id, t.Row, t.Number, codes.Create(t.Id), t.Status))]);
     }
 
-    private async Task<Header> LoadHeaderAsync(Guid userId, Guid screeningId, CancellationToken ct)
+    /// <summary>The customer and screening details, the film title in the order's language.</summary>
+    private async Task<Header> LoadHeaderAsync(Guid userId, Guid screeningId, string language, CancellationToken ct)
     {
+        var spanish = OrderLanguages.Normalize(language) == OrderLanguages.Spanish;
         // Identity requires a unique email for every account, so it is always there.
         var customerEmail = await db.Users.AsNoTracking()
             .Where(u => u.Id == userId)
@@ -83,7 +85,7 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
             .SingleAsync(ct) ?? "";
         var screening = await db.Screenings.AsNoTracking()
             .Where(s => s.Id == screeningId)
-            .Join(db.Auditoriums, s => s.AuditoriumId, a => a.Id, (s, a) => new { s.Movie.Title, a.Name, s.StartsAt })
+            .Join(db.Auditoriums, s => s.AuditoriumId, a => a.Id, (s, a) => new { Title = spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, a.Name, s.StartsAt })
             .SingleAsync(ct);
         return new Header(customerEmail, screening.Title, screening.Name, screening.StartsAt);
     }

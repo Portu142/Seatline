@@ -6,7 +6,7 @@ import { Poster } from '../components/Poster'
 import { RatingBadge } from '../components/RatingBadge'
 import { t } from '../i18n'
 import { LoadError } from '../components/LoadError'
-import { catalogApi, queryKeys, type Movie } from '../lib/catalog'
+import { catalogApi, movieSynopsis, queryKeys, type Movie } from '../lib/catalog'
 import { formatDay, formatTime, localDate, nextDays } from '../lib/dates'
 import { purchaseApi, type PublicScreening } from '../lib/purchase'
 
@@ -122,7 +122,7 @@ export function HomePage() {
                   )}
                   {entry.movie?.synopsis && (
                     <p className="mt-2 line-clamp-2 max-w-prose text-sm text-ink-soft md:line-clamp-3">
-                      {entry.movie.synopsis}
+                      {movieSynopsis(entry.movie)}
                     </p>
                   )}
                   <ul aria-label={t.billboard.times(entry.title)} className="mt-4 flex flex-wrap gap-2">

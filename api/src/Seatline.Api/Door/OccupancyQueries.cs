@@ -11,7 +11,8 @@ namespace Seatline.Api.Door;
 /// Door and box office views of a screening's attendance: <c>sold</c> = Valid + Used tickets, <c>inside</c> = Used
 /// tickets, <c>held</c> = live holds. Counts are grouped over the day's screenings, never per screening.
 /// </summary>
-public sealed class OccupancyQueries(AppDbContext db, TimeProvider clock, IOptions<ScreeningOptions> options)
+public sealed class OccupancyQueries(
+    AppDbContext db, TimeProvider clock, IOptions<ScreeningOptions> options, RequestLanguage language)
 {
     public const string Free = "free";
     public const string Sold = "sold";
@@ -115,6 +116,7 @@ public sealed class OccupancyQueries(AppDbContext db, TimeProvider clock, IOptio
         var (from, to) = CinemaDays.Range(day, _zone);
         // Only today can have a screening that began yesterday and has not ended yet.
         var runningSince = includeStillRunning && day == CinemaDays.Today(now, _zone);
+        var spanish = language.Spanish;
 
         return await db.Screenings.AsNoTracking()
             .Where(s => ((s.StartsAt >= from && s.StartsAt < to) || (runningSince && s.StartsAt < from && s.EndsAt > now))
@@ -125,7 +127,7 @@ public sealed class OccupancyQueries(AppDbContext db, TimeProvider clock, IOptio
                 s => s.AuditoriumId,
                 a => a.Id,
                 (s, a) => new DayScreening(
-                    s.Id, s.Movie.Title, s.StartsAt, s.EndsAt, s.Status, a.Name, a.Rows * a.SeatsPerRow))
+                    s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.EndsAt, s.Status, a.Name, a.Rows * a.SeatsPerRow))
             .ToListAsync(ct);
     }
 
