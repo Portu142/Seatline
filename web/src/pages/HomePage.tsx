@@ -120,6 +120,9 @@ export function HomePage() {
                       <RatingBadge rating={entry.movie.ageRating} />
                     </p>
                   )}
+                  {entry.screenings.some((screening) => screening.isSpectatorDay) && (
+                    <p className="mt-1.5 text-sm font-medium">{t.pricing.spectatorDay}</p>
+                  )}
                   {entry.movie?.synopsis && (
                     <p className="mt-2 line-clamp-2 max-w-prose text-sm text-ink-soft md:line-clamp-3">
                       {movieSynopsis(entry.movie)}

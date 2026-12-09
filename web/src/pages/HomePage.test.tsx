@@ -36,6 +36,7 @@ function screeningToday(): PublicScreening {
     endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString(),
     price: 9,
     status: 'Scheduled',
+    isSpectatorDay: false,
   }
 }
 

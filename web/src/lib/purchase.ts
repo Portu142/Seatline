@@ -1,5 +1,6 @@
 import type { Language } from '../i18n'
 import { apiFetch } from './api'
+import type { SeatTypeChoice } from './pricing'
 
 export type SeatState = 'available' | 'held' | 'sold'
 
@@ -72,6 +73,8 @@ export interface PublicScreening {
   endsAt: string
   price: number
   status: 'Scheduled' | 'Cancelled'
+  /** Label only: the price shown is already the day's price. */
+  isSpectatorDay: boolean
 }
 
 /** The screening page's view: the listing fields plus the film's details. */
@@ -96,8 +99,11 @@ export const purchaseApi = {
   myHold: async (screeningId: string): Promise<MyHold | null> =>
     (await apiFetch<MyHold | undefined>(`/api/screenings/${screeningId}/my-hold`)) ?? null,
   /** The language goes on the order: the confirmation email and the PDF are written in it. */
-  checkout: (holdId: string, language: Language) =>
-    apiFetch<Checkout>(`/api/holds/${holdId}/checkout`, { method: 'POST', body: JSON.stringify({ language }) }),
+  checkout: (holdId: string, language: Language, selection: { seats?: SeatTypeChoice[]; couponCode?: string | null } = {}) =>
+    apiFetch<Checkout>(`/api/holds/${holdId}/checkout`, {
+      method: 'POST',
+      body: JSON.stringify({ language, seats: selection.seats, couponCode: selection.couponCode ?? undefined }),
+    }),
   order: (id: string) => apiFetch<Order>(`/api/orders/${id}`),
   simulatedPay: (orderId: string) => apiFetch<Order>(`/api/payments/simulated/${orderId}/pay`, { method: 'POST' }),
   simulatedCancel: (orderId: string) => apiFetch<void>(`/api/payments/simulated/${orderId}/cancel`, { method: 'POST' }),

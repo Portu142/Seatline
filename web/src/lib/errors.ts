@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 import { ApiError } from './api'
+import { couponRejectionMessage } from './pricing'
 
 /** API problem titles worth a translated message; any other 4xx stays generic. */
 const KNOWN_TITLES: Record<string, string> = {
@@ -11,6 +12,8 @@ const KNOWN_TITLES: Record<string, string> = {
   'Movie not found.': t.errors.notFound,
   'Screening is not on sale.': t.errors.notOnSale,
   'Account locked': t.errors.locked,
+  'Ticket type not available.': t.errors.ticketTypeUnavailable,
+  'Seat not in hold.': t.errors.seatNotInHold,
 }
 
 /** A rejected request the person can act on (validation, conflict, bad credentials). */
@@ -24,6 +27,7 @@ export function isClientError(error: unknown): error is ApiError {
  */
 export function clientErrorMessage(error: ApiError): string {
   const title = typeof error.body?.title === 'string' ? error.body.title : error.message
+  if (title === 'Coupon not accepted.') return couponRejectionMessage(error.body?.reason)
   const known = KNOWN_TITLES[title] ?? KNOWN_TITLES[error.message]
   if (known) return known
   return error.status === 400 ? t.errors.invalid : t.errors.generic

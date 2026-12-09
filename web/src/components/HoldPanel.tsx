@@ -67,12 +67,14 @@ interface HoldPanelProps {
   total: string
   /** Seconds left on the live hold, when the chosen seats are exactly the held ones. */
   remaining: number | null
+  /** Ticket types, coupon and priced totals ({@link PriceBreakdown}); replaces the plain total row when present. */
+  details?: ReactNode
   /** The main action ({@link HoldAction}); absent when the screening is closed. */
   action: ReactNode
 }
 
 /** Chosen seats, total and the main action: the sidebar beside the map on desktop (phones use MobileBuyBar). */
-export function HoldPanel({ seatNames, total, remaining, action }: HoldPanelProps) {
+export function HoldPanel({ seatNames, total, remaining, details, action }: HoldPanelProps) {
   const count = seatNames.length
   const held = remaining !== null && remaining > 0
   const lastMinute = held && remaining <= 60
@@ -101,10 +103,14 @@ export function HoldPanel({ seatNames, total, remaining, action }: HoldPanelProp
                 </li>
               ))}
             </ul>
-            <p className="mt-3 flex items-baseline justify-between border-t border-rule pt-3">
-              <span className="text-sm text-ink-soft">{t.screening.total}</span>
-              <span className="font-display text-3xl">{total}</span>
-            </p>
+            {details ? (
+              <div className="mt-3 border-t border-rule pt-3">{details}</div>
+            ) : (
+              <p className="mt-3 flex items-baseline justify-between border-t border-rule pt-3">
+                <span className="text-sm text-ink-soft">{t.screening.total}</span>
+                <span className="font-display text-3xl">{total}</span>
+              </p>
+            )}
           </div>
         )}
 
