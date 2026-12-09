@@ -34,7 +34,7 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Screenings__TimeZone` | no | The cinema's IANA time zone (default `Europe/Madrid`): cinema days, the billboard and the sales days follow it. The API refuses to start with an unknown id |
 | `Screenings__CleaningMinutes` | no | Minutes the hall stays blocked after a screening (default 15) |
 | `RateLimiting__AuthRequestsPerMinute` | no | Login, register and refresh requests per IP per minute (default 20) |
-| `RateLimiting__HoldRequestsPerMinute` | no | Seat hold requests per signed-in user per minute (default 30) |
+| `RateLimiting__HoldRequestsPerMinute` | no | Seat hold, quote and checkout requests per signed-in user per minute (default 30) |
 | `RateLimiting__DoorRequestsPerMinute` | no | Door validations per signed-in user per minute (default 120); over it the API answers 429 |
 | `Web__BaseUrl` | yes for payments | Public web URL (no trailing slash). Stripe and the simulated payment page send the customer back here |
 | `Stripe__SecretKey` | no | Stripe **test** key (`sk_test_...`). Empty = simulated payments. Any other prefix makes the API refuse to start |
