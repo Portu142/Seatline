@@ -193,6 +193,8 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
             var bytes = TicketPdf.Render(doc);
 
             Assert.Equal(4, PageCount(bytes));
+            var text = PdfText(bytes);
+            Assert.Contains(language == "es" ? "Pagado 6,38 €" : "Paid €6.38", text, StringComparison.Ordinal);
         }
     }
 
@@ -216,10 +218,11 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
     }
 
     [Theory]
-    [InlineData("en", "Type", "Reduced", "Discount (ESTRENO10)", "-€1.49")]
-    [InlineData("es", "Tipo", "Reducida", "Descuento (ESTRENO10)", "-1,49 €")]
-    public void Pdf_wording_has_the_type_and_the_discount_like_the_email(
-        string language, string type, string typeName, string discountLabel, string discountAmount)
+    [InlineData("en", "Type", "Reduced", "Discount (ESTRENO10)", "Order discount (ESTRENO10)", "-€1.49", "Paid €6.38")]
+    [InlineData("es", "Tipo", "Reducida", "Descuento (ESTRENO10)", "Descuento del pedido (ESTRENO10)", "-1,49 €", "Pagado 6,38 €")]
+    public void Pdf_wording_has_the_type_the_price_and_the_order_discount_like_the_email(
+        string language, string type, string typeName, string discountLabel, string orderDiscountLabel,
+        string discountAmount, string paid)
     {
         var line = new TicketLine(Guid.CreateVersion7(), "B", 1, "SL1.1.sig", TicketStatus.Valid, typeName, 6.38m);
         var doc = new TicketDocument(
@@ -235,12 +238,16 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
         Assert.True(IsPdf(bytes));
         Assert.Equal(1, PageCount(bytes));
         var text = PdfText(bytes);
+        Assert.Equal(orderDiscountLabel, labels.OrderDiscountLabel);
         Assert.Contains($"{type}: {typeName}", text, StringComparison.Ordinal);
-        Assert.Contains($"{discountLabel}: {discountAmount}", text, StringComparison.Ordinal);
+        Assert.Contains(paid, text, StringComparison.Ordinal);
+        Assert.Contains($"{orderDiscountLabel}: {discountAmount}", text, StringComparison.Ordinal);
         var plain = doc with { Discount = 0m, CouponCode = null };
         Assert.Null(Seatline.Api.Emails.TicketEmailRenderer.Labels(plain).DiscountLabel);
+        Assert.Null(Seatline.Api.Emails.TicketEmailRenderer.Labels(plain).OrderDiscountLabel);
         var plainText = PdfText(TicketPdf.Render(plain));
         Assert.Contains($"{type}: {typeName}", plainText, StringComparison.Ordinal);
-        Assert.DoesNotContain(discountLabel, plainText, StringComparison.Ordinal);
+        Assert.Contains(paid, plainText, StringComparison.Ordinal);
+        Assert.DoesNotContain(orderDiscountLabel, plainText, StringComparison.Ordinal);
     }
 }

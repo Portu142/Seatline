@@ -492,10 +492,10 @@ public sealed partial class TicketEmailTests(SeatlineApiFactory factory)
 
         foreach (var body in new[] { email.HtmlBody, email.TextBody })
         {
-            Assert.Contains("Type: General", body, StringComparison.Ordinal);
-            Assert.Contains("Type: Reduced", body, StringComparison.Ordinal);
-            Assert.Contains("Discount (ESTRENO10)", body, StringComparison.Ordinal);
-            Assert.Contains("-€1.49", body, StringComparison.Ordinal);
+            Assert.Contains("Type: General · Paid €8.50", body, StringComparison.Ordinal);
+            Assert.Contains("Type: Reduced · Paid €6.38", body, StringComparison.Ordinal);
+            Assert.Contains("Discount (ESTRENO10): -€1.49", body, StringComparison.Ordinal);
+            Assert.Contains("Total paid: €14.88", body, StringComparison.Ordinal);
         }
     }
 
@@ -506,10 +506,10 @@ public sealed partial class TicketEmailTests(SeatlineApiFactory factory)
 
         foreach (var body in new[] { email.HtmlBody, email.TextBody })
         {
-            Assert.Contains("Tipo: General", body, StringComparison.Ordinal);
-            Assert.Contains("Tipo: Reducida", body, StringComparison.Ordinal);
-            Assert.Contains("Descuento (ESTRENO10)", body, StringComparison.Ordinal);
-            Assert.Contains("-1,49 €", body, StringComparison.Ordinal);
+            Assert.Contains("Tipo: General · Pagado 8,50 €", body, StringComparison.Ordinal);
+            Assert.Contains("Tipo: Reducida · Pagado 6,38 €", body, StringComparison.Ordinal);
+            Assert.Contains("Descuento (ESTRENO10): -1,49 €", body, StringComparison.Ordinal);
+            Assert.Contains("Total pagado: 14,88 €", body, StringComparison.Ordinal);
         }
     }
 
@@ -525,6 +525,8 @@ public sealed partial class TicketEmailTests(SeatlineApiFactory factory)
 
         Assert.DoesNotContain("Discount", email.HtmlBody, StringComparison.Ordinal);
         Assert.DoesNotContain("Discount", email.TextBody, StringComparison.Ordinal);
-        Assert.Contains("Type: &lt;b&gt;Kids&lt;/b&gt;", email.HtmlBody, StringComparison.Ordinal);
+        Assert.Contains("Type: &lt;b&gt;Kids&lt;/b&gt; · Paid €4.00", email.HtmlBody, StringComparison.Ordinal);
+        Assert.Contains("Total paid: €4.00", email.HtmlBody, StringComparison.Ordinal);
+        Assert.Contains("Total paid: €4.00", email.TextBody, StringComparison.Ordinal);
     }
 }

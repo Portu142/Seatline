@@ -37,6 +37,10 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         string Seat,
         string Type,
         string DiscountLabel,
+        string OrderDiscountLabel,
+        string Paid,
+        string TotalPaid,
+        Func<decimal, string> Price,
         Func<decimal, string> Money,
         string QrAlt,
         string Show,
@@ -55,6 +59,10 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         Seat: "Seat",
         Type: "Type",
         DiscountLabel: "Discount",
+        OrderDiscountLabel: "Order discount",
+        Paid: "Paid",
+        TotalPaid: "Total paid",
+        Price: amount => $"€{amount.ToString("0.00", CultureInfo.InvariantCulture)}",
         Money: amount => $"-€{amount.ToString("0.00", CultureInfo.InvariantCulture)}",
         QrAlt: "QR code of the ticket for",
         Show: "Show the QR code of each seat at the door. Each code can be used once.",
@@ -77,6 +85,10 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         Seat: "Butaca",
         Type: "Tipo",
         DiscountLabel: "Descuento",
+        OrderDiscountLabel: "Descuento del pedido",
+        Paid: "Pagado",
+        TotalPaid: "Total pagado",
+        Price: amount => $"{amount.ToString("0.00", CultureInfo.InvariantCulture).Replace('.', ',')} €",
         Money: amount => $"-{amount.ToString("0.00", CultureInfo.InvariantCulture).Replace('.', ',')} €",
         QrAlt: "Código QR de la entrada de",
         Show: "Enseña en la puerta el código QR de cada butaca. Cada código sirve una sola vez.",
@@ -97,7 +109,10 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
     /// The order's show details worded as the email words them, so the PDF says the same thing: long date, time,
     /// localized hall name, the order number and the words for "Order", "Row", "Seat" and "Type". With a coupon,
     /// <see cref="ShowLabels.DiscountLabel"/> ("Discount (CODE)") and <see cref="ShowLabels.DiscountAmount"/> (like "-€1.49" or
-    /// "-1,49 €") say what it took off; both are null without one.
+    /// "-1,49 €") say what it took off; both are null without one. <see cref="ShowLabels.OrderDiscountLabel"/>
+    /// ("Order discount (CODE)") is the PDF's wording, where each page shows one ticket of the order.
+    /// <see cref="ShowLabels.Paid"/> ("Paid") precedes each ticket's price, <see cref="ShowLabels.TotalPaid"/> and
+    /// <see cref="ShowLabels.Total"/> (the sum of the tickets' paid prices, which is the order's amount) close the email.
     /// </summary>
     public sealed record ShowLabels(
         string Date,
@@ -109,7 +124,15 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         string Seat,
         string Type,
         string? DiscountLabel,
-        string? DiscountAmount);
+        string? DiscountAmount,
+        string? OrderDiscountLabel,
+        string Paid,
+        string TotalPaid,
+        string Total);
+
+    /// <summary>An amount the way the document's language writes it: "€6.38" or "6,38 €".</summary>
+    public static string Price(TicketDocument doc, decimal amount) =>
+        (doc.Language == OrderLanguages.Spanish ? Spanish : English).Price(amount);
 
     public static ShowLabels Labels(TicketDocument doc)
     {
@@ -126,7 +149,11 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
             copy.Seat,
             copy.Type,
             hasCoupon ? $"{copy.DiscountLabel} ({doc.CouponCode})" : null,
-            hasCoupon ? copy.Money(doc.Discount) : null);
+            hasCoupon ? copy.Money(doc.Discount) : null,
+            hasCoupon ? $"{copy.OrderDiscountLabel} ({doc.CouponCode})" : null,
+            copy.Paid,
+            copy.TotalPaid,
+            copy.Price(doc.Tickets.Sum(t => t.Price)));
     }
 
     public RenderedEmail Render(TicketDocument doc)
@@ -183,7 +210,7 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
                 <tr><td style="padding:8px 0;">
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:2px solid {Ink};border-radius:12px;">
                 <tr><td align="center" style="padding:16px 12px 8px;font-size:20px;font-weight:800;text-align:center;"><span style="background:{TicketYellow};padding:2px 8px;border-radius:4px;">{E(seat)}</span></td></tr>
-                <tr><td align="center" style="padding:0 12px 8px;font-size:14px;color:{InkSoft};text-align:center;">{E($"{copy.Type}: {ticket.TicketTypeName}")}</td></tr>
+                <tr><td align="center" style="padding:0 12px 8px;font-size:14px;color:{InkSoft};text-align:center;">{E($"{copy.Type}: {ticket.TicketTypeName} · {copy.Paid} {copy.Price(ticket.Price)}")}</td></tr>
                 <tr><td align="center" style="padding:0 12px 16px;text-align:center;"><img src="{QrPlaceholder(ticket.Id)}" width="160" height="160" alt="{E($"{copy.QrAlt} {seat}")}" style="display:block;margin:0 auto;width:160px;max-width:100%;height:auto;"></td></tr>
                 </table>
                 </td></tr>
@@ -201,6 +228,7 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         }
 
         html.Append(CultureInfo.InvariantCulture, $"""
+            <tr><td style="font-size:17px;font-weight:800;line-height:1.5;padding-top:8px;">{E($"{labels.TotalPaid}: {labels.Total}")}</td></tr>
             <tr><td style="font-size:15px;line-height:1.5;padding-top:16px;">{E(copy.Show)}</td></tr>
             <tr><td style="font-size:15px;line-height:1.5;color:{InkSoft};padding-top:8px;">{E(copy.Pdf)}</td></tr>
             </table>
@@ -225,7 +253,7 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
             .AppendLine();
         foreach (var ticket in doc.Tickets)
         {
-            text.AppendLine(CultureInfo.InvariantCulture, $"- {copy.Row} {ticket.Row} · {copy.Seat} {ticket.Number} · {copy.Type}: {ticket.TicketTypeName}");
+            text.AppendLine(CultureInfo.InvariantCulture, $"- {copy.Row} {ticket.Row} · {copy.Seat} {ticket.Number} · {copy.Type}: {ticket.TicketTypeName} · {copy.Paid} {copy.Price(ticket.Price)}");
         }
 
         var labels = Labels(doc);
@@ -233,6 +261,8 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         {
             text.AppendLine().AppendLine(CultureInfo.InvariantCulture, $"{labels.DiscountLabel}: {labels.DiscountAmount}");
         }
+
+        text.AppendLine().AppendLine(CultureInfo.InvariantCulture, $"{labels.TotalPaid}: {labels.Total}");
 
         text.AppendLine()
             .AppendLine(copy.Show)

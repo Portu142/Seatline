@@ -8,7 +8,7 @@ namespace Seatline.Api.Tickets;
 
 /// <summary>
 /// Draws an order's tickets as a printable PDF: one A6 page per ticket with the movie, date and time, hall, row and
-/// seat, its ticket type (and the coupon's discount, if any), a large QR code and the order number, in the Seatline identity (paper, ink, ticket yellow). The wording and
+/// seat, its ticket type and paid price (and the order's coupon discount, if any), a large QR code and the order number, in the Seatline identity (paper, ink, ticket yellow). The wording and
 /// the date format are the email's (<see cref="TicketEmailRenderer.Labels"/>), so both agree. Pure CPU, no I/O.
 /// Uses QuestPDF's bundled default font (Lato): the web's Archivo ships only as woff2, which QuestPDF cannot embed.
 /// </summary>
@@ -60,11 +60,18 @@ public static class TicketPdf
                             body.Item().Text(labels.Hall).FontSize(11);
                             body.Item().PaddingTop(3).Text($"{labels.Row} {ticket.Row} · {labels.Seat} {ticket.Number}")
                                 .FontSize(16).Bold();
-                            body.Item().Text($"{labels.Type}: {ticket.TicketTypeName}").FontSize(10).ClampLines(2);
-                            if (labels.DiscountLabel is not null)
+                            // The price sits in its own column so a long type name can never clamp it away.
+                            body.Item().Row(row =>
                             {
-                                body.Item().Text($"{labels.DiscountLabel}: {labels.DiscountAmount}")
-                                    .FontSize(9).FontColor(InkSoft);
+                                row.Spacing(6);
+                                row.RelativeItem().Text($"{labels.Type}: {ticket.TicketTypeName}").FontSize(10).ClampLines(2);
+                                row.AutoItem().Text($"{labels.Paid} {TicketEmailRenderer.Price(doc, ticket.Price)}")
+                                    .FontSize(10).SemiBold();
+                            });
+                            if (labels.OrderDiscountLabel is not null)
+                            {
+                                body.Item().Text($"{labels.OrderDiscountLabel}: {labels.DiscountAmount}")
+                                    .FontSize(9).FontColor(InkSoft).ClampLines(2);
                             }
                         });
 
