@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { t } from '../i18n'
+import { queryKeys } from '../lib/catalog'
+import type { Order } from '../lib/purchase'
+import { OrderPage } from './OrderPage'
+import { SimulatedPaymentPage } from './SimulatedPaymentPage'
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+function order(status: Order['status']): Order {
+  return {
+    id: 'o1',
+    status,
+    amount: 15.75,
+    currency: 'EUR',
+    screening: { id: 's1', movieTitle: 'Movie', startsAt: '2026-12-20T18:00:00Z', endsAt: '2026-12-20T20:00:00Z' },
+    seats: [
+      { id: 'b', row: 'G', number: 9 },
+      { id: 'a', row: 'G', number: 8 },
+    ],
+    refundReason: null,
+    discount: 1.75,
+    couponCode: 'ESTRENO10',
+    lines: [
+      { seatId: 'a', row: 'G', number: 8, ticketTypeName: 'General', price: 9 },
+      { seatId: 'b', row: 'G', number: 9, ticketTypeName: 'Reduced', price: 6.75 },
+    ],
+  }
+}
+
+function renderAt(path: string, route: string, element: React.ReactNode, data: Order) {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
+  client.setQueryData(queryKeys.order('o1'), data)
+  client.setQueryData(queryKeys.tickets, [])
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path={route} element={element} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  )
+}
+
+describe('order and payment pages', () => {
+  test('the payment page lists each line and the discount with its code', () => {
+    renderAt('/pay/o1', '/pay/:orderId', <SimulatedPaymentPage />, order('Pending'))
+    const text = container.textContent ?? ''
+    expect(text).toContain('General')
+    expect(text).toContain('Reduced')
+    expect(text).toMatch(/6[.,]75/)
+    expect(text).toContain(t.pricing.discountWithCode('ESTRENO10'))
+  })
+
+  test('the order page lists each line and the discount with its code', () => {
+    renderAt('/orders/o1', '/orders/:id', <OrderPage />, order('Paid'))
+    const text = container.textContent ?? ''
+    expect(text).toContain('General')
+    expect(text).toContain('Reduced')
+    expect(text).toContain(t.pricing.discountWithCode('ESTRENO10'))
+  })
+
+  test('an older API response without lines still shows the seats', () => {
+    const old = { ...order('Pending'), lines: undefined, discount: undefined, couponCode: undefined }
+    renderAt('/pay/o1', '/pay/:orderId', <SimulatedPaymentPage />, old)
+    expect(container.textContent).toContain('G8, G9')
+  })
+})

@@ -122,6 +122,7 @@ export const en = {
     couponApplied: (code: string) => `Code ${code} applied`,
     subtotal: 'Subtotal',
     discount: 'Discount',
+    discountWithCode: (code: string) => `Discount (${code})`,
     spectatorDay: 'Spectator day',
     rejection: {
       unknown: 'That code doesn’t exist.',
@@ -261,6 +262,7 @@ export const en = {
     loadError: 'Could not load the screenings.',
     empty: 'There are no screenings today.',
     option: (title: string, time: string, hall: string) => `${title} · ${time} · ${hall}`,
+    askProof: (type: string) => `${type}: ask for proof`,
     counter: (inside: number, sold: number) => `${inside} of ${sold} inside`,
     inside: 'inside',
     camera: 'Camera',

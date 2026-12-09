@@ -1,5 +1,7 @@
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 import { displayStatus, type Ticket } from '../lib/tickets'
+
+const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
 
 interface TicketRowProps {
   ticket: Ticket
@@ -8,7 +10,7 @@ interface TicketRowProps {
   onShowQr: (ticket: Ticket) => void
 }
 
-/** One seat of a ticket list: seat, status and, unless cancelled, the button that opens its QR. */
+/** One seat of a ticket list: seat, status, type and price and, unless cancelled, the button that opens its QR. */
 export function TicketRow({ ticket, now, onShowQr }: TicketRowProps) {
   const seat = t.tickets.seat(ticket.row, ticket.number)
   const cancelled = ticket.status === 'Cancelled'
@@ -25,6 +27,12 @@ export function TicketRow({ ticket, now, onShowQr }: TicketRowProps) {
         >
           {t.tickets.status[status]}
         </span>
+        {ticket.ticketTypeName && (
+          <span className="text-sm text-ink-soft">
+            {ticket.ticketTypeName}
+            {ticket.price != null && ` · ${euro.format(ticket.price)}`}
+          </span>
+        )}
       </div>
       {!cancelled && (
         <button

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { EmailViewerDialog } from '../components/EmailViewerDialog'
+import { OrderLines } from '../components/OrderLines'
 import { PdfDownloadButton } from '../components/PdfDownloadButton'
 import { QrDialog } from '../components/QrDialog'
 import { TicketRow } from '../components/TicketRow'
@@ -95,6 +96,7 @@ function OrderView({ id }: { id: string }) {
 
   const data = order.data
   const screeningLink = `/screenings/${data.screening.id}`
+  const hasLines = (data.lines?.length ?? 0) > 0
   const seats = [...data.seats].sort(seatOrder).map((seat) => t.screening.seatName(seat.row, seat.number))
 
   return (
@@ -122,8 +124,15 @@ function OrderView({ id }: { id: string }) {
               <dd className="font-medium">{formatDay(localDate(data.screening.startsAt))}</dd>
               <dt className="text-ink-soft">{t.order.time}</dt>
               <dd className="font-medium">{formatTime(data.screening.startsAt)}</dd>
-              <dt className="text-ink-soft">{t.order.seats}</dt>
-              <dd className="font-medium">{seats.join(', ')}</dd>
+              {!hasLines && (
+                <>
+                  <dt className="text-ink-soft">{t.order.seats}</dt>
+                  <dd className="font-medium">{seats.join(', ')}</dd>
+                </>
+              )}
+            </dl>
+            <OrderLines lines={data.lines} discount={data.discount} couponCode={data.couponCode} />
+            <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
               <dt className="text-ink-soft">{t.order.total}</dt>
               <dd className="font-medium">{euro.format(data.amount)}</dd>
             </dl>

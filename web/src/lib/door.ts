@@ -16,6 +16,8 @@ export interface TicketVerdict {
   otherScreening: { movieTitle: string; startsAt: string } | null
   /** When the door starts admitting the screening; only with reason `not_open_yet`. */
   opensAt?: string | null
+  /** The ticket's type, only on a Valid verdict; `requiresProof` means staff check the proof at the door. */
+  ticketType?: { name: string; requiresProof: boolean } | null
 }
 
 /** A scheduled screening on the door's day list: tickets sold and how many of them are inside. */
@@ -120,17 +122,22 @@ export interface VerdictView {
   tone: VerdictTone
   title: string
   detail: string
+  /** "{type}: ask for proof" when the guest's ticket type needs proof at the door. */
+  proof?: string
 }
 
 /** The copy and colour of a verdict on the full-screen overlay. */
 export function verdictView(verdict: TicketVerdict, now: Date = new Date()): VerdictView {
   switch (verdict.result) {
-    case 'Valid':
-      return {
+    case 'Valid': {
+      const view: VerdictView = {
         tone: 'ok',
         title: t.door.valid,
         detail: verdict.ticket ? t.door.seat(verdict.ticket.row, verdict.ticket.number) : '',
       }
+      if (verdict.ticketType?.requiresProof) view.proof = t.door.askProof(verdict.ticketType.name)
+      return view
+    }
     case 'AlreadyUsed': {
       const time = verdict.usedAt ? formatTime(verdict.usedAt) : ''
       return {

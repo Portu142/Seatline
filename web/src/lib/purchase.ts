@@ -57,6 +57,19 @@ export interface Order {
   screening: { id: string; movieTitle: string; startsAt: string; endsAt: string }
   seats: SeatRef[]
   refundReason: RefundReason | null
+  /** Taken off by the coupon; absent from an older API. */
+  discount?: number
+  couponCode?: string | null
+  /** One line per seat in seat order, with the type name in the request language; null on orders from before ticket types. */
+  lines?: OrderLine[] | null
+}
+
+export interface OrderLine {
+  seatId: string
+  row: string
+  number: number
+  ticketTypeName: string
+  price: number
 }
 
 export interface Checkout {

@@ -124,6 +124,7 @@ export const es: Messages = {
     couponApplied: (code: string) => `Código ${code} aplicado`,
     subtotal: 'Subtotal',
     discount: 'Descuento',
+    discountWithCode: (code: string) => `Descuento (${code})`,
     spectatorDay: 'Día del espectador',
     rejection: {
       unknown: 'Ese código no existe.',
@@ -265,6 +266,7 @@ export const es: Messages = {
     loadError: 'No se han podido cargar las sesiones.',
     empty: 'Hoy no hay sesiones.',
     option: (title: string, time: string, hall: string) => `${title} · ${time} · ${hall}`,
+    askProof: (type: string) => `${type}: pide la acreditación`,
     counter: (inside: number, sold: number) => `${inside} de ${sold} dentro`,
     inside: 'dentro',
     camera: 'Cámara',

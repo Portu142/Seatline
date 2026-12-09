@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router'
 import { locale, t } from '../i18n'
+import { OrderLines } from '../components/OrderLines'
 import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
@@ -56,6 +57,7 @@ export function SimulatedPaymentPage() {
   }
 
   const data = order.data
+  const hasLines = (data.lines?.length ?? 0) > 0
   const busy = pay.isPending || cancel.isPending
   const seats = [...data.seats].sort(seatOrder).map((seat) => t.screening.seatName(seat.row, seat.number))
 
@@ -75,8 +77,15 @@ export function SimulatedPaymentPage() {
           {formatDay(localDate(data.screening.startsAt))}, {formatTime(data.screening.startsAt)}
         </p>
         <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
-          <dt className="text-ink-soft">{t.payment.seats}</dt>
-          <dd className="font-medium">{seats.join(', ')}</dd>
+          {!hasLines && (
+            <>
+              <dt className="text-ink-soft">{t.payment.seats}</dt>
+              <dd className="font-medium">{seats.join(', ')}</dd>
+            </>
+          )}
+        </dl>
+        <OrderLines lines={data.lines} discount={data.discount} couponCode={data.couponCode} />
+        <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
           <dt className="text-ink-soft">{t.payment.total}</dt>
           <dd className="font-medium">{euro.format(data.amount)}</dd>
         </dl>

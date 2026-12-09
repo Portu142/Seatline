@@ -74,6 +74,11 @@ export function VerdictOverlay({ verdict, onDone }: Props) {
         {view.tone === 'ok' ? <ValidMark /> : <VerdictIcon tone={view.tone} />}
         <h2 className="font-display text-7xl uppercase sm:text-8xl">{view.title}</h2>
         {view.detail && <p className="max-w-md text-2xl font-semibold sm:text-3xl">{view.detail}</p>}
+        {view.proof && (
+          <p className="max-w-md rounded-md border-4 border-current px-4 py-2 text-3xl font-bold sm:text-4xl">
+            {view.proof}
+          </p>
+        )}
       </div>
       <p aria-hidden="true" className="pointer-events-none text-sm font-medium opacity-80">
         {t.door.dismiss}
