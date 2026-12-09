@@ -20,9 +20,15 @@ public sealed record SeatTypeChoice(Guid SeatId, Guid TicketTypeId);
 
 /// <summary>
 /// What to price: a type per seat (a held seat left out gets the default type; an empty or missing list prices every
-/// seat with it) and an optional coupon code (blank means none).
+/// seat with it) and an optional coupon code (blank means none; longer than <see cref="MaxCouponCodeLength"/> is a 400).
 /// </summary>
-public sealed record PricingRequest(IReadOnlyList<SeatTypeChoice>? Seats, string? CouponCode);
+public sealed record PricingRequest(
+    IReadOnlyList<SeatTypeChoice>? Seats,
+    [StringLength(PricingRequest.MaxCouponCodeLength)] string? CouponCode)
+{
+    /// <summary>Far above any real code; only bounds what a request can make the server normalize and look up.</summary>
+    public const int MaxCouponCodeLength = 64;
+}
 
 public sealed record QuoteLineDto(
     Guid SeatId,

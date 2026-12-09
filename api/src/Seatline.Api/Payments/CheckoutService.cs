@@ -333,7 +333,10 @@ public sealed class CheckoutService(
         var chosen = new Dictionary<Guid, Guid>();
         foreach (var choice in request.Seats ?? [])
         {
-            if (seats.All(s => s.SeatId != choice.SeatId) || !chosen.TryAdd(choice.SeatId, choice.TicketTypeId))
+            // A null element (JSON "seats": [null]) names no held seat either.
+            if (choice is null
+                || seats.All(s => s.SeatId != choice.SeatId)
+                || !chosen.TryAdd(choice.SeatId, choice.TicketTypeId))
             {
                 return new PricingResult.SeatNotInHold();
             }

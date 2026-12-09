@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 
@@ -12,7 +13,7 @@ namespace Seatline.Api.Payments;
 public sealed record CheckoutRequest(
     string? Language,
     IReadOnlyList<SeatTypeChoice>? Seats = null,
-    string? CouponCode = null);
+    [StringLength(PricingRequest.MaxCouponCodeLength)] string? CouponCode = null);
 
 public sealed record CheckoutDto(Guid OrderId, string PaymentUrl);
 

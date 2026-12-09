@@ -218,6 +218,45 @@ public sealed class QuoteTests(SeatlineApiFactory factory)
         Assert.Equal(HttpStatusCode.NotFound, (await QuoteAsync(users[0].Client, Guid.NewGuid(), body)).StatusCode);
     }
 
+    [Theory]
+    [InlineData("quote")]
+    [InlineData("checkout")]
+    public async Task A_null_seat_choice_is_a_seat_not_in_the_hold(string endpoint)
+    {
+        var screening = await NewScreeningAsync();
+        var user = (await TestUsers.CreateCustomersAsync(factory, 1))[0];
+        var hold = await HoldOkAsync(user.Client, screening.Id, "D8");
+        using var body = new StringContent(
+            "{\"language\":\"en\",\"seats\":[null],\"couponCode\":null}", System.Text.Encoding.UTF8, "application/json");
+
+        var response = await user.Client.PostAsync($"/api/holds/{hold.HoldId}/{endpoint}", body, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<Microsoft.AspNetCore.Mvc.ProblemDetails>(Ct);
+        Assert.Equal("Seat not in hold.", problem!.Title);
+    }
+
+    [Theory]
+    [InlineData("quote")]
+    [InlineData("checkout")]
+    public async Task A_coupon_code_longer_than_64_characters_is_a_bad_request(string endpoint)
+    {
+        var screening = await NewScreeningAsync();
+        var user = (await TestUsers.CreateCustomersAsync(factory, 1))[0];
+        var hold = await HoldOkAsync(user.Client, screening.Id, "D9");
+        var code = new string('A', 65);
+
+        var response = endpoint == "quote"
+            ? await QuoteAsync(user.Client, hold.HoldId, new PricingRequest(null, code))
+            : await user.Client.PostAsJsonAsync(
+                $"/api/holds/{hold.HoldId}/checkout", new CheckoutRequest("en", null, code), Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await QuoteAsync(user.Client, hold.HoldId, new PricingRequest(null, new string('A', 64)))).StatusCode);
+    }
+
     [Fact]
     public async Task Checkout_is_rate_limited_per_user_like_the_quote()
     {
