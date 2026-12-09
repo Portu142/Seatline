@@ -40,6 +40,8 @@ public static class DemoSalesSeeder
     private const double MinFill = 0.15;
     private const double MaxFill = 0.85;
     private const double NoShowChance = 0.1;
+    private const double ReducedChance = 0.2;
+    private const double CouponChance = 0.15;
     private const int HallSeats = HallLayout.Rows * HallLayout.SeatsPerRow;
     private const int HalfRow = HallLayout.SeatsPerRow / 2;
 
@@ -126,6 +128,7 @@ public static class DemoSalesSeeder
 
         var audience = await EnsureAudienceAsync(users, clock, ct);
         var validator = (await users.FindByEmailAsync(ValidatorEmail))?.Id;
+        var pricing = await PricingPlan.LoadAsync(db, today, ct);
 
         // customer@ gets a tidy history (one upcoming order, one past order with used tickets) only on a clean account.
         var customer = await users.FindByEmailAsync(CustomerEmail);
@@ -143,7 +146,7 @@ public static class DemoSalesSeeder
         foreach (var screening in screenings)
         {
             Guid? customerId = screening == customerUpcoming || screening == customerPast ? customer!.Id : null;
-            if (await FillAsync(db, documents, composer, screening, audience, customerId, validator, now, zone, ct))
+            if (await FillAsync(db, documents, composer, screening, audience, customerId, validator, pricing, now, zone, ct))
             {
                 filled++;
             }
@@ -160,10 +163,12 @@ public static class DemoSalesSeeder
         IReadOnlyList<Guid> audience,
         Guid? customerId,
         Guid? validatorId,
+        PricingPlan pricing,
         DateTimeOffset now,
         TimeZoneInfo zone,
         CancellationToken ct)
     {
+        var snapshot = pricing.Snapshot();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
@@ -176,7 +181,7 @@ public static class DemoSalesSeeder
             }
 
             var started = screening.StartsAt <= now;
-            var plan = new SalePlan(screening, now, started, validatorId, new Random(Seed(screening.Id)));
+            var plan = new SalePlan(screening, now, started, validatorId, pricing, new Random(Seed(screening.Id)));
             var target = (int)Math.Round(TargetFill(screening.Id, screening.StartsAt, zone) * HallSeats);
             if (!started)
             {
@@ -185,7 +190,7 @@ public static class DemoSalesSeeder
 
             if (customerId is { } customer)
             {
-                var (order, tickets) = plan.Add(db, customer, ["F9", "F10"], OrderLanguages.Spanish, forceUsed: true);
+                var (order, tickets) = plan.Add(db, customer, ["F9", "F10"], OrderLanguages.Spanish, forceUsed: true, allowCoupon: false);
                 var document = await documents.ForIssuedAsync(order, tickets, ct);
                 db.OutgoingEmails.Add(composer.Compose(document, sendingEnabled: false, order.PaidAt!.Value));
             }
@@ -200,7 +205,7 @@ public static class DemoSalesSeeder
                 }
 
                 var language = plan.Random.NextDouble() < 0.75 ? OrderLanguages.Spanish : OrderLanguages.English;
-                plan.Add(db, audience[plan.Random.Next(audience.Count)], seats, language, forceUsed: false);
+                plan.Add(db, audience[plan.Random.Next(audience.Count)], seats, language, forceUsed: false, allowCoupon: true);
             }
 
             await db.SaveChangesAsync(ct);
@@ -211,6 +216,7 @@ public static class DemoSalesSeeder
         {
             // Someone took one of these seats meanwhile (or another instance is seeding): leave this screening alone.
             await transaction.RollbackAsync(CancellationToken.None);
+            pricing.Restore(snapshot);
             return false;
         }
         finally
@@ -351,9 +357,60 @@ public static class DemoSalesSeeder
 
     private sealed record Candidate(Guid Id, DateTimeOffset StartsAt, decimal Price);
 
+    /// <summary>
+    /// What seeded orders are priced with: the Reduced percentage read from the database and the demo coupon, if it
+    /// exists and works today. A user takes the coupon on at most one order (one use per account) and never beyond
+    /// <see cref="Coupon.MaxUses"/>, counting uses that already exist (so a later run, for newly created screenings,
+    /// keeps the rules).
+    /// </summary>
+    private sealed class PricingPlan(int? reducedPercent, Coupon? coupon, HashSet<Guid> couponUsers, int usesLeft)
+    {
+        private HashSet<Guid> _users = couponUsers;
+        private int _usesLeft = usesLeft;
+
+        public int? ReducedPercent { get; } = reducedPercent;
+
+        public static async Task<PricingPlan> LoadAsync(AppDbContext db, DateOnly today, CancellationToken ct)
+        {
+            var reduced = await db.TicketTypes.AsNoTracking()
+                .Where(t => t.Id == DefaultTicketTypes.ReducedId)
+                .Select(t => (int?)t.DiscountPercent)
+                .FirstOrDefaultAsync(ct);
+            var coupon = await db.Coupons.AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Code == DemoCatalogSeeder.DemoCouponCode, ct);
+            if (coupon is null || !coupon.Active || coupon.ExpiresOn < today)
+            {
+                return new PricingPlan(reduced, null, [], 0);
+            }
+
+            var active = new[] { OrderStatus.Pending, OrderStatus.Paid, OrderStatus.Refunding };
+            var users = await db.Orders.AsNoTracking()
+                .Where(o => o.CouponId == coupon.Id && active.Contains(o.Status))
+                .Select(o => o.UserId)
+                .ToListAsync(ct);
+            return new PricingPlan(reduced, coupon, [.. users], coupon.MaxUses - users.Count);
+        }
+
+        public (HashSet<Guid> Users, int UsesLeft) Snapshot() => ([.. _users], _usesLeft);
+
+        public void Restore((HashSet<Guid> Users, int UsesLeft) snapshot) => (_users, _usesLeft) = snapshot;
+
+        /// <summary>The coupon for this buyer's order when <paramref name="roll"/> allows it, else null; records the use.</summary>
+        public Coupon? TakeCoupon(Guid userId, bool roll)
+        {
+            if (!roll || coupon is null || _usesLeft <= 0 || !_users.Add(userId))
+            {
+                return null;
+            }
+
+            _usesLeft--;
+            return coupon;
+        }
+    }
+
     /// <summary>The seats of one screening being sold, group by group, and the rows each group adds.</summary>
     private sealed class SalePlan(
-        Candidate screening, DateTimeOffset now, bool started, Guid? validatorId, Random random)
+        Candidate screening, DateTimeOffset now, bool started, Guid? validatorId, PricingPlan pricing, Random random)
     {
         private const int PreferredFirstRow = 3; // D
         private const int PreferredLastRow = 7; // H
@@ -403,7 +460,7 @@ public static class DemoSalesSeeder
 
         /// <summary>One purchase: the Paid order, its Sold reservations and its tickets (used at the door if past).</summary>
         public (Order Order, IReadOnlyList<Ticket> Tickets) Add(
-            AppDbContext db, Guid userId, IReadOnlyList<string> labels, string language, bool forceUsed)
+            AppDbContext db, Guid userId, IReadOnlyList<string> labels, string language, bool forceUsed, bool allowCoupon)
         {
             var latest = new[] { now, screening.StartsAt.AddMinutes(-10) }.Min();
             var paidAt = latest.AddMinutes(-Random.Next(0, 3 * 24 * 60));
@@ -411,13 +468,30 @@ public static class DemoSalesSeeder
             var orderId = Guid.CreateVersion7(createdAt);
             var holdId = Guid.CreateVersion7(createdAt);
 
+            // Same draws whatever the data, so a missing type or coupon never shifts the rest of the sale.
+            var inputs = labels.Select(label =>
+            {
+                var reduced = Random.NextDouble() < ReducedChance && pricing.ReducedPercent is not null;
+                return new PricedSeatInput(
+                    HallLayout.SeatId(label[..1], int.Parse(label[1..])),
+                    label[..1],
+                    int.Parse(label[1..]),
+                    reduced ? DefaultTicketTypes.ReducedId : DefaultTicketTypes.GeneralId,
+                    reduced ? pricing.ReducedPercent!.Value : 0);
+            }).ToList();
+            var coupon = allowCoupon ? pricing.TakeCoupon(userId, Random.NextDouble() < CouponChance) : null;
+            var quote = PriceCalculator.Quote(
+                screening.Price, inputs, coupon is null ? null : new CouponTerms(coupon.Kind, coupon.Value));
+
             var order = new Order
             {
                 Id = orderId,
                 UserId = userId,
                 ScreeningId = screening.Id,
                 HoldId = holdId,
-                Amount = labels.Count * screening.Price,
+                CouponId = coupon?.Id,
+                Discount = quote.Discount,
+                Amount = quote.Total,
                 Status = OrderStatus.Paid,
                 Provider = PaymentProviders.Simulated,
                 ProviderSessionId = $"sim_{orderId:N}",
@@ -425,14 +499,14 @@ public static class DemoSalesSeeder
                 CreatedAt = createdAt,
                 PaidAt = paidAt,
                 Language = language,
-                Seats = [.. labels.Select(label => new OrderSeat
+                Seats = [.. quote.Seats.Select(seat => new OrderSeat
                 {
-                    SeatId = HallLayout.SeatId(label[..1], int.Parse(label[1..])),
-                    Row = label[..1],
-                    Number = int.Parse(label[1..]),
-                    TicketTypeId = DefaultTicketTypes.GeneralId,
-                    ListPrice = screening.Price,
-                    PaidPrice = screening.Price,
+                    SeatId = seat.SeatId,
+                    Row = seat.Row,
+                    Number = seat.Number,
+                    TicketTypeId = seat.TicketTypeId,
+                    ListPrice = seat.ListPrice,
+                    PaidPrice = seat.PaidPrice,
                 })],
             };
             db.Orders.Add(order);

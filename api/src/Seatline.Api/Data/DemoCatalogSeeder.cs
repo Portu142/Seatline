@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Catalog;
+using Seatline.Api.Pricing;
 
 namespace Seatline.Api.Data;
 
@@ -21,6 +22,9 @@ public static class DemoCatalogSeeder
 
     public const decimal Price = 8.50m;
     public const decimal WednesdayPrice = 6.00m;
+
+    /// <summary>The demo coupon: 10 % off, 500 uses, no expiry. Created only when the database has no coupon.</summary>
+    public const string DemoCouponCode = "ESTRENO10";
 
     /// <summary>Local wall-clock start times, in <see cref="ScreeningOptions.TimeZone"/>.</summary>
     private static readonly TimeSpan[] Slots =
@@ -137,6 +141,21 @@ public static class DemoCatalogSeeder
 
         if (incomplete.Count > 0)
         {
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (!await db.Coupons.AnyAsync(ct))
+        {
+            db.Coupons.Add(new Coupon
+            {
+                Code = DemoCouponCode,
+                Kind = CouponKind.Percent,
+                Value = 10m,
+                MaxUses = 500,
+                ExpiresOn = null,
+                Active = true,
+                CreatedAt = now,
+            });
             await db.SaveChangesAsync(ct);
         }
 

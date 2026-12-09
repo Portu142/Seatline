@@ -8,6 +8,7 @@ using Npgsql;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Pricing;
 using Seatline.Api.Tests.Infrastructure;
 
 namespace Seatline.Api.Tests;
@@ -48,6 +49,31 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
 
     private static DateOnly LocalDay(DateTimeOffset instant) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, Madrid).DateTime);
+
+    [Fact]
+    public async Task Seeds_the_demo_coupon_only_when_there_are_no_coupons()
+    {
+        var clock = ClockAt("2026-12-01T08:00:00Z");
+        await DemoCatalogSeeder.SeedAsync(_db, clock, Options, Ct);
+
+        var coupon = await _db.Coupons.SingleAsync(Ct);
+        Assert.Equal("ESTRENO10", DemoCatalogSeeder.DemoCouponCode);
+        Assert.Equal(DemoCatalogSeeder.DemoCouponCode, coupon.Code);
+        Assert.Equal(CouponKind.Percent, coupon.Kind);
+        Assert.Equal(10m, coupon.Value);
+        Assert.Equal(500, coupon.MaxUses);
+        Assert.Null(coupon.ExpiresOn);
+        Assert.True(coupon.Active);
+
+        await DemoCatalogSeeder.SeedAsync(_db, clock, Options, Ct);
+        Assert.Equal(1, await _db.Coupons.CountAsync(Ct));
+
+        _db.Coupons.Remove(coupon);
+        _db.Coupons.Add(new Coupon { Code = "OTHER", Kind = CouponKind.Amount, Value = 2m, MaxUses = 5, CreatedAt = clock.GetUtcNow() });
+        await _db.SaveChangesAsync(Ct);
+        await DemoCatalogSeeder.SeedAsync(_db, clock, Options, Ct);
+        Assert.Equal(["OTHER"], await _db.Coupons.Select(c => c.Code).ToListAsync(Ct));
+    }
 
     [Fact]
     public async Task Seeds_six_movies_and_a_week_of_screenings()
