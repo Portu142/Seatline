@@ -429,6 +429,48 @@ public sealed class CheckoutPricingTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task Late_payment_of_a_replaced_order_wins_the_live_hold_and_the_new_order_is_refunded_as_a_duplicate()
+    {
+        var screening = await NewScreeningAsync(8.50m);
+        var (host, gateway) = NewHost();
+        var user = (await TestUsers.CreateCustomersAsync(factory, 1))[0];
+        using var client = ClientOf(host, user.Client);
+        var coupon = await AddCouponAsync();
+        var hold = await HoldOkAsync(client, screening.Id, "J3", "J4");
+        var replaced = await CheckoutOkAsync(client, hold.HoldId, Body(coupon.Code));
+        var current = await CheckoutOkAsync(client, hold.HoldId, Body(null, ("J4", DefaultTicketTypes.ReducedId)));
+        Assert.Equal(OrderStatus.Expired, (await OrderAsync(replaced.OrderId)).Status);
+        Assert.Equal(0, await ActiveUsesAsync(coupon.Id));
+
+        // The replaced order's page was paid while it was closing, and the hold is still live: it wins the hold.
+        Assert.Equal(OrderStatus.Paid, await PaidAsync(host, replaced.OrderId));
+        var paid = await OrderAsync(replaced.OrderId);
+        Assert.Equal(15.30m, paid.Amount); // 17.00 with its 10 % coupon, as shown on its page
+        Assert.Equal(coupon.Id, paid.CouponId);
+        Assert.Equal(1, await ActiveUsesAsync(coupon.Id));
+        Assert.Empty(gateway.Refunds);
+
+        // The new Pending order lost its hold to a Paid sibling: the sweep closes it and expires its page.
+        await host.Services.GetServices<IHostedService>().OfType<ExpiredHoldsSweeper>().Single().RunOnceAsync(Ct);
+        var closed = await OrderAsync(current.OrderId);
+        Assert.Equal(OrderStatus.Expired, closed.Status);
+        Assert.Contains(closed.ProviderSessionId, gateway.Expired);
+
+        // Its page was paid as well: refunded in full as a duplicate, the sale stays with the first order.
+        Assert.Equal(OrderStatus.Refunded, await PaidAsync(host, current.OrderId));
+        var refunded = await OrderAsync(current.OrderId);
+        Assert.Equal(RefundReasons.DuplicatePayment, refunded.RefundReason);
+        Assert.Single(gateway.Refunds, r => r.IdempotencyKey == $"refund-{current.OrderId}");
+        Assert.DoesNotContain(gateway.Refunds, r => r.IdempotencyKey == $"refund-{replaced.OrderId}");
+        var tickets = await factory.WithDbAsync(db => db.Tickets.AsNoTracking()
+            .Where(t => t.OrderId == replaced.OrderId || t.OrderId == current.OrderId).ToListAsync(Ct));
+        Assert.Equal(2, tickets.Count);
+        Assert.All(tickets, t => Assert.Equal(replaced.OrderId, t.OrderId));
+        Assert.Equal(paid.Amount, tickets.Sum(t => t.PaidPrice));
+        Assert.Equal(OrderStatus.Paid, (await OrderAsync(replaced.OrderId)).Status);
+    }
+
+    [Fact]
     public async Task Late_payment_within_the_limits_is_not_logged_as_past_them()
     {
         var screening = await NewScreeningAsync();
