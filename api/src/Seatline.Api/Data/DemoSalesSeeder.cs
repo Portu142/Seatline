@@ -383,9 +383,8 @@ public static class DemoSalesSeeder
                 return new PricingPlan(reduced, null, [], 0);
             }
 
-            var active = new[] { OrderStatus.Pending, OrderStatus.Paid, OrderStatus.Refunding };
-            var users = await db.Orders.AsNoTracking()
-                .Where(o => o.CouponId == coupon.Id && active.Contains(o.Status))
+            var users = await CouponRules.ActiveUsesIn(db.Orders.AsNoTracking())
+                .Where(o => o.CouponId == coupon.Id)
                 .Select(o => o.UserId)
                 .ToListAsync(ct);
             return new PricingPlan(reduced, coupon, [.. users], coupon.MaxUses - users.Count);

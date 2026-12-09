@@ -32,9 +32,15 @@ public sealed class CouponRules(AppDbContext db, TimeProvider clock, IOptions<Sc
     public IQueryable<Order> ActiveUses(Guid couponId) =>
         ActiveUses().Where(o => o.CouponId == couponId);
 
-    /// <summary>Orders holding a use of any coupon: the one definition of an active use.</summary>
-    public IQueryable<Order> ActiveUses() =>
-        db.Orders.Where(o => o.CouponId != null && ActiveStatuses.Contains(o.Status));
+    /// <summary>Orders holding a use of any coupon.</summary>
+    public IQueryable<Order> ActiveUses() => ActiveUsesIn(db.Orders);
+
+    /// <summary>
+    /// The one definition of an active use: the orders of <paramref name="orders"/> that hold a use of a coupon
+    /// (Pending, Paid or Refunding). Static so code without a <see cref="CouponRules"/> (the demo seeder) shares it.
+    /// </summary>
+    public static IQueryable<Order> ActiveUsesIn(IQueryable<Order> orders) =>
+        orders.Where(o => o.CouponId != null && ActiveStatuses.Contains(o.Status));
 
     /// <summary>
     /// Unknown, inactive, expired (the last day is inclusive, in the cinema time zone), already used by this user on
