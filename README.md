@@ -64,6 +64,12 @@ sales view with tickets, revenue and occupancy for any day of the fortnight.
 
 ![Box office sales for one day: 483 tickets, €4,105.50 revenue, 60% average occupancy, one bar per screening](docs/media/sales.png)
 
+**Ticket types and discount codes.** Each held seat gets a ticket type (General, or Reduced at 25 % off with proof
+asked at the door) and the order can carry one discount code. The server prices everything from the current tariffs
+and coupon, so nothing the browser sends can lower the total, and a code can never be used more times than its limit,
+even when buyers race for the last use. Every ticket keeps the type and the price actually paid; the box office
+edits tariffs and coupons in two admin tabs.
+
 **In English or Spanish.** The site follows the device language, and so does everything it says: film titles and
 synopses (the box office writes both), dates and prices, error messages, the confirmation email and the PDF tickets.
 
@@ -139,8 +145,9 @@ sequenceDiagram
     participant Pay as Stripe Checkout / simulated page
     participant DB as PostgreSQL
 
-    Ana->>API: POST /api/holds/{holdId}/checkout
-    API->>DB: Order Pending (amount = seats x price, computed on the server)
+    Ana->>API: POST /api/holds/{holdId}/checkout {ticket types, coupon code}
+    API->>DB: lock the hold owner, then the coupon; price the seats from current tariffs
+    API->>DB: Order Pending (amount = sum of seat prices - coupon discount, computed on the server)
     API->>Pay: create payment page (idempotency key checkout-{orderId})
     API-->>Ana: paymentUrl
     Ana->>Pay: pays
@@ -157,6 +164,13 @@ sequenceDiagram
     Web->>API: GET /api/orders/{id} (polls until settled)
 ```
 
+- **Priced on the server, quoted first.** The page shows the total from `POST /api/holds/{holdId}/quote`, but checkout
+  prices again from the current tariffs and coupon and charges that figure, so a stale quote in another tab changes
+  nothing. A coupon that was deactivated or expired since the quote answers 409 and creates no order.
+- **Coupon uses never exceed the limit.** Checkout takes a PostgreSQL advisory lock per coupon (after the hold-owner
+  lock, never while an order row is locked) and counts the orders using it (`Pending`, `Paid`, `Refunding`) before
+  inserting its own, so two buyers racing for the last use get one winner. An order that expires or is refunded
+  releases its use; a late payment is honoured even past the limit (and logged).
 - **Idempotent webhook:** the signature is verified, the order row is locked, an event for a `Paid` or `Refunded`
   order is a no-op and one for a `Refunding` order resumes the refund with the same idempotency key, so Stripe
   retrying never sells or refunds twice.
@@ -427,13 +441,14 @@ docker-compose.e2e.yml  Override for the end-to-end run: own project and volume,
 - [x] **5. Door & box office** (done 4/12/2026): QR scanning with animated verdicts, atomic one-time acceptance, live occupancy tab for staff
 - [x] **6. Polish** (done 7/12/2026): a demo cinema with original posters, a past week and seeded sales, box office sales tab, mobile layouts, clearer tickets and account pages, end-to-end tests in CI, Lighthouse ≥ 90 in every category on the measured pages, this README with screenshots and a GIF, deployment prepared
 
+- [x] **7. Ticket types and coupons** (done 9/12/2026): General and Reduced tickets chosen per seat, discount codes with a use limit and expiry, prices computed and quoted by the server, tariffs and coupons tabs in the box office, tickets and sales showing the price actually paid
+
 ### Next (phase 2 and later)
 
 Deliberately left out of the six blocks above, so the demo does not offer them yet:
 
 - **Customer cancellations and refunds**: today a ticket is only cancelled and refunded automatically (a late payment
   whose seats were taken, or a confirmation email that could not be delivered); customers cannot cancel their own.
-- Ticket types and prices (reduced, senior), coupons.
 - Counter sales at the box office and CSV export of sales.
 - Several halls, and door staff assigned to one of them.
 - Offline door validation (scanning without a connection and syncing later).
