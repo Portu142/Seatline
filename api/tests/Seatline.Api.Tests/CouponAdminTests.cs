@@ -119,6 +119,7 @@ public sealed class CouponAdminTests(SeatlineApiFactory factory)
         { "empty code", "", "Percent", 10, 5 },
         { "unknown kind", "VALID1", "Fixed", 10, 5 },
         { "numeric kind", "VALID1", "0", 10, 5 },
+        { "kind list", "VALID1", "Percent,Amount", 10, 5 },
         { "percent fraction", "VALID1", "Percent", 12.5m, 5 },
         { "percent zero", "VALID1", "Percent", 0, 5 },
         { "percent over 90", "VALID1", "Percent", 91, 5 },

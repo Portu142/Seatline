@@ -23,9 +23,7 @@ public sealed partial class AdminCouponsController(AppDbContext db, CouponRules 
     public async Task<ActionResult<IReadOnlyList<AdminCouponDto>>> List(CancellationToken ct)
     {
         var coupons = await db.Coupons.AsNoTracking().OrderBy(c => c.Code).ToListAsync(ct);
-        var uses = await db.Orders.AsNoTracking()
-            .Where(o => o.CouponId != null
-                && (o.Status == OrderStatus.Pending || o.Status == OrderStatus.Paid || o.Status == OrderStatus.Refunding))
+        var uses = await rules.ActiveUses().AsNoTracking()
             .GroupBy(o => o.CouponId!.Value)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.Key, g => g.Count, ct);
@@ -153,9 +151,8 @@ public sealed partial class AdminCouponsController(AppDbContext db, CouponRules 
             ModelState.AddModelError(nameof(CouponRequest.Code), "Code must be 3 to 20 letters, digits or hyphens.");
         }
 
-        if (!Enum.TryParse<CouponKind>(request.Kind?.Trim(), ignoreCase: true, out var kind)
-            || !Enum.IsDefined(kind)
-            || int.TryParse(request.Kind?.Trim(), out _))
+        var parsed = ParseKind(request.Kind);
+        if (parsed is not { } kind)
         {
             ModelState.AddModelError(nameof(CouponRequest.Kind), "Kind must be Percent or Amount.");
         }
@@ -170,9 +167,17 @@ public sealed partial class AdminCouponsController(AppDbContext db, CouponRules 
         }
 
         return ModelState.IsValid
-            ? new Terms(code, Enum.Parse<CouponKind>(request.Kind!.Trim(), ignoreCase: true), request.Value)
+            ? new Terms(code, parsed!.Value, request.Value)
             : null;
     }
+
+    /// <summary>Only the two names, any case; no numbers and no comma lists.</summary>
+    private static CouponKind? ParseKind(string? kind) => kind?.Trim().ToLowerInvariant() switch
+    {
+        "percent" => CouponKind.Percent,
+        "amount" => CouponKind.Amount,
+        _ => null,
+    };
 
     private static void Apply(Coupon coupon, Terms terms, CouponRequest request)
     {

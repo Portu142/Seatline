@@ -30,7 +30,11 @@ public sealed class CouponRules(AppDbContext db, TimeProvider clock, IOptions<Sc
 
     /// <summary>Orders holding a use of the coupon: Pending, Paid or Refunding.</summary>
     public IQueryable<Order> ActiveUses(Guid couponId) =>
-        db.Orders.Where(o => o.CouponId == couponId && ActiveStatuses.Contains(o.Status));
+        ActiveUses().Where(o => o.CouponId == couponId);
+
+    /// <summary>Orders holding a use of any coupon: the one definition of an active use.</summary>
+    public IQueryable<Order> ActiveUses() =>
+        db.Orders.Where(o => o.CouponId != null && ActiveStatuses.Contains(o.Status));
 
     /// <summary>
     /// Unknown, inactive, expired (the last day is inclusive, in the cinema time zone), already used by this user on

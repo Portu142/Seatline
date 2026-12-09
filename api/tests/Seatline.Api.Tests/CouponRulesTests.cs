@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -190,6 +191,19 @@ public sealed class CouponRulesTests(SeatlineApiFactory factory)
         await UseAsync(coupon, await NewUserAsync(), Guid.NewGuid(), OrderStatus.Pending);
 
         Assert.Equal(CouponRejections.Exhausted, (await CheckAsync(coupon.Code, third, Guid.NewGuid())).Rejection);
+    }
+
+    [Fact]
+    public async Task Lowering_the_limit_to_the_current_uses_exhausts_the_coupon()
+    {
+        var coupon = await AddCouponAsync(maxUses: 5);
+        await UseAsync(coupon, await NewUserAsync(), Guid.NewGuid(), OrderStatus.Paid);
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+
+        var put = await admin.PutAsJsonAsync($"/api/admin/coupons/{coupon.Id}", new CouponRequest(coupon.Code, "Percent", 10, 1, null), Ct);
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, put.StatusCode);
+        Assert.Equal(CouponRejections.Exhausted, (await CheckAsync(coupon.Code, await NewUserAsync(), Guid.NewGuid())).Rejection);
     }
 
     [Fact]
