@@ -57,7 +57,7 @@ public sealed class PriceCalculatorTests
         Assert.Equal(1.00m, quote.Subtotal);
         Assert.Equal(0.50m, quote.Total);
         Assert.Equal(0.50m, quote.Discount);
-        Assert.Equal(0.50m, quote.Seats.Sum(s => s.PaidPrice));
+        Assert.Equal([0.25m, 0.25m], quote.Seats.Select(s => s.PaidPrice));
     }
 
     [Fact]
@@ -70,16 +70,49 @@ public sealed class PriceCalculatorTests
         Assert.All(quote.Seats, s => Assert.Equal(s.ListPrice, s.PaidPrice));
     }
 
-    [Fact]
-    public void Rounding_drift_never_makes_a_seat_negative_and_the_split_stays_exact()
+    [Theory]
+    [InlineData("B1,A10,A9", "B1")]
+    [InlineData("A10,A9,A2", "A10")]
+    [InlineData("a1,B1,B2", "a1")]
+    public void Remainder_lands_on_the_last_seat_by_ordinal_row_then_number(string input, string expectedLast)
     {
-        // Ten cheap seats followed by one in the last position: shares of the first ten round up and
-        // would leave the last seat with a negative remainder without the correction.
-        var seats = Enumerable.Range(1, 10).Select(n => Seat("A", n)).Append(Seat("B", 1)).ToList();
+        // 1.00 each, Amount 1.00: shares round to 0.33 each (0.99), so a 0.01 remainder must go to the last seat.
+        // Input order is shuffled on purpose; ordinal order puts "B" before "a", and A9 before A10.
+        var seats = input.Split(',').Select(code => Seat(code[..1], int.Parse(code[1..]))).ToList();
 
-        foreach (var amount in new[] { 0.50m, 1m, 2.75m, 5.00m, 5.50m })
+        var quote = PriceCalculator.Quote(1.00m, seats, new CouponTerms(CouponKind.Amount, 1.00m));
+
+        Assert.Equal(2.00m, quote.Total);
+        Assert.Equal(input.Split(','), quote.Seats.Select(s => $"{s.Row}{s.Number}"));
+        foreach (var seat in quote.Seats)
         {
-            var quote = PriceCalculator.Quote(0.50m, seats, new CouponTerms(CouponKind.Amount, amount));
+            var code = $"{seat.Row}{seat.Number}";
+            Assert.Equal(code == expectedLast ? 0.66m : 0.67m, seat.PaidPrice);
+        }
+    }
+
+    [Fact]
+    public void Rounding_drift_that_overshoots_the_last_seat_is_moved_to_earlier_seats()
+    {
+        // 4 seats at 0.50, Percent 1: discount 0.02. Each share rounds up to 0.01 (0.04 in all), so the last
+        // seat would get -0.01. The overshoot moves back: A4 and A3 take nothing, A1 and A2 take 0.01.
+        var seats = Enumerable.Range(1, 4).Select(n => Seat("A", n)).ToList();
+
+        var quote = PriceCalculator.Quote(0.50m, seats, new CouponTerms(CouponKind.Percent, 1));
+
+        Assert.Equal(0.02m, quote.Discount);
+        Assert.Equal([0.49m, 0.49m, 0.50m, 0.50m], quote.Seats.Select(s => s.PaidPrice));
+        Assert.Equal(1.98m, quote.Total);
+    }
+
+    [Fact]
+    public void Many_cheap_seats_with_any_amount_coupon_keep_every_paid_price_in_range()
+    {
+        var seats = Enumerable.Range(1, 11).Select(n => Seat("A", n)).ToList();
+
+        for (var cents = 50; cents <= 500; cents += 7)
+        {
+            var quote = PriceCalculator.Quote(0.50m, seats, new CouponTerms(CouponKind.Amount, cents / 100m));
 
             Assert.All(quote.Seats, s => Assert.InRange(s.PaidPrice, 0m, s.ListPrice));
             Assert.Equal(quote.Total, quote.Seats.Sum(s => s.PaidPrice));
