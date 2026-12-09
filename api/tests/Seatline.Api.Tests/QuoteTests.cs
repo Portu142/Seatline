@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Catalog;
@@ -215,6 +216,28 @@ public sealed class QuoteTests(SeatlineApiFactory factory)
 
         Assert.Equal(HttpStatusCode.NotFound, (await QuoteAsync(users[1].Client, hold.HoldId, body)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await QuoteAsync(users[0].Client, Guid.NewGuid(), body)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Checkout_is_rate_limited_per_user_like_the_quote()
+    {
+        // Every rejected coupon is a 409 that says why, so checkout must not allow unlimited guessing.
+        using var host = factory.WithWebHostBuilder(b => b.UseSetting("RateLimiting:HoldRequestsPerMinute", "3"));
+        var screening = await NewScreeningAsync();
+        var user = (await TestUsers.CreateCustomersAsync(factory, 1))[0];
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = user.Client.DefaultRequestHeaders.Authorization;
+        var hold = await HoldOkAsync(client, screening.Id, "D7"); // 1 of 3
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 3; i++)
+        {
+            var response = await client.PostAsJsonAsync(
+                $"/api/holds/{hold.HoldId}/checkout", new CheckoutRequest("en", null, $"GUESS{i}"), Ct);
+            statuses.Add(response.StatusCode);
+        }
+
+        Assert.Equal([HttpStatusCode.Conflict, HttpStatusCode.Conflict, HttpStatusCode.TooManyRequests], statuses);
     }
 
     [Fact]

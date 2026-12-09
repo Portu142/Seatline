@@ -25,9 +25,10 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
     /// seat (a seat left out is General) and a coupon code. The server prices it. Calling it again for the same hold
     /// and selection returns the same order (updating its language while it is Pending); another selection replaces
     /// it. A coupon that cannot be used is a 409 with a <c>reason</c> (one of <see cref="CouponRejections"/>) and
-    /// creates nothing.
+    /// creates nothing. Rate limited per user like the quote, so the reasons cannot be used to guess codes.
     /// </summary>
     [HttpPost("holds/{holdId:guid}/checkout")]
+    [EnableRateLimiting(HoldOptions.RateLimitPolicy)]
     [ProducesResponseType<CheckoutDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
