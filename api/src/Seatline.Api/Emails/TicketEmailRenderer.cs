@@ -35,6 +35,9 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         Func<string, string> HallName,
         string Row,
         string Seat,
+        string Type,
+        string DiscountLabel,
+        Func<decimal, string> Money,
         string QrAlt,
         string Show,
         string Pdf,
@@ -50,6 +53,9 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         HallName: name => name,
         Row: "Row",
         Seat: "Seat",
+        Type: "Type",
+        DiscountLabel: "Discount",
+        Money: amount => $"-€{amount.ToString("0.00", CultureInfo.InvariantCulture)}",
         QrAlt: "QR code of the ticket for",
         Show: "Show the QR code of each seat at the door. Each code can be used once.",
         Pdf: "All your tickets are also in the attached PDF.",
@@ -69,6 +75,9 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         HallName: name => HallPrefix().Replace(name, "Sala"),
         Row: "Fila",
         Seat: "Butaca",
+        Type: "Tipo",
+        DiscountLabel: "Descuento",
+        Money: amount => $"-{amount.ToString("0.00", CultureInfo.InvariantCulture).Replace('.', ',')} €",
         QrAlt: "Código QR de la entrada de",
         Show: "Enseña en la puerta el código QR de cada butaca. Cada código sirve una sola vez.",
         Pdf: "También tienes todas tus entradas en el PDF adjunto.",
@@ -86,15 +95,27 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
 
     /// <summary>
     /// The order's show details worded as the email words them, so the PDF says the same thing: long date, time,
-    /// localized hall name, the order number and the words for "Order", "Row" and "Seat".
+    /// localized hall name, the order number and the words for "Order", "Row", "Seat" and "Type". With a coupon,
+    /// <see cref="ShowLabels.DiscountLabel"/> ("Discount (CODE)") and <see cref="ShowLabels.DiscountAmount"/> (like "-€1.49" or
+    /// "-1,49 €") say what it took off; both are null without one.
     /// </summary>
-    internal sealed record ShowLabels(
-        string Date, string Time, string Hall, string OrderNumber, string Order, string Row, string Seat);
+    public sealed record ShowLabels(
+        string Date,
+        string Time,
+        string Hall,
+        string OrderNumber,
+        string Order,
+        string Row,
+        string Seat,
+        string Type,
+        string? DiscountLabel,
+        string? DiscountAmount);
 
-    internal static ShowLabels Labels(TicketDocument doc)
+    public static ShowLabels Labels(TicketDocument doc)
     {
         // The API runs with invariant globalization, so day and month names come from the copy, not a culture.
         var copy = doc.Language == OrderLanguages.Spanish ? Spanish : English;
+        var hasCoupon = !string.IsNullOrEmpty(doc.CouponCode);
         return new ShowLabels(
             copy.Date(doc.StartsAtLocal, copy.Days, copy.Months),
             doc.StartsAtLocal.ToString("HH:mm", CultureInfo.InvariantCulture),
@@ -102,7 +123,10 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
             OrderNumber(doc.OrderId),
             copy.Order,
             copy.Row,
-            copy.Seat);
+            copy.Seat,
+            copy.Type,
+            hasCoupon ? $"{copy.DiscountLabel} ({doc.CouponCode})" : null,
+            hasCoupon ? copy.Money(doc.Discount) : null);
     }
 
     public RenderedEmail Render(TicketDocument doc)
@@ -159,9 +183,19 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
                 <tr><td style="padding:8px 0;">
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:2px solid {Ink};border-radius:12px;">
                 <tr><td align="center" style="padding:16px 12px 8px;font-size:20px;font-weight:800;text-align:center;"><span style="background:{TicketYellow};padding:2px 8px;border-radius:4px;">{E(seat)}</span></td></tr>
+                <tr><td align="center" style="padding:0 12px 8px;font-size:14px;color:{InkSoft};text-align:center;">{E($"{copy.Type}: {ticket.TicketTypeName}")}</td></tr>
                 <tr><td align="center" style="padding:0 12px 16px;text-align:center;"><img src="{QrPlaceholder(ticket.Id)}" width="160" height="160" alt="{E($"{copy.QrAlt} {seat}")}" style="display:block;margin:0 auto;width:160px;max-width:100%;height:auto;"></td></tr>
                 </table>
                 </td></tr>
+
+                """);
+        }
+
+        var labels = Labels(doc);
+        if (labels.DiscountLabel is not null)
+        {
+            html.Append(CultureInfo.InvariantCulture, $"""
+                <tr><td style="font-size:15px;line-height:1.5;padding-top:8px;">{E($"{labels.DiscountLabel}: {labels.DiscountAmount}")}</td></tr>
 
                 """);
         }
@@ -191,7 +225,13 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
             .AppendLine();
         foreach (var ticket in doc.Tickets)
         {
-            text.AppendLine(CultureInfo.InvariantCulture, $"- {copy.Row} {ticket.Row} · {copy.Seat} {ticket.Number}");
+            text.AppendLine(CultureInfo.InvariantCulture, $"- {copy.Row} {ticket.Row} · {copy.Seat} {ticket.Number} · {copy.Type}: {ticket.TicketTypeName}");
+        }
+
+        var labels = Labels(doc);
+        if (labels.DiscountLabel is not null)
+        {
+            text.AppendLine().AppendLine(CultureInfo.InvariantCulture, $"{labels.DiscountLabel}: {labels.DiscountAmount}");
         }
 
         text.AppendLine()

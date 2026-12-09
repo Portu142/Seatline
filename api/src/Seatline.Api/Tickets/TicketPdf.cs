@@ -8,7 +8,7 @@ namespace Seatline.Api.Tickets;
 
 /// <summary>
 /// Draws an order's tickets as a printable PDF: one A6 page per ticket with the movie, date and time, hall, row and
-/// seat, a large QR code and the order number, in the Seatline identity (paper, ink, ticket yellow). The wording and
+/// seat, its ticket type (and the coupon's discount, if any), a large QR code and the order number, in the Seatline identity (paper, ink, ticket yellow). The wording and
 /// the date format are the email's (<see cref="TicketEmailRenderer.Labels"/>), so both agree. Pure CPU, no I/O.
 /// Uses QuestPDF's bundled default font (Lato): the web's Archivo ships only as woff2, which QuestPDF cannot embed.
 /// </summary>
@@ -60,11 +60,17 @@ public static class TicketPdf
                             body.Item().Text(labels.Hall).FontSize(11);
                             body.Item().PaddingTop(6).Text($"{labels.Row} {ticket.Row} · {labels.Seat} {ticket.Number}")
                                 .FontSize(16).Bold();
+                            body.Item().Text($"{labels.Type}: {ticket.TicketTypeName}").FontSize(11).ClampLines(2);
+                            if (labels.DiscountLabel is not null)
+                            {
+                                body.Item().Text($"{labels.DiscountLabel}: {labels.DiscountAmount}")
+                                    .FontSize(9).FontColor(InkSoft);
+                            }
                         });
 
                         column.Item().PaddingHorizontal(12).LineHorizontal(1).LineColor(InkSoft);
 
-                        column.Item().AlignCenter().PaddingVertical(10).Width(150).Image(qr);
+                        column.Item().AlignCenter().PaddingVertical(10).Width(125).Image(qr);
 
                         column.Item().PaddingHorizontal(12).AlignCenter()
                             .Text(show).FontSize(8).FontColor(InkSoft);

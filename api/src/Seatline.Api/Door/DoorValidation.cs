@@ -85,14 +85,23 @@ public sealed class DoorValidation(
         if (accepted == 1)
         {
             // Committed (the update ran on its own). Row and number never change, so reading them afterwards is safe.
-            var seat = await db.Tickets.AsNoTracking()
+            var admitted = await db.Tickets.AsNoTracking()
                 .Where(t => t.Id == ticketId)
-                .Select(t => new SeatRefDto(t.SeatId, t.Row, t.Number))
+                .Join(db.TicketTypes, t => t.TicketTypeId, tt => tt.Id, (t, tt) => new { t.SeatId, t.Row, t.Number, Type = tt })
                 .SingleAsync(ct);
+            var seat = new SeatRefDto(admitted.SeatId, admitted.Row, admitted.Number);
             logger.LogInformation(
                 "Ticket {TicketId} admitted to screening {ScreeningId} by {StaffUserId}.", ticketId, screeningId, staffUserId);
             await NotifyOccupancyAsync(screeningId);
-            return new TicketVerdictDto(TicketVerdicts.Valid, null, seat, null, null, null);
+            return new TicketVerdictDto(
+                TicketVerdicts.Valid,
+                null,
+                seat,
+                null,
+                null,
+                null,
+                null,
+                new VerdictTicketTypeDto(admitted.Type.NameIn(language.Spanish), admitted.Type.RequiresProof));
         }
 
         var spanish = language.Spanish;

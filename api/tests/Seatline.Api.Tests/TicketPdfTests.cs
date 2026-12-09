@@ -156,13 +156,13 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
             ? string.Join(' ', Enumerable.Repeat("Cinema", 29))[..200]
             : new string('W', 200);
         var tickets = Enumerable.Range(1, 8)
-            .Select(i => new TicketLine(Guid.CreateVersion7(), "C", i, $"SL1.{i}.sig", TicketStatus.Valid))
+            .Select(i => new TicketLine(Guid.CreateVersion7(), "C", i, $"SL1.{i}.sig", TicketStatus.Valid, "General", 8.50m))
             .ToList();
         foreach (var language in new[] { "en", "es" })
         {
             var doc = new TicketDocument(
                 Guid.NewGuid(), language, "a@b.c", title, "Hall 1",
-                new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)), tickets);
+                new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)), tickets, 0m, null);
 
             Assert.Equal(8, PageCount(TicketPdf.Render(doc)));
         }
@@ -172,18 +172,41 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
     public void Render_makes_one_page_per_ticket_in_both_languages()
     {
         var tickets = Enumerable.Range(1, 4)
-            .Select(i => new TicketLine(Guid.CreateVersion7(), "B", i, $"SL1.{i}.sig", TicketStatus.Valid))
+            .Select(i => new TicketLine(Guid.CreateVersion7(), "B", i, $"SL1.{i}.sig", TicketStatus.Valid, "General", 8.50m))
             .ToList();
         foreach (var language in new[] { "en", "es" })
         {
             var doc = new TicketDocument(
                 Guid.NewGuid(), language, "a@b.c", "Ñandú & <Friends>", "Hall 1",
-                new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)), tickets);
+                new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)), tickets, 0m, null);
 
             var bytes = TicketPdf.Render(doc);
 
             Assert.True(IsPdf(bytes));
             Assert.Equal(4, PageCount(bytes));
         }
+    }
+
+    [Theory]
+    [InlineData("en", "Type", "Reduced", "Discount (ESTRENO10)", "-€1.49")]
+    [InlineData("es", "Tipo", "Reducida", "Descuento (ESTRENO10)", "-1,49 €")]
+    public void Pdf_wording_has_the_type_and_the_discount_like_the_email(
+        string language, string type, string typeName, string discountLabel, string discountAmount)
+    {
+        var line = new TicketLine(Guid.CreateVersion7(), "B", 1, "SL1.1.sig", TicketStatus.Valid, typeName, 6.38m);
+        var doc = new TicketDocument(
+            Guid.NewGuid(), language, "a@b.c", "A film", "Hall 1",
+            new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)), [line], 1.49m, "ESTRENO10");
+
+        var labels = Seatline.Api.Emails.TicketEmailRenderer.Labels(doc);
+        var bytes = TicketPdf.Render(doc);
+
+        Assert.Equal(type, labels.Type);
+        Assert.Equal(discountLabel, labels.DiscountLabel);
+        Assert.Equal(discountAmount, labels.DiscountAmount);
+        Assert.True(IsPdf(bytes));
+        Assert.Equal(1, PageCount(bytes));
+        var plain = doc with { Discount = 0m, CouponCode = null };
+        Assert.Null(Seatline.Api.Emails.TicketEmailRenderer.Labels(plain).DiscountLabel);
     }
 }

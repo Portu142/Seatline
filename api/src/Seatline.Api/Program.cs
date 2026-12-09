@@ -121,6 +121,10 @@ services.AddOptions<ScreeningOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
+services.AddOptions<PricingOptions>()
+    .BindConfiguration(PricingOptions.SectionName)
+    .ValidateOnStart();
+
 // --- Payments ---------------------------------------------------------------------------------
 services.AddPayments();
 services.AddScoped<CheckoutService>();

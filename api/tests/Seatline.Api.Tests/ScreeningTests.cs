@@ -32,6 +32,31 @@ public sealed class ScreeningTests(SeatlineApiFactory factory)
         Assert.Equal(8.50m, screening.Price);
     }
 
+    [Theory]
+    [InlineData(2048, 3, 4, 10, 0, true)] // Wednesday at noon in Madrid
+    [InlineData(2048, 3, 5, 10, 0, false)] // Thursday
+    [InlineData(2048, 3, 3, 23, 30, true)] // Tuesday 23:30 UTC is already Wednesday 00:30 in Madrid
+    [InlineData(2048, 3, 4, 23, 30, false)] // Wednesday 23:30 UTC is already Thursday in Madrid
+    public async Task Screening_reads_say_whether_the_day_is_a_spectator_day_in_cinema_time(
+        int year, int month, int day, int hour, int minute, bool expected)
+    {
+        var startsAt = new DateTimeOffset(year, month, day, hour, minute, 0, TimeSpan.Zero);
+        Assert.Equal(DayOfWeek.Wednesday, new DateOnly(2048, 3, 4).DayOfWeek);
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+        var movie = await CatalogApi.CreateMovieAsync(admin);
+        var screening = await CatalogApi.CreateScreeningAsync(admin, movie.Id, startsAt);
+        using var anonymous = factory.CreateClient();
+
+        var detail = (await anonymous.GetFromJsonAsync<ScreeningDetailDto>($"/api/screenings/{screening.Id}", Ct))!;
+        var list = (await anonymous.GetFromJsonAsync<List<ScreeningDto>>(
+            $"/api/screenings?from={Uri.EscapeDataString(startsAt.AddMinutes(-1).ToString("O"))}&to={Uri.EscapeDataString(startsAt.AddMinutes(1).ToString("O"))}",
+            Ct))!;
+
+        Assert.Equal(expected, detail.IsSpectatorDay);
+        Assert.Equal(expected, Assert.Single(list, s => s.Id == screening.Id).IsSpectatorDay);
+        Assert.Equal(8.50m, detail.Price);
+    }
+
     [Fact]
     public async Task Screening_detail_includes_the_film_details()
     {

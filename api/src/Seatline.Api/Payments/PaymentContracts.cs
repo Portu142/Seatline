@@ -18,7 +18,11 @@ public sealed record CheckoutDto(Guid OrderId, string PaymentUrl);
 
 public sealed record OrderScreeningDto(Guid Id, string MovieTitle, DateTimeOffset StartsAt, DateTimeOffset EndsAt);
 
-/// <summary><see cref="Status"/> is the <see cref="OrderStatus"/> name; <see cref="RefundReason"/> one of <see cref="RefundReasons"/>.</summary>
+/// <summary>
+/// <see cref="Status"/> is the <see cref="OrderStatus"/> name; <see cref="RefundReason"/> one of <see cref="RefundReasons"/>.
+/// <see cref="Discount"/> is the coupon's share (with its <see cref="CouponCode"/>); <see cref="Lines"/> list the seats
+/// in seat order, their prices adding up to <see cref="Amount"/>.
+/// </summary>
 public sealed record OrderDto(
     Guid Id,
     string Status,
@@ -26,7 +30,13 @@ public sealed record OrderDto(
     string Currency,
     OrderScreeningDto Screening,
     IReadOnlyList<SeatRefDto> Seats,
-    string? RefundReason);
+    string? RefundReason,
+    decimal Discount = 0,
+    string? CouponCode = null,
+    IReadOnlyList<OrderLineDto>? Lines = null);
+
+/// <summary>One seat of an order: its ticket type (named in the request language) and what it costs after the coupon.</summary>
+public sealed record OrderLineDto(Guid SeatId, string Row, int Number, string TicketTypeName, decimal Price);
 
 /// <summary>The caller's live hold on a screening and, once they pressed Pay, its pending order.</summary>
 public sealed record MyHoldDto(

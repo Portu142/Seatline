@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Seatline.Api.Catalog;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
 using Seatline.Api.Tickets;
@@ -237,5 +238,87 @@ public sealed class TicketEndpointTests(SeatlineApiFactory factory)
         var tickets = await MyTicketsAsync(owner);
         Assert.Equal(2, tickets.Count);
         Assert.All(tickets, t => Assert.Equal("Cancelled", t.Status));
+    }
+
+    [Fact]
+    public async Task Tickets_and_order_show_the_type_in_the_request_language_and_the_paid_price()
+    {
+        var screening = await NewScreeningAsync();
+        using var host = NewHost();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var owner = ClientOf(host, users[0].Client);
+        var coupon = new Coupon
+        {
+            Id = Guid.NewGuid(),
+            Code = "T" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(),
+            Kind = CouponKind.Percent,
+            Value = 10,
+            MaxUses = 10,
+            Active = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        await factory.WithDbAsync(async db =>
+        {
+            db.Coupons.Add(coupon);
+            await db.SaveChangesAsync(Ct);
+        });
+        var holdResponse = await owner.PostAsJsonAsync(
+            $"/api/screenings/{screening.Id}/holds", new CreateHoldRequest([S("B1"), S("B2")]), Ct);
+        var hold = (await holdResponse.Content.ReadFromJsonAsync<HoldDto>(Ct))!;
+        var checkout = await owner.PostAsJsonAsync(
+            $"/api/holds/{hold.HoldId}/checkout",
+            new CheckoutRequest(
+                "en",
+                [new SeatTypeChoice(S("B1"), DefaultTicketTypes.GeneralId), new SeatTypeChoice(S("B2"), DefaultTicketTypes.ReducedId)],
+                coupon.Code),
+            Ct);
+        Assert.Equal(HttpStatusCode.OK, checkout.StatusCode);
+        var orderId = (await checkout.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!.OrderId;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                .HandlePaidAsync(orderId, $"pi_{orderId:N}", Ct);
+        }
+
+        using var spanish = ClientOf(host, users[0].Client);
+        spanish.DefaultRequestHeaders.AcceptLanguage.ParseAdd("es");
+        var stored = await factory.WithDbAsync(
+            db => db.Tickets.AsNoTracking().Where(t => t.OrderId == orderId)
+                .OrderBy(t => t.Row).ThenBy(t => t.Number).ToListAsync(Ct));
+
+        var english = await MyTicketsAsync(owner);
+        var spanishTickets = await MyTicketsAsync(spanish);
+
+        Assert.Equal(["General", "Reduced"], english.OrderBy(t => t.Number).Select(t => t.TicketTypeName));
+        Assert.Equal(["General", "Reducida"], spanishTickets.OrderBy(t => t.Number).Select(t => t.TicketTypeName));
+        Assert.Equal(stored.Select(t => t.PaidPrice), english.OrderBy(t => t.Number).Select(t => t.Price));
+
+        var orderResponse = await spanish.GetAsync($"/api/orders/{orderId}", Ct);
+        Assert.Equal(HttpStatusCode.OK, orderResponse.StatusCode);
+        var order = (await orderResponse.Content.ReadFromJsonAsync<OrderDto>(Ct))!;
+        Assert.Equal(coupon.Code, order.CouponCode);
+        Assert.True(order.Discount > 0);
+        Assert.NotNull(order.Lines);
+        Assert.Equal(["B1", "B2"], order.Lines.Select(l => $"{l.Row}{l.Number}"));
+        Assert.Equal(["General", "Reducida"], order.Lines.Select(l => l.TicketTypeName));
+        Assert.Equal(stored.Select(t => t.PaidPrice), order.Lines.Select(l => l.Price));
+        Assert.Equal(order.Amount, order.Lines.Sum(l => l.Price));
+        Assert.Equal(stored.Select(t => t.SeatId), order.Lines.Select(l => l.SeatId));
+    }
+
+    [Fact]
+    public async Task An_order_without_a_coupon_has_no_discount_and_no_code()
+    {
+        var screening = await NewScreeningAsync();
+        using var host = NewHost();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var owner = ClientOf(host, users[0].Client);
+        var orderId = await BuyAsync(host, owner, screening.Id, "F1");
+
+        var order = (await owner.GetFromJsonAsync<OrderDto>($"/api/orders/{orderId}", Ct))!;
+
+        Assert.Equal(0m, order.Discount);
+        Assert.Null(order.CouponCode);
+        Assert.Equal("General", Assert.Single(order.Lines!).TicketTypeName);
     }
 }

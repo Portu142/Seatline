@@ -44,6 +44,8 @@ public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImag
                     x.Ticket.Status,
                     x.Ticket.Row,
                     x.Ticket.Number,
+                    x.Ticket.TicketTypeId,
+                    x.Ticket.PaidPrice,
                     ScreeningId = x.Screening.Id,
                     Title = spanish ? x.Screening.Movie.TitleEs ?? x.Screening.Movie.Title : x.Screening.Movie.Title,
                     x.Screening.StartsAt,
@@ -52,6 +54,7 @@ public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImag
                 })
             .ToListAsync(ct);
 
+        var typeNames = await db.TicketTypes.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.NameIn(spanish), ct);
         var upcoming = rows.Where(r => r.EndsAt > now)
             .OrderBy(r => r.StartsAt).ThenBy(r => r.OrderId).ThenBy(r => r.Row, StringComparer.Ordinal).ThenBy(r => r.Number);
         var past = rows.Where(r => r.EndsAt <= now)
@@ -64,7 +67,9 @@ public sealed class TicketsController(AppDbContext db, TicketCodes codes, QrImag
                 r.Status.ToString(),
                 r.Row,
                 r.Number,
-                new TicketScreeningDto(r.ScreeningId, r.Title, r.StartsAt, r.EndsAt, r.HallName)))
+                new TicketScreeningDto(r.ScreeningId, r.Title, r.StartsAt, r.EndsAt, r.HallName),
+                typeNames.GetValueOrDefault(r.TicketTypeId, ""),
+                r.PaidPrice))
             .ToArray();
     }
 

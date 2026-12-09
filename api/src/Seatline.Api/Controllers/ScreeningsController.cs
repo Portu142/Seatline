@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Pricing;
 
 namespace Seatline.Api.Controllers;
 
@@ -10,8 +12,15 @@ namespace Seatline.Api.Controllers;
 [ApiController]
 [AllowAnonymous]
 [Route("api/screenings")]
-public sealed class ScreeningsController(AppDbContext db, TimeProvider clock) : ControllerBase
+public sealed class ScreeningsController(
+    AppDbContext db,
+    TimeProvider clock,
+    IOptions<ScreeningOptions> screeningOptions,
+    IOptions<PricingOptions> pricingOptions) : ControllerBase
 {
+    private bool IsSpectatorDay(DateTimeOffset startsAt) =>
+        pricingOptions.Value.IsSpectatorDay(startsAt, TimeZoneInfo.FindSystemTimeZoneById(screeningOptions.Value.TimeZone));
+
     /// <summary>Scheduled screenings starting in [from, to). Defaults to now through the next 7 days.</summary>
     [HttpGet]
     [ProducesResponseType<ScreeningDto[]>(StatusCodes.Status200OK)]
@@ -21,12 +30,13 @@ public sealed class ScreeningsController(AppDbContext db, TimeProvider clock) : 
         var start = (from ?? clock.GetUtcNow()).ToUniversalTime();
         var end = (to ?? start.AddDays(7)).ToUniversalTime();
         var spanish = RequestLanguage.IsSpanish(Request);
-        return await db.Screenings.AsNoTracking()
+        var screenings = await db.Screenings.AsNoTracking()
             .Where(s => s.Status == ScreeningStatus.Scheduled && s.StartsAt >= start && s.StartsAt < end)
             .OrderBy(s => s.StartsAt)
             .Select(s => new ScreeningDto(
                 s.Id, s.MovieId, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
             .ToListAsync(ct);
+        return screenings.ConvertAll(s => s with { IsSpectatorDay = IsSpectatorDay(s.StartsAt) });
     }
 
     [HttpGet("{id:guid}")]
@@ -46,6 +56,6 @@ public sealed class ScreeningsController(AppDbContext db, TimeProvider clock) : 
             .FirstOrDefaultAsync(ct);
         return screening is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.")
-            : screening;
+            : screening with { IsSpectatorDay = IsSpectatorDay(screening.StartsAt) };
     }
 }

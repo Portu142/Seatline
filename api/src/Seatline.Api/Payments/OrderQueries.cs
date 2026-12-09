@@ -22,8 +22,10 @@ public static class OrderQueries
                 o.Amount,
                 o.RefundReason,
                 o.ScreeningId,
+                o.Discount,
+                CouponCode = db.Coupons.Where(c => c.Id == o.CouponId).Select(c => c.Code).FirstOrDefault(),
                 Seats = o.Seats.OrderBy(s => s.Row).ThenBy(s => s.Number)
-                    .Select(s => new SeatRefDto(s.SeatId, s.Row, s.Number)).ToList(),
+                    .Select(s => new { s.SeatId, s.Row, s.Number, s.TicketTypeId, s.PaidPrice }).ToList(),
             })
             .FirstOrDefaultAsync(ct);
         if (order is null)
@@ -37,7 +39,22 @@ public static class OrderQueries
                 s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.EndsAt))
             .SingleAsync(ct);
 
+        var typeIds = order.Seats.Select(s => s.TicketTypeId).Distinct().ToList();
+        var names = await db.TicketTypes.AsNoTracking()
+            .Where(t => typeIds.Contains(t.Id))
+            .ToDictionaryAsync(t => t.Id, t => t.NameIn(spanish), ct);
+
         return new OrderDto(
-            order.Id, order.Status.ToString(), order.Amount, "EUR", screening, order.Seats, order.RefundReason);
+            order.Id,
+            order.Status.ToString(),
+            order.Amount,
+            "EUR",
+            screening,
+            [.. order.Seats.Select(s => new SeatRefDto(s.SeatId, s.Row, s.Number))],
+            order.RefundReason,
+            order.Discount,
+            order.CouponCode,
+            [.. order.Seats.Select(s => new OrderLineDto(
+                s.SeatId, s.Row, s.Number, names.GetValueOrDefault(s.TicketTypeId, ""), s.PaidPrice))]);
     }
 }

@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Sales;
 using Seatline.Api.Tests.Infrastructure;
@@ -190,5 +191,68 @@ public sealed class SalesTests(SeatlineApiFactory factory)
 
         using var anonymous = factory.CreateClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/admin/sales", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Revenue_is_the_sum_of_paid_prices()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAtAsync(new DateTimeOffset(2046, 11, 10, 10, 0, 0, TimeSpan.Zero));
+        var coupon = new Coupon
+        {
+            Id = Guid.NewGuid(),
+            Code = "S" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(),
+            Kind = CouponKind.Percent,
+            Value = 10,
+            MaxUses = 10,
+            Active = true,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        await factory.WithDbAsync(async db =>
+        {
+            db.Coupons.Add(coupon);
+            await db.SaveChangesAsync(Ct);
+        });
+        // A General seat with a 10 % coupon (8.50 -> 7.65) and a Reduced seat without one (8.50 less 25 % -> 6.38).
+        var withCoupon = await BuyTypedAsync(host, screening.Id, coupon.Code, ("A1", DefaultTicketTypes.GeneralId));
+        var reduced = await BuyTypedAsync(host, screening.Id, null, ("A2", DefaultTicketTypes.ReducedId));
+        var paid = await factory.WithDbAsync(db => db.Tickets.AsNoTracking()
+            .Where(t => t.ScreeningId == screening.Id).SumAsync(t => t.PaidPrice, Ct));
+
+        var day = await SalesAsync("2046-11-10");
+
+        var row = Assert.Single(day.Screenings);
+        Assert.NotEqual(withCoupon, reduced);
+        Assert.Equal(2, row.TicketsSold);
+        Assert.Equal(14.03m, paid);
+        Assert.Equal(paid, row.Revenue);
+        Assert.Equal(paid, day.Revenue);
+    }
+
+    private async Task<Guid> BuyTypedAsync(
+        WebApplicationFactory<Program> host, Guid screeningId, string? coupon, params (string Seat, Guid Type)[] seats)
+    {
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = users[0].Client.DefaultRequestHeaders.Authorization;
+        users[0].Client.Dispose();
+
+        var holdResponse = await client.PostAsJsonAsync(
+            $"/api/screenings/{screeningId}/holds", new CreateHoldRequest([.. seats.Select(s => S(s.Seat))]), Ct);
+        Assert.Equal(HttpStatusCode.Created, holdResponse.StatusCode);
+        var hold = (await holdResponse.Content.ReadFromJsonAsync<HoldDto>(Ct))!;
+        var checkoutResponse = await client.PostAsJsonAsync(
+            $"/api/holds/{hold.HoldId}/checkout",
+            new CheckoutRequest("en", [.. seats.Select(s => new SeatTypeChoice(S(s.Seat), s.Type))], coupon),
+            Ct);
+        Assert.Equal(HttpStatusCode.OK, checkoutResponse.StatusCode);
+        var orderId = (await checkoutResponse.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!.OrderId;
+
+        await using var scope = host.Services.CreateAsyncScope();
+        Assert.Equal(
+            OrderStatus.Paid,
+            await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                .HandlePaidAsync(orderId, $"pi_{orderId:N}", Ct));
+        return orderId;
     }
 }

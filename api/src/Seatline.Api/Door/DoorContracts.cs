@@ -11,7 +11,8 @@ public sealed record ValidateTicketRequest([Required] Guid? ScreeningId, [Requir
 /// <see cref="TicketVerdicts.NotValid"/>) one of <see cref="NotValidReasons"/>. <see cref="UsedAt"/> and
 /// <see cref="UsedBy"/> (staff display name) come with <see cref="TicketVerdicts.AlreadyUsed"/>;
 /// <see cref="OtherScreening"/> with <see cref="NotValidReasons.OtherScreening"/>; <see cref="OpensAt"/> (when the door
-/// starts admitting this screening) with <see cref="NotValidReasons.NotOpenYet"/>.
+/// starts admitting this screening) with <see cref="NotValidReasons.NotOpenYet"/>. <see cref="TicketType"/> comes only
+/// with <see cref="TicketVerdicts.Valid"/>.
 /// </summary>
 public sealed record TicketVerdictDto(
     string Result,
@@ -20,7 +21,11 @@ public sealed record TicketVerdictDto(
     DateTimeOffset? UsedAt,
     string? UsedBy,
     OtherScreeningDto? OtherScreening,
-    DateTimeOffset? OpensAt = null);
+    DateTimeOffset? OpensAt = null,
+    VerdictTicketTypeDto? TicketType = null);
+
+/// <summary>The ticket type of an admitted ticket (named in the request language); the door checks proof when <see cref="RequiresProof"/>.</summary>
+public sealed record VerdictTicketTypeDto(string Name, bool RequiresProof);
 
 public sealed record OtherScreeningDto(string MovieTitle, DateTimeOffset StartsAt);
 

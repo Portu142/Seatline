@@ -111,7 +111,28 @@ public sealed partial class TicketEmailTests(SeatlineApiFactory factory)
             title,
             "Hall 1",
             new DateTimeOffset(2030, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)),
-            [.. ticketIds.Select((id, i) => new TicketLine(id, "E", 10 + i, $"SL1.{id:N}.sig", TicketStatus.Valid))]);
+            [.. ticketIds.Select((id, i) => new TicketLine(id, "E", 10 + i, $"SL1.{id:N}.sig", TicketStatus.Valid, "General", 8.50m))],
+            0m,
+            null);
+
+    private static TicketDocument DocumentWithCoupon(string language)
+    {
+        var ids = new[] { Guid.CreateVersion7(), Guid.CreateVersion7() };
+        var reduced = language == "es" ? "Reducida" : "Reduced";
+        return new TicketDocument(
+            Guid.CreateVersion7(),
+            language,
+            "someone@test.seatline.dev",
+            "A film",
+            "Hall 1",
+            new DateTimeOffset(2030, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)),
+            [
+                new TicketLine(ids[0], "E", 10, $"SL1.{ids[0]:N}.sig", TicketStatus.Valid, "General", 8.50m),
+                new TicketLine(ids[1], "E", 11, $"SL1.{ids[1]:N}.sig", TicketStatus.Valid, reduced, 6.38m),
+            ],
+            1.49m,
+            "ESTRENO10");
+    }
 
     [GeneratedRegex(@"\{\{qr:([0-9a-f]{32})\}\}")]
     private static partial Regex QrPlaceholderPattern();
@@ -432,8 +453,10 @@ public sealed partial class TicketEmailTests(SeatlineApiFactory factory)
         Assert.Equal(screening.StartsAt, doc.StartsAtLocal);
         var codes = host.Services.GetRequiredService<TicketCodes>();
         Assert.Equal(
-            tickets.Select(t => new TicketLine(t.Id, t.Row, t.Number, codes.Create(t.Id), TicketStatus.Valid)),
+            tickets.Select(t => new TicketLine(t.Id, t.Row, t.Number, codes.Create(t.Id), TicketStatus.Valid, "General", t.PaidPrice)),
             doc.Tickets);
+        Assert.Equal(0m, doc.Discount);
+        Assert.Null(doc.CouponCode);
 
         Assert.Null(await scope.ServiceProvider.GetRequiredService<TicketDocuments>()
             .LoadAsync(Guid.CreateVersion7(), Ct));
@@ -460,5 +483,48 @@ public sealed partial class TicketEmailTests(SeatlineApiFactory factory)
     private sealed class ThrowingRenderer : ITicketEmailRenderer
     {
         public RenderedEmail Render(TicketDocument doc) => throw new InvalidOperationException("template exploded");
+    }
+
+    [Fact]
+    public void Email_names_the_type_of_each_ticket_and_the_discount_in_english()
+    {
+        var email = new TicketEmailRenderer().Render(DocumentWithCoupon("en"));
+
+        foreach (var body in new[] { email.HtmlBody, email.TextBody })
+        {
+            Assert.Contains("Type: General", body, StringComparison.Ordinal);
+            Assert.Contains("Type: Reduced", body, StringComparison.Ordinal);
+            Assert.Contains("Discount (ESTRENO10)", body, StringComparison.Ordinal);
+            Assert.Contains("-€1.49", body, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Email_names_the_type_of_each_ticket_and_the_discount_in_spanish()
+    {
+        var email = new TicketEmailRenderer().Render(DocumentWithCoupon("es"));
+
+        foreach (var body in new[] { email.HtmlBody, email.TextBody })
+        {
+            Assert.Contains("Tipo: General", body, StringComparison.Ordinal);
+            Assert.Contains("Tipo: Reducida", body, StringComparison.Ordinal);
+            Assert.Contains("Descuento (ESTRENO10)", body, StringComparison.Ordinal);
+            Assert.Contains("-1,49 €", body, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Email_without_a_coupon_has_no_discount_line_and_escapes_the_type_name()
+    {
+        var doc = Document("en", "A film", Guid.CreateVersion7()) with
+        {
+            Tickets = [new TicketLine(Guid.CreateVersion7(), "E", 10, "SL1.x.sig", TicketStatus.Valid, "<b>Kids</b>", 4m)],
+        };
+
+        var email = new TicketEmailRenderer().Render(doc);
+
+        Assert.DoesNotContain("Discount", email.HtmlBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("Discount", email.TextBody, StringComparison.Ordinal);
+        Assert.Contains("Type: &lt;b&gt;Kids&lt;/b&gt;", email.HtmlBody, StringComparison.Ordinal);
     }
 }

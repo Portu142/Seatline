@@ -35,7 +35,8 @@ public sealed record ScreeningDto(
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,
     decimal Price,
-    string Status);
+    string Status,
+    bool IsSpectatorDay = false);
 
 /// <summary>One screening with its film's details, for the screening page.</summary>
 public sealed record ScreeningDetailDto(
@@ -50,7 +51,8 @@ public sealed record ScreeningDetailDto(
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,
     decimal Price,
-    string Status);
+    string Status,
+    bool IsSpectatorDay = false);
 
 public sealed record AdminScreeningDto(
     Guid Id,
