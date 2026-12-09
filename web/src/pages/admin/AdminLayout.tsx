@@ -23,6 +23,12 @@ export function AdminLayout() {
         <NavLink to="/admin/sales" className={tabClass}>
           {t.admin.sales}
         </NavLink>
+        <NavLink to="/admin/tariffs" className={tabClass}>
+          {t.admin.tariffs}
+        </NavLink>
+        <NavLink to="/admin/coupons" className={tabClass}>
+          {t.admin.coupons}
+        </NavLink>
       </nav>
       <div className="mt-6 sm:mt-10">
         <Outlet />

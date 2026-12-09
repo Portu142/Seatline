@@ -14,6 +14,11 @@ const KNOWN_TITLES: Record<string, string> = {
   'Account locked': t.errors.locked,
   'Ticket type not available.': t.errors.ticketTypeUnavailable,
   'Seat not in hold.': t.errors.seatNotInHold,
+  'Ticket type not found.': t.errors.ticketTypeNotFound,
+  'Coupon not found.': t.errors.couponNotFound,
+  'Default ticket type is fixed.': t.errors.defaultTypeFixed,
+  'Coupon code already exists.': t.errors.couponCodeExists,
+  'Coupon terms are locked.': t.errors.couponTermsLocked,
 }
 
 /** A rejected request the person can act on (validation, conflict, bad credentials). */
