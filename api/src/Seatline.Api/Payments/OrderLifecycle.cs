@@ -37,6 +37,49 @@ public sealed class OrderLifecycle(
     public async Task ExpirePendingForHoldAsync(Guid holdId, CancellationToken ct) =>
         await ExpireAllAsync(PendingOrders().Where(o => o.HoldId == holdId), ct);
 
+    /// <summary>
+    /// Closes one pending order that checkout is replacing (its customer changed the selection): Expired first, under
+    /// the order row lock in a transaction of its own (<see cref="PaymentEventHandler.HandleExpiredAsync"/>), which
+    /// releases its coupon use; then, after that commit, its payment page is expired. A payment that still lands on
+    /// that page follows the late-payment rules (sold if it wins the hold, otherwise refunded as a duplicate).
+    /// </summary>
+    /// <remarks>
+    /// Unlike the sweeps, the order is closed before its page: checkout must be able to rely on the order no longer
+    /// being Pending once this returns. Call it with no lock held (checkout calls it before its locked transaction).
+    /// A failure to close the order propagates (checkout fails and nothing new is created); a failure to expire the
+    /// page is only logged.
+    /// </remarks>
+    public async Task ExpirePendingOrderAsync(Guid orderId, CancellationToken ct)
+    {
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>().HandleExpiredAsync(orderId, ct);
+        }
+
+        var order = await db.Orders.AsNoTracking()
+            .Where(o => o.Id == orderId)
+            .Select(o => new { o.Status, o.ProviderSessionId })
+            .FirstOrDefaultAsync(ct);
+        if (order is not { Status: OrderStatus.Expired, ProviderSessionId: { } sessionId })
+        {
+            // No page yet (the checkout creating it closes it itself), or the order was decided Paid meanwhile.
+            return;
+        }
+
+        try
+        {
+            if (await gateway.ExpireAsync(sessionId, ct) == ExpireOutcome.AlreadyCompleted)
+            {
+                logger.LogInformation(
+                    "Payment page of replaced order {OrderId} already completed; its Paid event decides it.", orderId);
+            }
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(e, "Expiring the payment page of replaced order {OrderId} failed.", orderId);
+        }
+    }
+
     /// <summary>Closes every pending order of a screening that was just cancelled.</summary>
     public async Task ExpirePendingForScreeningAsync(Guid screeningId, CancellationToken ct) =>
         await ExpireAllAsync(PendingOrders().Where(o => o.ScreeningId == screeningId), ct);

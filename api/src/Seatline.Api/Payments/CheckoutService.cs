@@ -22,6 +22,15 @@ public abstract record CheckoutResult
 
     /// <summary>The screening no longer sells seats (cancelled or already started).</summary>
     public sealed record Closed(string Detail) : CheckoutResult;
+
+    /// <summary>A seat of the request is not in the hold, or is listed twice.</summary>
+    public sealed record SeatNotInHold : CheckoutResult;
+
+    /// <summary>A chosen ticket type does not exist or is not active.</summary>
+    public sealed record TypeUnavailable : CheckoutResult;
+
+    /// <summary>The coupon cannot be used; <see cref="Reason"/> is one of <see cref="CouponRejections"/>. Nothing was created.</summary>
+    public sealed record CouponRejected(string Reason) : CheckoutResult;
 }
 
 /// <summary>Outcome of <see cref="CheckoutService.PriceAsync"/>.</summary>
@@ -56,27 +65,86 @@ public sealed class PaymentUnavailableException(Exception inner)
     : Exception("The payment provider is not available.", inner);
 
 /// <summary>Turns a live hold into an order with a payment page, and reads the caller's hold back.</summary>
+/// <remarks>
+/// Lock order of a checkout (the transaction that creates or picks the order):
+///   1. the hold-owner advisory lock of (user, screening), the one every hold change takes;
+///   2. with a coupon, the coupon's advisory lock (<see cref="AdvisoryLocks.Coupon"/>), so its uses are counted and
+///      set aside one checkout at a time.
+/// No order row is locked inside it (plain reads and the insert of a new row only): the Paid decision holds an order
+/// row and then waits for the owner lock (<see cref="PaymentEventHandler"/>), so a pending order that must be closed
+/// is closed before the transaction (<see cref="OrderLifecycle.ExpirePendingOrderAsync"/>), and the language of a
+/// reused order is changed after it. The coupon lock is only ever taken here, after the owner lock, so it adds no cycle.
+/// </remarks>
 public sealed class CheckoutService(
     AppDbContext db,
     IPaymentGateway gateway,
     TimeProvider clock,
     IOptions<ScreeningOptions> screeningOptions,
     CouponRules couponRules,
+    OrderLifecycle orderLifecycle,
     ILogger<CheckoutService> logger)
 {
-    /// <param name="language">The purchase language as sent; normalized to "en" or "es" (<see cref="OrderLanguages"/>).</param>
-    public async Task<CheckoutResult> StartAsync(Guid holdId, Guid userId, string? language, CancellationToken ct)
+    /// <summary>How many times checkout starts over when another checkout of the same hold changed its order meanwhile.</summary>
+    private const int MaxAttempts = 3;
+
+    /// <summary>
+    /// Prices the hold for the request (the same pricing as <see cref="PriceAsync"/>), then reuses the hold's pending
+    /// order if it has the same seats, types, coupon and amount, or replaces it with a new order, and returns where to
+    /// pay. The language of a reused order is updated while it is Pending.
+    /// </summary>
+    public async Task<CheckoutResult> StartAsync(Guid holdId, Guid userId, CheckoutRequest request, CancellationToken ct)
     {
-        var orderLanguage = OrderLanguages.Normalize(language);
+        var orderLanguage = OrderLanguages.Normalize(request.Language);
+        var pricing = new PricingRequest(request.Seats, request.CouponCode);
 
         // Which screening is this hold on? (Needed for the owner lock; everything is re-checked under it.)
-        var screeningId = await db.SeatReservations.AsNoTracking()
-            .Where(r => r.HoldId == holdId && r.UserId == userId)
-            .Select(r => (Guid?)r.ScreeningId)
-            .FirstOrDefaultAsync(ct);
+        var screeningId = await FindScreeningAsync(holdId, userId, ct);
         if (screeningId is null)
         {
             return new CheckoutResult.NotFound();
+        }
+
+        for (var attempt = 1; ; attempt++)
+        {
+            var opened = await OpenOrderAsync(holdId, userId, screeningId.Value, pricing, orderLanguage, ct);
+            if (opened is not null)
+            {
+                return opened.Result ?? await CreatePaymentPageAsync(opened.Order!, opened.Description, ct);
+            }
+
+            if (attempt == MaxAttempts)
+            {
+                logger.LogWarning(
+                    "Checkout of hold {HoldId} kept finding another open order of the hold; giving up.", holdId);
+                throw new PaymentUnavailableException(
+                    new InvalidOperationException("Another order of this hold is still open."));
+            }
+        }
+    }
+
+    /// <summary>
+    /// One attempt: prices, closes a pending order that no longer matches, then picks or creates the order under the
+    /// locks. Returns either a final result or the order to create a payment page for; null means start over (another
+    /// checkout of the same hold left a different pending order in between).
+    /// </summary>
+    private async Task<OpenedOrder?> OpenOrderAsync(
+        Guid holdId, Guid userId, Guid screeningId, PricingRequest pricing, string orderLanguage, CancellationToken ct)
+    {
+        // Priced first, without locks: a refused request (bad seat, type or coupon) changes nothing, and the price
+        // decides whether the pending order can be reused.
+        var unlocked = await PriceHoldAsync(holdId, userId, screeningId, pricing, ct);
+        if (Refusal(unlocked) is { } refused)
+        {
+            return new OpenedOrder(refused, null, "");
+        }
+
+        var priced = (PricingResult.Priced)unlocked;
+
+        // A pending order for another selection is closed in its own step, before the locked transaction: it takes the
+        // order row lock, which may not be taken while the owner lock is held. Its coupon use is released with it.
+        foreach (var stale in (await PendingOrdersAsync(holdId, userId, ct)).Where(o => !Matches(o, priced)))
+        {
+            await orderLifecycle.ExpirePendingOrderAsync(stale.Id, ct);
         }
 
         Order order;
@@ -87,67 +155,59 @@ public sealed class CheckoutService(
             // The same per-(user, screening) lock the hold changes take, so a double click cannot create two orders
             // and a release or replacement of the hold cannot slip in between the check and the insert.
             // No reservation row is changed here, so no seat locks are needed. No network call happens while locked.
-            await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(userId, screeningId.Value), ct);
-            var now = clock.GetUtcNow();
-
-            var seats = await LoadHeldSeatsAsync(holdId, userId, now, ct);
-            if (seats.Count == 0)
+            await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(userId, screeningId), ct);
+            if (priced.Coupon is { } coupon)
             {
-                return new CheckoutResult.NotFound();
+                // Uses are counted and set aside one checkout at a time: the count below sees every committed order.
+                await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.Coupon(coupon.Id), ct);
             }
 
-            var screening = await LoadScreeningAsync(screeningId.Value, ct);
-            if (ClosedReason(screening.Status, screening.StartsAt, now) is { } closed)
+            // Priced again under the locks, by the same function: this is the price charged, and the coupon check here
+            // is the one that counts (uses are stable while the coupon lock is held).
+            var locked = await PriceHoldAsync(holdId, userId, screeningId, pricing, ct);
+            if (Refusal(locked) is { } refusal)
             {
-                return new CheckoutResult.Closed(closed);
+                return new OpenedOrder(refusal, null, "");
             }
 
-            description = Describe(screening.MovieTitle, screening.StartsAt, seats.Count);
+            var current = (PricingResult.Priced)locked;
+            if (current.Coupon?.Id != priced.Coupon?.Id)
+            {
+                return null; // the code now names another coupon, whose lock is not held: start over
+            }
 
-            var pending = await db.Orders
-                .Where(o => o.HoldId == holdId && o.UserId == userId && o.Status == OrderStatus.Pending)
-                .OrderByDescending(o => o.CreatedAt)
-                .FirstOrDefaultAsync(ct);
+            var pending = await PendingOrdersAsync(holdId, userId, ct);
+            if (pending.Any(o => !Matches(o, current)))
+            {
+                // Another checkout of this hold committed a different order in between. It cannot be closed here
+                // (order row lock under the owner lock), so start over: the next attempt closes it first.
+                return null;
+            }
+
+            var screening = await LoadScreeningAsync(screeningId, ct);
+            description = Describe(screening.MovieTitle, screening.StartsAt, current.Breakdown.Seats.Count);
+
+            var reusable = pending.FirstOrDefault();
             // The latest request decides the language while the order is Pending; it is final once Paid. It is changed
             // only after this transaction has committed: the guarded UPDATE row-locks the order, and no order row lock
             // may be taken while the owner lock is held (the Paid decision holds the order row and then waits for this
-            // lock, see PaymentEventHandler). (The tracked copy is left as read; nothing below saves it.)
-            if (pending is not null && pending.Language != orderLanguage)
+            // lock, see PaymentEventHandler).
+            if (reusable is not null && reusable.Language != orderLanguage)
             {
-                languageChange = pending.Id;
+                languageChange = reusable.Id;
             }
 
-            if (pending?.PaymentUrl is { } url)
+            if (reusable?.PaymentUrl is { } url)
             {
                 await transaction.CommitAsync(ct);
                 await SetPendingLanguageAsync(languageChange, orderLanguage, ct);
-                return new CheckoutResult.Started(pending.Id, url);
+                return new OpenedOrder(new CheckoutResult.Started(reusable.Id, url), null, description);
             }
 
             // Either no order yet, or one whose payment page was never stored (a request still in flight or a crash).
             // Reusing it is safe: the gateway call is idempotent per order.
-            order = pending ?? new Order
-            {
-                Id = Guid.CreateVersion7(now),
-                UserId = userId,
-                ScreeningId = screeningId.Value,
-                HoldId = holdId,
-                Amount = seats.Count * screening.Price,
-                Status = OrderStatus.Pending,
-                Provider = gateway.Provider,
-                Language = orderLanguage,
-                CreatedAt = now,
-                Seats = [.. seats.Select(s => new OrderSeat
-                {
-                    SeatId = s.SeatId,
-                    Row = s.Row,
-                    Number = s.Number,
-                    TicketTypeId = DefaultTicketTypes.GeneralId,
-                    ListPrice = screening.Price,
-                    PaidPrice = screening.Price,
-                })],
-            };
-            if (pending is null)
+            order = reusable ?? NewOrder(holdId, userId, screeningId, current, orderLanguage);
+            if (reusable is null)
             {
                 db.Orders.Add(order);
                 await db.SaveChangesAsync(ct);
@@ -157,7 +217,40 @@ public sealed class CheckoutService(
         }
 
         await SetPendingLanguageAsync(languageChange, orderLanguage, ct);
+        return new OpenedOrder(null, order, description);
+    }
 
+    private Order NewOrder(Guid holdId, Guid userId, Guid screeningId, PricingResult.Priced priced, string language)
+    {
+        var now = clock.GetUtcNow();
+        return new Order
+        {
+            Id = Guid.CreateVersion7(now),
+            UserId = userId,
+            ScreeningId = screeningId,
+            HoldId = holdId,
+            Amount = priced.Breakdown.Total,
+            CouponId = priced.Coupon?.Id,
+            Discount = priced.Breakdown.Discount,
+            Status = OrderStatus.Pending,
+            Provider = gateway.Provider,
+            Language = language,
+            CreatedAt = now,
+            Seats = [.. priced.Breakdown.Seats.Select(s => new OrderSeat
+            {
+                SeatId = s.SeatId,
+                Row = s.Row,
+                Number = s.Number,
+                TicketTypeId = s.TicketTypeId,
+                ListPrice = s.ListPrice,
+                PaidPrice = s.PaidPrice,
+            })],
+        };
+    }
+
+    /// <summary>Creates the payment page of an order committed as Pending and stores it, guarded on Pending.</summary>
+    private async Task<CheckoutResult> CreatePaymentPageAsync(Order order, string description, CancellationToken ct)
+    {
         PaymentPage page;
         try
         {
@@ -180,8 +273,8 @@ public sealed class CheckoutService(
             return new CheckoutResult.Started(order.Id, page.Url);
         }
 
-        // The order vanished or left Pending while the gateway worked (a concurrent request discarded it, or it was
-        // closed). A page for it must not reach the customer: money paid there would have no order.
+        // The order vanished or left Pending while the gateway worked (a concurrent request discarded or replaced it,
+        // or it was closed). A page for it must not reach the customer: money paid there would have no order.
         var current = await db.Orders.AsNoTracking()
             .Where(o => o.Id == order.Id)
             .Select(o => new { o.Status, o.PaymentUrl })
@@ -211,15 +304,19 @@ public sealed class CheckoutService(
     /// </summary>
     public async Task<PricingResult> PriceAsync(Guid holdId, Guid userId, PricingRequest request, CancellationToken ct)
     {
-        var screeningId = await db.SeatReservations.AsNoTracking()
-            .Where(r => r.HoldId == holdId && r.UserId == userId)
-            .Select(r => (Guid?)r.ScreeningId)
-            .FirstOrDefaultAsync(ct);
-        if (screeningId is null)
-        {
-            return new PricingResult.NotFound();
-        }
+        var screeningId = await FindScreeningAsync(holdId, userId, ct);
+        return screeningId is null
+            ? new PricingResult.NotFound()
+            : await PriceHoldAsync(holdId, userId, screeningId.Value, request, ct);
+    }
 
+    /// <summary>
+    /// The one pricing step of the quote and the checkout: hold, screening, seat and type checks, the coupon check, then
+    /// <see cref="PriceCalculator.Quote"/>. Only reads, so it may run inside the checkout's locked transaction.
+    /// </summary>
+    private async Task<PricingResult> PriceHoldAsync(
+        Guid holdId, Guid userId, Guid screeningId, PricingRequest request, CancellationToken ct)
+    {
         var now = clock.GetUtcNow();
         var seats = await LoadHeldSeatsAsync(holdId, userId, now, ct);
         if (seats.Count == 0)
@@ -227,7 +324,7 @@ public sealed class CheckoutService(
             return new PricingResult.NotFound();
         }
 
-        var screening = await LoadScreeningAsync(screeningId.Value, ct);
+        var screening = await LoadScreeningAsync(screeningId, ct);
         if (ClosedReason(screening.Status, screening.StartsAt, now) is { } closed)
         {
             return new PricingResult.Closed(closed);
@@ -270,6 +367,42 @@ public sealed class CheckoutService(
         return new PricingResult.Priced(breakdown, coupon, rejection, types);
     }
 
+    /// <summary>The checkout outcome of a pricing that cannot become an order, or null when it can.</summary>
+    private static CheckoutResult? Refusal(PricingResult result) => result switch
+    {
+        PricingResult.Priced { CouponRejection: { } reason } => new CheckoutResult.CouponRejected(reason),
+        PricingResult.Priced => null,
+        PricingResult.NotFound => new CheckoutResult.NotFound(),
+        PricingResult.Closed closed => new CheckoutResult.Closed(closed.Detail),
+        PricingResult.SeatNotInHold => new CheckoutResult.SeatNotInHold(),
+        PricingResult.TypeUnavailable => new CheckoutResult.TypeUnavailable(),
+        _ => throw new InvalidOperationException($"Unexpected pricing result {result.GetType().Name}."),
+    };
+
+    /// <summary>
+    /// True when a pending order is what the pricing would create: the same seats with the same types, the same coupon
+    /// and the same amount. Anything else (a type, the coupon, or a tariff changed since) means a new order.
+    /// </summary>
+    private static bool Matches(Order order, PricingResult.Priced priced) =>
+        order.CouponId == priced.Coupon?.Id
+        && order.Amount == priced.Breakdown.Total
+        && order.Seats.Count == priced.Breakdown.Seats.Count
+        && priced.Breakdown.Seats.All(p => order.Seats.Any(s => s.SeatId == p.SeatId && s.TicketTypeId == p.TicketTypeId));
+
+    /// <summary>The hold's Pending orders with their seats, latest first. Plain reads: no row is locked.</summary>
+    private Task<List<Order>> PendingOrdersAsync(Guid holdId, Guid userId, CancellationToken ct) =>
+        db.Orders.AsNoTracking()
+            .Include(o => o.Seats)
+            .Where(o => o.HoldId == holdId && o.UserId == userId && o.Status == OrderStatus.Pending)
+            .OrderByDescending(o => o.CreatedAt)
+            .ToListAsync(ct);
+
+    private Task<Guid?> FindScreeningAsync(Guid holdId, Guid userId, CancellationToken ct) =>
+        db.SeatReservations.AsNoTracking()
+            .Where(r => r.HoldId == holdId && r.UserId == userId)
+            .Select(r => (Guid?)r.ScreeningId)
+            .FirstOrDefaultAsync(ct);
+
     private Task<List<HeldSeat>> LoadHeldSeatsAsync(Guid holdId, Guid userId, DateTimeOffset now, CancellationToken ct) =>
         db.SeatReservations.AsNoTracking()
             .Where(r => r.HoldId == holdId
@@ -295,6 +428,9 @@ public sealed class CheckoutService(
     private sealed record HeldSeat(Guid SeatId, string Row, int Number);
 
     private sealed record ScreeningFacts(ScreeningStatus Status, DateTimeOffset StartsAt, decimal Price, string MovieTitle);
+
+    /// <summary>Exactly one of <see cref="Result"/> (final) and <see cref="Order"/> (needs a payment page) is set.</summary>
+    private sealed record OpenedOrder(CheckoutResult? Result, Order? Order, string Description);
 
     /// <summary>
     /// Sets the language of a Pending order, with no reservation lock held. The read that chose the order was not

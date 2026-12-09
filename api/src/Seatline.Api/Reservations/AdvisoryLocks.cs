@@ -25,6 +25,12 @@ public static class AdvisoryLocks
     public static long HoldPayment(Guid holdId) => Key("hold-payment", holdId, Guid.Empty);
 
     /// <summary>
+    /// One checkout at a time per coupon, so its active uses are counted and set aside without a race. Taken only by
+    /// checkout, after the hold-owner lock and never while an order row is locked.
+    /// </summary>
+    public static long Coupon(Guid couponId) => Key("coupon", couponId, Guid.Empty);
+
+    /// <summary>
     /// One screening creation at a time per auditorium, so the overlap pre-check runs against committed rows instead
     /// of concurrent inserts deadlocking on the exclusion constraint.
     /// </summary>

@@ -20,12 +20,16 @@ namespace Seatline.Api.Controllers;
 public sealed class OrdersController(CheckoutService checkout, AppDbContext db) : ControllerBase
 {
     /// <summary>
-    /// Starts the payment of a hold and returns where to pay. Calling it again for the same hold returns the same order.
-    /// The optional body carries the purchase language ("en" or "es"; anything else or no body means "en"), which the
-    /// confirmation email and the PDF use; a repeated checkout updates it while the order is still Pending.
+    /// Starts the payment of a hold and returns where to pay. The optional body carries the purchase language ("en" or
+    /// "es"; anything else or no body means "en"), which the confirmation email and the PDF use, the ticket type of each
+    /// seat (a seat left out is General) and a coupon code. The server prices it. Calling it again for the same hold
+    /// and selection returns the same order (updating its language while it is Pending); another selection replaces
+    /// it. A coupon that cannot be used is a 409 with a <c>reason</c> (one of <see cref="CouponRejections"/>) and
+    /// creates nothing.
     /// </summary>
     [HttpPost("holds/{holdId:guid}/checkout")]
     [ProducesResponseType<CheckoutDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
@@ -33,12 +37,17 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
     {
         try
         {
-            return await checkout.StartAsync(holdId, User.GetUserId(), request?.Language, ct) switch
+            return await checkout.StartAsync(holdId, User.GetUserId(), request ?? new CheckoutRequest(null), ct) switch
             {
                 CheckoutResult.Started started => Ok(new CheckoutDto(started.OrderId, started.PaymentUrl)),
                 CheckoutResult.NotFound => Problem(statusCode: StatusCodes.Status404NotFound, title: "Hold not found."),
                 CheckoutResult.Closed closed => Problem(
                     statusCode: StatusCodes.Status409Conflict, title: "Screening is not on sale.", detail: closed.Detail),
+                CheckoutResult.SeatNotInHold => Problem(
+                    statusCode: StatusCodes.Status400BadRequest, title: "Seat not in hold."),
+                CheckoutResult.TypeUnavailable => Problem(
+                    statusCode: StatusCodes.Status409Conflict, title: "Ticket type not available."),
+                CheckoutResult.CouponRejected rejected => CouponNotAccepted(rejected.Reason),
                 var other => throw new InvalidOperationException($"Unexpected checkout result {other.GetType().Name}."),
             };
         }
@@ -49,6 +58,14 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
                 title: "Payment unavailable.",
                 detail: "The payment provider could not be reached. Try again in a moment.");
         }
+    }
+
+    private ObjectResult CouponNotAccepted(string reason)
+    {
+        var problem = ProblemDetailsFactory.CreateProblemDetails(
+            HttpContext, StatusCodes.Status409Conflict, "Coupon not accepted.");
+        problem.Extensions["reason"] = reason;
+        return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
     }
 
     /// <summary>

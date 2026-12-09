@@ -1,9 +1,18 @@
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Payments;
 
-/// <summary>Optional checkout body: <see cref="Language"/> is "en" or "es"; anything else, or no body, means "en".</summary>
-public sealed record CheckoutRequest(string? Language);
+/// <summary>
+/// Optional checkout body: <see cref="Language"/> is "en" or "es" (anything else, or no body, means "en");
+/// <see cref="Seats"/> and <see cref="CouponCode"/> choose what to buy exactly as in a <see cref="PricingRequest"/>
+/// (a held seat left out gets the default type; a blank code means no coupon). The server prices it; a client never
+/// sends a price.
+/// </summary>
+public sealed record CheckoutRequest(
+    string? Language,
+    IReadOnlyList<SeatTypeChoice>? Seats = null,
+    string? CouponCode = null);
 
 public sealed record CheckoutDto(Guid OrderId, string PaymentUrl);
 
