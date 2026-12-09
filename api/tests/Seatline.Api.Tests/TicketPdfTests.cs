@@ -25,6 +25,14 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
 
     private static int PageCount(byte[] pdf) => PageObject().Matches(Encoding.Latin1.GetString(pdf)).Count;
 
+    /// <summary>The text drawn on every page, whitespace collapsed to single spaces.</summary>
+    private static string PdfText(byte[] pdf)
+    {
+        using var document = UglyToad.PdfPig.PdfDocument.Open(pdf);
+        var text = string.Join(' ', document.GetPages().Select(p => p.Text));
+        return Regex.Replace(text, @"\s+", " ");
+    }
+
     private static bool IsPdf(byte[] bytes) => bytes.Length > 4 && Encoding.ASCII.GetString(bytes, 0, 4) == "%PDF";
 
     private WebApplicationFactory<Program> NewHost() => factory.WithPayments(services =>
@@ -169,6 +177,26 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public void Render_keeps_one_page_per_ticket_in_the_worst_case_title_type_and_coupon()
+    {
+        var title = new string('W', 200);
+        var typeName = new string('M', 40);
+        var tickets = Enumerable.Range(1, 4)
+            .Select(i => new TicketLine(Guid.CreateVersion7(), "C", i, $"SL1.{i}.sig", TicketStatus.Valid, typeName, 6.38m))
+            .ToList();
+        foreach (var language in new[] { "en", "es" })
+        {
+            var doc = new TicketDocument(
+                Guid.NewGuid(), language, "a@b.c", title, "Hall 1",
+                new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)), tickets, 1.49m, "ABCDEFGHIJKLMNOPQRST");
+
+            var bytes = TicketPdf.Render(doc);
+
+            Assert.Equal(4, PageCount(bytes));
+        }
+    }
+
+    [Fact]
     public void Render_makes_one_page_per_ticket_in_both_languages()
     {
         var tickets = Enumerable.Range(1, 4)
@@ -206,7 +234,13 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
         Assert.Equal(discountAmount, labels.DiscountAmount);
         Assert.True(IsPdf(bytes));
         Assert.Equal(1, PageCount(bytes));
+        var text = PdfText(bytes);
+        Assert.Contains($"{type}: {typeName}", text, StringComparison.Ordinal);
+        Assert.Contains($"{discountLabel}: {discountAmount}", text, StringComparison.Ordinal);
         var plain = doc with { Discount = 0m, CouponCode = null };
         Assert.Null(Seatline.Api.Emails.TicketEmailRenderer.Labels(plain).DiscountLabel);
+        var plainText = PdfText(TicketPdf.Render(plain));
+        Assert.Contains($"{type}: {typeName}", plainText, StringComparison.Ordinal);
+        Assert.DoesNotContain(discountLabel, plainText, StringComparison.Ordinal);
     }
 }

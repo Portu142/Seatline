@@ -49,18 +49,18 @@ public static class TicketPdf
 
                     page.Content().Border(1.5f).BorderColor(Ink).Background(Colors.White).Column(column =>
                     {
-                        column.Item().Background(TicketYellow).Padding(10)
+                        column.Item().Background(TicketYellow).Padding(6)
                             .Text("SEATLINE").FontSize(10).Bold().LetterSpacing(0.15f);
 
-                        column.Item().Padding(12).Column(body =>
+                        column.Item().Padding(8).Column(body =>
                         {
-                            body.Spacing(4);
-                            body.Item().Text(doc.MovieTitle).FontSize(18).ExtraBold().ClampLines(3);
+                            body.Spacing(2);
+                            body.Item().Text(doc.MovieTitle).FontSize(16).ExtraBold().ClampLines(2);
                             body.Item().Text($"{labels.Date} · {labels.Time}").FontSize(11);
                             body.Item().Text(labels.Hall).FontSize(11);
-                            body.Item().PaddingTop(6).Text($"{labels.Row} {ticket.Row} · {labels.Seat} {ticket.Number}")
+                            body.Item().PaddingTop(3).Text($"{labels.Row} {ticket.Row} · {labels.Seat} {ticket.Number}")
                                 .FontSize(16).Bold();
-                            body.Item().Text($"{labels.Type}: {ticket.TicketTypeName}").FontSize(11).ClampLines(2);
+                            body.Item().Text($"{labels.Type}: {ticket.TicketTypeName}").FontSize(10).ClampLines(2);
                             if (labels.DiscountLabel is not null)
                             {
                                 body.Item().Text($"{labels.DiscountLabel}: {labels.DiscountAmount}")
@@ -70,11 +70,11 @@ public static class TicketPdf
 
                         column.Item().PaddingHorizontal(12).LineHorizontal(1).LineColor(InkSoft);
 
-                        column.Item().AlignCenter().PaddingVertical(10).Width(125).Image(qr);
+                        column.Item().AlignCenter().PaddingVertical(2).Width(150).Image(qr);
 
                         column.Item().PaddingHorizontal(12).AlignCenter()
                             .Text(show).FontSize(8).FontColor(InkSoft);
-                        column.Item().PaddingTop(2).PaddingBottom(10).AlignCenter()
+                        column.Item().PaddingTop(2).PaddingBottom(6).AlignCenter()
                             .Text($"{labels.Order} {labels.OrderNumber}").FontSize(9).SemiBold();
                     });
                 });
