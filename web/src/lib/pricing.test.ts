@@ -7,6 +7,7 @@ import {
   checkoutSelection,
   couponAccepted,
   couponRejectionMessage,
+  priceReady,
   totalToShow,
   type Quote,
 } from './pricing'
@@ -83,6 +84,23 @@ describe('checkoutSelection', () => {
   })
 })
 
+describe('priceReady', () => {
+  test('without a quote the plain total is what checkout charges', () => {
+    expect(priceReady(false, { data: undefined, isFetching: false, isError: false })).toBe(true)
+  })
+
+  test('waits for the first answer, for a change being priced, and after a failure', () => {
+    expect(priceReady(true, { data: undefined, isFetching: true, isError: false })).toBe(false)
+    expect(priceReady(true, { data: quote(), isFetching: true, isError: false })).toBe(false)
+    expect(priceReady(true, { data: undefined, isFetching: false, isError: true })).toBe(false)
+    expect(priceReady(true, { data: quote(), isFetching: false, isError: true })).toBe(false)
+  })
+
+  test('is ready with the current answer', () => {
+    expect(priceReady(true, { data: quote(), isFetching: false, isError: false })).toBe(true)
+  })
+})
+
 describe('totalToShow', () => {
   test('is the quote total, or seats x price without a quote', () => {
     expect(totalToShow(quote(), 2, 10)).toBe(18)
@@ -106,7 +124,9 @@ describe('checkoutFailure', () => {
   })
 
   test('a closed screening keeps its own message', () => {
-    expect(checkoutFailure(new ApiError(409, 'x', { title: 'Screening is not on sale.' })).notice).toBe(t.errors.notOnSale)
+    expect(checkoutFailure(new ApiError(409, 'x', { title: 'Screening is not on sale.' })).notice).toBe(
+      t.errors.notOnSale,
+    )
   })
 
   test('anything else is the generic payment failure', () => {

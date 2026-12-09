@@ -73,6 +73,18 @@ export function totalToShow(quote: Quote | undefined, seatCount: number, seatPri
   return quote ? quote.total : seatCount * seatPrice
 }
 
+/**
+ * Whether Pay may name the total: always without a quote (nothing to choose, so the plain total is what checkout
+ * charges), otherwise only once the quote has its current answer: not while a change is being priced (the last
+ * answer is still on screen) and not after it failed.
+ */
+export function priceReady(
+  quoteActive: boolean,
+  quote: { data: Quote | undefined; isFetching: boolean; isError: boolean },
+): boolean {
+  return !quoteActive || (quote.data !== undefined && !quote.isFetching && !quote.isError)
+}
+
 /** The translated reason a coupon was not accepted; any code the web does not know reads as a generic error. */
 export function couponRejectionMessage(reason: unknown): string {
   return COUPON_REJECTIONS.includes(reason as CouponRejection)

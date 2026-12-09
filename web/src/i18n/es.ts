@@ -131,6 +131,7 @@ export const es: Messages = {
     discount: 'Descuento',
     discountWithCode: (code: string) => `Descuento (${code})`,
     spectatorDay: 'Día del espectador',
+    quoteFailed: 'No se ha podido actualizar el precio, así que el pago está en pausa.',
     rejection: {
       unknown: 'Ese código no existe.',
       expired: 'Ese código ha caducado.',

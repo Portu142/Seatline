@@ -129,6 +129,7 @@ export const en = {
     discount: 'Discount',
     discountWithCode: (code: string) => `Discount (${code})`,
     spectatorDay: 'Spectator day',
+    quoteFailed: 'Could not update the price, so paying is paused.',
     rejection: {
       unknown: 'That code doesn’t exist.',
       expired: 'That code has expired.',

@@ -15,7 +15,7 @@ import { queryKeys } from '../lib/catalog'
 import { checkoutFailure } from '../lib/errors'
 import { remainingSeconds, serverOffsetMs } from '../lib/countdown'
 import { formatDay, formatTime, localDate } from '../lib/dates'
-import { checkoutSelection, pricingApi, totalToShow, type SeatTypeChoice } from '../lib/pricing'
+import { checkoutSelection, priceReady, pricingApi, totalToShow, type SeatTypeChoice } from '../lib/pricing'
 import { purchaseApi, type MyHold, type SeatMap as SeatMapData, type SeatMapSeat } from '../lib/purchase'
 import {
   MAX_SEATS,
@@ -347,6 +347,10 @@ function Screening({ id }: { id: string }) {
   const quoted = heldExactly ? quote.data : undefined
   const total = euro.format(totalToShow(quoted, chosenSeats.length, show.price))
   const panelRemaining = heldExactly ? remaining : null
+  // While the quote prices the held seats, Pay waits for its current answer: the button must not name a stale or
+  // fallback amount. Without a quote (no ticket types to choose from) the fallback is exactly what checkout charges.
+  const quoteActive = heldExactly && quoteSeats.length > 0
+  const payReady = priceReady(quoteActive, quote)
   const details =
     heldExactly && ticketTypes.data && ticketTypes.data.length > 0 ? (
       <PriceBreakdown
@@ -372,6 +376,9 @@ function Screening({ id }: { id: string }) {
       waiting={authStatus === 'loading'}
       holding={holdMutation.isPending}
       paying={payMutation.isPending || payMutation.isSuccess}
+      priceReady={payReady}
+      priceError={quoteActive && quote.isError ? quote.error : undefined}
+      onRetryPrice={() => void quote.refetch()}
       onContinue={onContinue}
       onPay={() => hold && payMutation.mutate(hold.holdId)}
     />
