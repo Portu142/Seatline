@@ -69,7 +69,10 @@ export interface OrderLine {
   row: string
   number: number
   ticketTypeName: string
+  /** Paid after the coupon's share. */
   price: number
+  /** Before the coupon: the lines' list prices add up to the subtotal, and subtotal − discount = amount. */
+  listPrice: number
 }
 
 export interface Checkout {

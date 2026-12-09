@@ -36,7 +36,12 @@ public sealed record OrderDto(
     IReadOnlyList<OrderLineDto>? Lines = null);
 
 /// <summary>One seat of an order: its ticket type (named in the request language) and what it costs after the coupon.</summary>
-public sealed record OrderLineDto(Guid SeatId, string Row, int Number, string TicketTypeName, decimal Price);
+/// <summary>
+/// One seat of an order. <c>Price</c> is what the seat paid after the coupon's share; <c>ListPrice</c> is the price
+/// before the coupon, so the lines' list prices add up to the subtotal and subtotal − discount = amount.
+/// </summary>
+public sealed record OrderLineDto(
+    Guid SeatId, string Row, int Number, string TicketTypeName, decimal Price, decimal ListPrice = 0);
 
 /// <summary>The caller's live hold on a screening and, once they pressed Pay, its pending order.</summary>
 public sealed record MyHoldDto(

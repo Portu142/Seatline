@@ -9,7 +9,10 @@ interface OrderLinesProps {
   couponCode: string | null | undefined
 }
 
-/** One line per seat (type and paid price) and, when a coupon took something off, the discount with its code. */
+/**
+ * One line per seat (type and list price) and, when a coupon took something off, the discount with its code: the
+ * lines add up to the subtotal and subtotal − discount is the order's amount.
+ */
 export function OrderLines({ lines, discount, couponCode }: OrderLinesProps) {
   if (!lines || lines.length === 0) return null
   return (
@@ -20,7 +23,7 @@ export function OrderLines({ lines, discount, couponCode }: OrderLinesProps) {
             <span className="font-medium">{t.screening.seatName(line.row, line.number)}</span>
             <span className="text-ink-soft"> · {line.ticketTypeName}</span>
           </span>
-          <span className="shrink-0 tabular-nums">{euro.format(line.price)}</span>
+          <span className="shrink-0 tabular-nums">{euro.format(line.listPrice)}</span>
         </li>
       ))}
       {discount != null && discount > 0 && (

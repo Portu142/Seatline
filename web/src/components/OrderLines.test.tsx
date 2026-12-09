@@ -26,8 +26,8 @@ afterEach(() => {
 })
 
 const lines: NonNullable<Order['lines']> = [
-  { seatId: 'a', row: 'G', number: 8, ticketTypeName: 'General', price: 9 },
-  { seatId: 'b', row: 'G', number: 9, ticketTypeName: 'Reduced', price: 6.75 },
+  { seatId: 'a', row: 'G', number: 8, ticketTypeName: 'General', price: 8.1, listPrice: 9 },
+  { seatId: 'b', row: 'G', number: 9, ticketTypeName: 'Reduced', price: 6.15, listPrice: 6.75 },
 ]
 
 describe('OrderLines', () => {
@@ -41,6 +41,14 @@ describe('OrderLines', () => {
     expect(text).toMatch(/6[.,]75/)
     expect(text).toContain(t.pricing.discountWithCode('ESTRENO10'))
     expect(text).toMatch(/1[.,]50/)
+  })
+
+  test('shows list prices on the lines, so lines minus the discount add up to the amount', () => {
+    act(() => root.render(<OrderLines lines={lines} discount={1.5} couponCode="ESTRENO10" />))
+    const text = container.textContent ?? ''
+    expect(text).toMatch(/9[.,]00/)
+    expect(text).not.toMatch(/8[.,]10/)
+    expect(text).not.toMatch(/6[.,]15/)
   })
 
   test('no discount line when there is none', () => {

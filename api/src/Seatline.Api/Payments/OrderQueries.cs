@@ -25,7 +25,7 @@ public static class OrderQueries
                 o.Discount,
                 CouponCode = db.Coupons.Where(c => c.Id == o.CouponId).Select(c => c.Code).FirstOrDefault(),
                 Seats = o.Seats.OrderBy(s => s.Row).ThenBy(s => s.Number)
-                    .Select(s => new { s.SeatId, s.Row, s.Number, s.TicketTypeId, s.PaidPrice }).ToList(),
+                    .Select(s => new { s.SeatId, s.Row, s.Number, s.TicketTypeId, s.PaidPrice, s.ListPrice }).ToList(),
             })
             .FirstOrDefaultAsync(ct);
         if (order is null)
@@ -55,6 +55,6 @@ public static class OrderQueries
             order.Discount,
             order.CouponCode,
             [.. order.Seats.Select(s => new OrderLineDto(
-                s.SeatId, s.Row, s.Number, names.GetValueOrDefault(s.TicketTypeId, ""), s.PaidPrice))]);
+                s.SeatId, s.Row, s.Number, names.GetValueOrDefault(s.TicketTypeId, ""), s.PaidPrice, s.ListPrice))]);
     }
 }

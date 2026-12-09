@@ -37,7 +37,7 @@ function quoteOf(overrides: Partial<Quote> = {}): Quote {
   return {
     lines: [
       { seatId: 's1', row: 'G', number: 8, ticketTypeId: 'general', ticketTypeName: 'General', listPrice: 10, paidPrice: 10 },
-      { seatId: 's2', row: 'G', number: 9, ticketTypeId: 'reduced', ticketTypeName: 'Reduced', listPrice: 10, paidPrice: 7.5 },
+      { seatId: 's2', row: 'G', number: 9, ticketTypeId: 'reduced', ticketTypeName: 'Reduced', listPrice: 7.5, paidPrice: 7.5 },
     ],
     subtotal: 17.5,
     discount: 0,
@@ -134,6 +134,15 @@ describe('PriceBreakdown', () => {
     expect(container.textContent).toContain('€15.75')
     expect(container.textContent).toContain(t.pricing.subtotal)
     expect(container.textContent).toContain('−€1.75')
+  })
+
+  test('shows list prices on the seat lines, so they add up to the subtotal before the discount', () => {
+    const lines = quoteOf().lines.map((line, i) => ({ ...line, paidPrice: i === 0 ? 9 : 6.75 }))
+    render(quoteOf({ lines, subtotal: 17.5, discount: 1.75, total: 15.75, couponCode: 'ESTRENO10' }), 'ESTRENO10')
+    expect(container.textContent).toContain('€10.00')
+    expect(container.textContent).toContain('€7.50')
+    expect(container.textContent).not.toContain('€9.00')
+    expect(container.textContent).not.toContain('€6.75')
   })
 
   test('announces the total politely', () => {

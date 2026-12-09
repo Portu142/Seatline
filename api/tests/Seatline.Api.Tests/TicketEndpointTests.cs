@@ -304,6 +304,12 @@ public sealed class TicketEndpointTests(SeatlineApiFactory factory)
         Assert.Equal(stored.Select(t => t.PaidPrice), order.Lines.Select(l => l.Price));
         Assert.Equal(order.Amount, order.Lines.Sum(l => l.Price));
         Assert.Equal(stored.Select(t => t.SeatId), order.Lines.Select(l => l.SeatId));
+        var storedSeats = await factory.WithDbAsync(
+            db => db.OrderSeats.AsNoTracking().Where(s => s.OrderId == orderId)
+                .OrderBy(s => s.Row).ThenBy(s => s.Number).Select(s => s.ListPrice).ToListAsync(Ct));
+        Assert.Equal(storedSeats, order.Lines.Select(l => l.ListPrice));
+        Assert.All(order.Lines, l => Assert.True(l.ListPrice > l.Price));
+        Assert.Equal(order.Amount, order.Lines.Sum(l => l.ListPrice) - order.Discount);
     }
 
     [Fact]
@@ -319,6 +325,9 @@ public sealed class TicketEndpointTests(SeatlineApiFactory factory)
 
         Assert.Equal(0m, order.Discount);
         Assert.Null(order.CouponCode);
-        Assert.Equal("General", Assert.Single(order.Lines!).TicketTypeName);
+        var line = Assert.Single(order.Lines!);
+        Assert.Equal("General", line.TicketTypeName);
+        Assert.Equal(line.Price, line.ListPrice);
+        Assert.Equal(order.Amount, line.ListPrice);
     }
 }

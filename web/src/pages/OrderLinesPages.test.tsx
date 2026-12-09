@@ -44,8 +44,8 @@ function order(status: Order['status']): Order {
     discount: 1.75,
     couponCode: 'ESTRENO10',
     lines: [
-      { seatId: 'a', row: 'G', number: 8, ticketTypeName: 'General', price: 9 },
-      { seatId: 'b', row: 'G', number: 9, ticketTypeName: 'Reduced', price: 6.75 },
+      { seatId: 'a', row: 'G', number: 8, ticketTypeName: 'General', price: 9, listPrice: 10 },
+      { seatId: 'b', row: 'G', number: 9, ticketTypeName: 'Reduced', price: 6.75, listPrice: 7.5 },
     ],
   }
 }
@@ -73,8 +73,10 @@ describe('order and payment pages', () => {
     const text = container.textContent ?? ''
     expect(text).toContain('General')
     expect(text).toContain('Reduced')
-    expect(text).toMatch(/6[.,]75/)
+    expect(text).toMatch(/7[.,]50/)
+    expect(text).not.toMatch(/6[.,]75/)
     expect(text).toContain(t.pricing.discountWithCode('ESTRENO10'))
+    expect(text).toMatch(/15[.,]75/)
   })
 
   test('the order page lists each line and the discount with its code', () => {
@@ -82,6 +84,8 @@ describe('order and payment pages', () => {
     const text = container.textContent ?? ''
     expect(text).toContain('General')
     expect(text).toContain('Reduced')
+    expect(text).toMatch(/10[.,]00/)
+    expect(text).toMatch(/7[.,]50/)
     expect(text).toContain(t.pricing.discountWithCode('ESTRENO10'))
   })
 

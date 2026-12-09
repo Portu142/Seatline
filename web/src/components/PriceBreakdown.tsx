@@ -111,7 +111,7 @@ export function PriceBreakdown({
                     </option>
                   ))}
                 </select>
-                {line && <span className="shrink-0 text-sm tabular-nums">{euro.format(line.paidPrice)}</span>}
+                {line && <span className="shrink-0 text-sm tabular-nums">{euro.format(line.listPrice)}</span>}
               </div>
               {chosen?.requiresProof && <p className="mt-1 text-xs text-ink-soft">{t.pricing.proofHint}</p>}
             </li>
