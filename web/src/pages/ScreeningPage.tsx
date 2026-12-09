@@ -12,10 +12,10 @@ import { language, locale, t } from '../i18n'
 import { LoadError } from '../components/LoadError'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
-import { clientErrorMessage } from '../lib/errors'
+import { checkoutFailure } from '../lib/errors'
 import { remainingSeconds, serverOffsetMs } from '../lib/countdown'
 import { formatDay, formatTime, localDate } from '../lib/dates'
-import { pricingApi, type SeatTypeChoice } from '../lib/pricing'
+import { checkoutSelection, pricingApi, totalToShow, type SeatTypeChoice } from '../lib/pricing'
 import { purchaseApi, type MyHold, type SeatMap as SeatMapData, type SeatMapSeat } from '../lib/purchase'
 import {
   MAX_SEATS,
@@ -259,14 +259,9 @@ function Screening({ id }: { id: string }) {
   })
 
   const payMutation = useMutation({
-    mutationFn: (holdId: string) => {
-      // The coupon goes only when the last quote accepted it; the server prices again either way.
-      const accepted = quote.data?.couponCode === coupon && quote.data?.couponRejection === null
-      return purchaseApi.checkout(holdId, language, {
-        seats: quoteSeats.length > 0 ? quoteSeats : undefined,
-        couponCode: accepted ? coupon : null,
-      })
-    },
+    // The coupon goes only when the last quote accepted it; the server prices again either way.
+    mutationFn: (holdId: string) =>
+      purchaseApi.checkout(holdId, language, checkoutSelection(quoteSeats, quote.data, coupon)),
     onSuccess: (checkout, holdId) => {
       // Coming back from the payment page, the page adopts the hold's seats; a paid order must not leave a
       // stale selection behind for the next visit. The marker lets the page say so if the hold ran out meanwhile.
@@ -275,14 +270,12 @@ function Screening({ id }: { id: string }) {
       window.location.assign(checkout.paymentUrl)
     },
     onError: (error) => {
-      const message = error instanceof ApiError ? clientErrorMessage(error) : t.errors.generic
-      setNotice(message === t.errors.generic || message === t.errors.invalid ? t.screening.payFailed : message)
-      if (error instanceof ApiError && error.body?.title === 'Coupon not accepted.') setCoupon(null)
-      if (error instanceof ApiError && error.body?.title === 'Ticket type not available.') {
-        void queryClient.invalidateQueries({ queryKey: ['ticketTypes'] })
-      }
+      const failure = checkoutFailure(error)
+      setNotice(failure.notice)
+      if (failure.dropCoupon) setCoupon(null)
+      if (failure.refreshTypes) void queryClient.invalidateQueries({ queryKey: ['ticketTypes'] })
       // 404: the hold is gone; my-hold tells the page so and the selection resets.
-      if (error instanceof ApiError && error.status === 404) {
+      if (failure.holdGone) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.myHold(id) })
       }
     },
@@ -352,7 +345,7 @@ function Screening({ id }: { id: string }) {
 
   const fallbackTotal = euro.format(chosenSeats.length * show.price)
   const quoted = heldExactly ? quote.data : undefined
-  const total = quoted ? euro.format(quoted.total) : fallbackTotal
+  const total = euro.format(totalToShow(quoted, chosenSeats.length, show.price))
   const panelRemaining = heldExactly ? remaining : null
   const details =
     heldExactly && ticketTypes.data && ticketTypes.data.length > 0 ? (

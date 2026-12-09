@@ -51,6 +51,28 @@ export const pricingApi = {
     apiFetch<Quote>(`/api/holds/${holdId}/quote`, { method: 'POST', body: JSON.stringify(selection) }),
 }
 
+/** Whether the last quote accepted exactly the code the person applied (a quote answers the code it was asked). */
+export function couponAccepted(quote: Quote | undefined, coupon: string | null): boolean {
+  return coupon !== null && quote?.couponCode === coupon && quote.couponRejection === null
+}
+
+/** What checkout is sent: the chosen types, and the coupon only when the last quote accepted it. */
+export function checkoutSelection(
+  seats: SeatTypeChoice[],
+  quote: Quote | undefined,
+  coupon: string | null,
+): { seats?: SeatTypeChoice[]; couponCode: string | null } {
+  return {
+    seats: seats.length > 0 ? seats : undefined,
+    couponCode: couponAccepted(quote, coupon) ? coupon : null,
+  }
+}
+
+/** The figure to show as the total: the server's quote when there is one, else seats x price. */
+export function totalToShow(quote: Quote | undefined, seatCount: number, seatPrice: number): number {
+  return quote ? quote.total : seatCount * seatPrice
+}
+
 /** The translated reason a coupon was not accepted; any code the web does not know reads as a generic error. */
 export function couponRejectionMessage(reason: unknown): string {
   return COUPON_REJECTIONS.includes(reason as CouponRejection)

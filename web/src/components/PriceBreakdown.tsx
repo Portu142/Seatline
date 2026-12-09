@@ -1,7 +1,7 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { locale, t } from '../i18n'
 import type { SeatRef } from '../lib/purchase'
-import { couponRejectionMessage, type Quote, type TicketTypeOption } from '../lib/pricing'
+import { couponAccepted, couponRejectionMessage, type Quote, type TicketTypeOption } from '../lib/pricing'
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
 
@@ -38,15 +38,46 @@ export function PriceBreakdown({
   const lines = new Map(quote?.lines.map((line) => [line.seatId, line]))
   // A quote answers the code it was asked about; while a newer code is being checked, an older answer says nothing.
   const answered = couponCode !== null && quote?.couponCode === couponCode
-  const accepted = answered && quote?.couponRejection === null
+  const accepted = couponAccepted(quote, couponCode)
   const rejection = answered ? quote?.couponRejection : null
   const total = quote ? euro.format(quote.total) : fallbackTotal
+
+  // The field and the "applied" row replace each other, so focus is moved on purpose: to Remove once a code is
+  // accepted, back to the field after removing it.
+  const inputRef = useRef<HTMLInputElement>(null)
+  const removeRef = useRef<HTMLButtonElement>(null)
+  const focusNext = useRef<'remove' | 'input' | null>(null)
+  useEffect(() => {
+    if (accepted && focusNext.current === 'remove') removeRef.current?.focus()
+    if (!accepted && focusNext.current === 'input') inputRef.current?.focus()
+    if (accepted || focusNext.current === 'input' || answered) focusNext.current = null
+  }, [accepted, answered])
 
   const apply = (event: FormEvent) => {
     event.preventDefault()
     const code = draft.trim().toUpperCase()
-    if (code) onApplyCoupon(code)
+    if (!code) return
+    focusNext.current = 'remove'
+    onApplyCoupon(code)
   }
+
+  const remove = () => {
+    setDraft('')
+    onRemoveCoupon()
+    if (accepted) focusNext.current = 'input'
+    else inputRef.current?.focus()
+  }
+
+  const removeButton = (
+    <button
+      ref={removeRef}
+      type="button"
+      onClick={remove}
+      className="shrink-0 text-sm font-medium underline underline-offset-4"
+    >
+      {t.pricing.couponRemove}
+    </button>
+  )
 
   return (
     <div className="space-y-4">
@@ -91,17 +122,8 @@ export function PriceBreakdown({
       <div>
         {accepted ? (
           <p className="flex items-center justify-between gap-3 text-sm">
-            <span>{t.pricing.couponApplied(couponCode)}</span>
-            <button
-              type="button"
-              onClick={() => {
-                setDraft('')
-                onRemoveCoupon()
-              }}
-              className="font-medium underline underline-offset-4"
-            >
-              {t.pricing.couponRemove}
-            </button>
+            <span>{t.pricing.couponApplied(couponCode ?? "")}</span>
+            {removeButton}
           </p>
         ) : (
           <form onSubmit={apply} noValidate>
@@ -111,6 +133,7 @@ export function PriceBreakdown({
             <div className="mt-1 flex gap-2">
               <input
                 id={`${id}-coupon`}
+                ref={inputRef}
                 type="text"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
@@ -125,18 +148,7 @@ export function PriceBreakdown({
               <button type="submit" className="btn-secondary shrink-0 px-3 py-1.5 text-sm">
                 {t.pricing.couponApply}
               </button>
-              {couponCode !== null && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraft('')
-                    onRemoveCoupon()
-                  }}
-                  className="shrink-0 text-sm font-medium underline underline-offset-4"
-                >
-                  {t.pricing.couponRemove}
-                </button>
-              )}
+              {couponCode !== null && removeButton}
             </div>
             {rejection && (
               <p id={`${id}-coupon-error`} role="alert" className="mt-1 text-sm text-alert">

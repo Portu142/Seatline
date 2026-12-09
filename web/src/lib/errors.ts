@@ -44,3 +44,27 @@ export function humanError(error: unknown): string {
   if (error instanceof TypeError) return t.errors.offline
   return t.errors.generic
 }
+
+/** What the page does after a failed checkout. */
+export interface CheckoutFailure {
+  notice: string
+  /** The server refused the coupon: stop sending it. */
+  dropCoupon: boolean
+  /** A ticket type is gone: reload the list. */
+  refreshTypes: boolean
+  /** The hold itself is gone (404): re-read it. */
+  holdGone: boolean
+}
+
+/** A known, translated problem keeps its message; anything else is the generic "could not open the payment page". */
+export function checkoutFailure(error: unknown): CheckoutFailure {
+  const title = error instanceof ApiError && typeof error.body?.title === 'string' ? error.body.title : null
+  const message = error instanceof ApiError ? clientErrorMessage(error) : t.errors.generic
+  const generic = message === t.errors.generic || message === t.errors.invalid
+  return {
+    notice: generic ? t.screening.payFailed : message,
+    dropCoupon: title === 'Coupon not accepted.',
+    refreshTypes: title === 'Ticket type not available.',
+    holdGone: error instanceof ApiError && error.status === 404,
+  }
+}

@@ -202,4 +202,34 @@ describe('PriceBreakdown', () => {
     render(quoteOf({ couponCode: 'OLD', couponRejection: 'expired' }), 'NEW')
     expect(container.textContent).not.toContain(t.pricing.rejection.expired)
   })
+
+  test('after a code is accepted focus moves to Remove instead of being lost', () => {
+    render(quoteOf(), null)
+    const input = container.querySelector<HTMLInputElement>('input')!
+    type(input, 'estreno10')
+    const apply = container.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    apply.focus()
+    act(() => container.querySelector<HTMLFormElement>('form')!.requestSubmit())
+    render(quoteOf({ discount: 1.75, total: 15.75, couponCode: 'ESTRENO10' }), 'ESTRENO10')
+    const remove = [...container.querySelectorAll('button')].find((b) => b.textContent === t.pricing.couponRemove)
+    expect(document.activeElement).toBe(remove)
+  })
+
+  test('after removing an accepted code focus returns to the field', () => {
+    render(quoteOf({ discount: 1.75, total: 15.75, couponCode: 'ESTRENO10' }), 'ESTRENO10')
+    const remove = [...container.querySelectorAll('button')].find((b) => b.textContent === t.pricing.couponRemove)!
+    remove.focus()
+    act(() => remove.click())
+    render(quoteOf(), null)
+    expect(document.activeElement).toBe(container.querySelector('input'))
+  })
+
+  test('a rejected code stays on the field and removing it keeps focus there', () => {
+    render(quoteOf({ couponCode: 'NOPE', couponRejection: 'unknown' }), 'NOPE')
+    const remove = [...container.querySelectorAll('button')].find((b) => b.textContent === t.pricing.couponRemove)!
+    remove.focus()
+    act(() => remove.click())
+    render(quoteOf(), null)
+    expect(document.activeElement).toBe(container.querySelector('input'))
+  })
 })
