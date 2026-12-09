@@ -11,6 +11,26 @@ async function expectNoHorizontalOverflow(page: Page, where: string) {
   expect(scrollWidth, `${where} is wider than ${WIDTH} px`).toBeLessThanOrEqual(WIDTH)
 }
 
+/** Every element inside `selector` ends within the viewport, and the container itself does not scroll sideways. */
+async function expectFitsTheViewport(page: Page, selector: string, where: string) {
+  const { right, sideways } = await page.locator(selector).evaluate((root) => {
+    let right = root.getBoundingClientRect().right
+    for (const element of root.querySelectorAll('*')) right = Math.max(right, element.getBoundingClientRect().right)
+    return { right, sideways: root.scrollWidth - root.clientWidth }
+  })
+  expect(right, `${where} reaches past ${WIDTH} px`).toBeLessThanOrEqual(WIDTH)
+  expect(sideways, `${where} scrolls sideways`).toBeLessThanOrEqual(0)
+}
+
+async function signIn(page: Page, email: string) {
+  await page.goto('/login')
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible()
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Password').fill(demoPassword)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'My account' })).toBeVisible()
+}
+
 async function settled(page: Page) {
   await expect(page.getByText(/^Loading/)).toHaveCount(0)
   // Let fonts and the first paint land before measuring.
@@ -44,11 +64,29 @@ test('no page overflows at 375 px', async ({ page, request }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible()
   await expectNoHorizontalOverflow(page, 'login')
 
+  // The customer holds two seats and opens the phone bar's sheet of ticket types and discount code.
+  await signIn(page, accounts.customer)
+  await page.goto(`/screenings/${screeningId}`)
+  await expect(page.getByRole('heading', { level: 1, name: longTitle })).toBeVisible()
+  const free = page.getByRole('button', { name: /available$/ })
+  await free.first().click()
+  await free.first().click()
+  await expect(page.getByRole('button', { name: /chosen$/ })).toHaveCount(2)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('button', { name: 'Ticket types and discount' }).click()
+  await expect(page.getByRole('combobox', { name: /^Ticket type for Row/ })).toHaveCount(2)
+  await page.getByRole('combobox', { name: /^Ticket type for Row/ }).nth(1).selectOption({ label: 'Reduced' })
+  // A code that does not exist, so the rejection line shows too.
+  await page.getByRole('textbox', { name: 'Discount code' }).fill('NOSUCHCODE2026XYZ')
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'That code doesn’t exist.' })).toBeVisible()
+  await settled(page)
+  await expectNoHorizontalOverflow(page, 'purchase sheet')
+  await expectFitsTheViewport(page, 'section.sticky', 'purchase sheet')
+
   // Signed in as the box office, whose session survives each navigation (a reload restores it).
-  await page.getByLabel('Email').fill(accounts.admin)
-  await page.getByLabel('Password').fill(demoPassword)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.getByRole('heading', { level: 1, name: 'My account' })).toBeVisible()
+  await page.evaluate(() => localStorage.clear())
+  await signIn(page, accounts.admin)
 
   await page.goto('/tickets')
   await expect(page.getByRole('heading', { level: 1, name: 'My tickets' })).toBeVisible()
@@ -61,6 +99,16 @@ test('no page overflows at 375 px', async ({ page, request }) => {
     await settled(page)
     await expectNoHorizontalOverflow(page, `admin ${tab}`)
   }
+
+  // The new-coupon dialog's two-field rows must fit the phone.
+  await page.goto('/admin/coupons')
+  await expect(page.getByRole('heading', { level: 1, name: 'Box office' })).toBeVisible()
+  await page.getByRole('button', { name: 'Add coupon' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await settled(page)
+  await expectNoHorizontalOverflow(page, 'new coupon dialog')
+  await expectFitsTheViewport(page, 'dialog[open]', 'new coupon dialog')
+  await page.keyboard.press('Escape')
 
   // The 60-character title shows on the movies tab: it must wrap, not push the page wide.
   await page.goto('/admin/movies')
