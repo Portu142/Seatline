@@ -72,6 +72,15 @@ export async function createScreening(
   return ((await response.json()) as { id: string }).id
 }
 
+/** Creates a Percent coupon (10 %, 5 uses, no expiry) through the box office API. */
+export async function createCoupon(request: APIRequestContext, adminToken: string, code: string): Promise<void> {
+  const response = await request.post(`${apiUrl}/api/admin/coupons`, {
+    headers: bearer(adminToken),
+    data: { code, kind: 'Percent', value: 10, maxUses: 5, expiresOn: null },
+  })
+  expect(response.status(), 'create coupon').toBe(201)
+}
+
 /** The ids of the customer's tickets for one screening, in the order the API lists them. */
 export async function ticketIds(request: APIRequestContext, customerToken: string, screeningId: string) {
   const response = await request.get(`${apiUrl}/api/tickets`, { headers: bearer(customerToken) })

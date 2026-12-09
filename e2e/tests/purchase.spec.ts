@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import {
   accounts,
   apiLogin,
+  createCoupon,
   createMovie,
   createScreening,
   demoPassword,
@@ -18,7 +19,12 @@ async function signInThroughTheForm(page: Page, email: string) {
   await expect(page.getByRole('link', { name: 'My tickets' })).toBeVisible()
 }
 
-test('customer buys two seats and the door admits one ticket once', async ({ page, request }) => {
+/** Cents rounded half away from zero, like the server (prices are positive here). */
+const roundCents = (cents: number) => Math.round(cents)
+const euros = (cents: number) =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'EUR' }).format(cents / 100)
+
+test('customer buys a reduced seat with a coupon and the door admits one ticket once', async ({ page, request }) => {
   // The door lists today's screenings only: a slot ten minutes out must not cross midnight in Madrid.
   const now = Date.now()
   test.skip(
@@ -31,6 +37,8 @@ test('customer buys two seats and the door admits one ticket once', async ({ pag
   const movieId = await createMovie(request, adminToken, title)
   // Ten minutes out: on sale, and already inside the door's scanning window.
   const screeningId = await createScreening(request, adminToken, movieId, 10)
+  const couponCode = `E2E${Date.now().toString(36).toUpperCase()}`.slice(0, 20)
+  await createCoupon(request, adminToken, couponCode)
 
   // The customer signs in through the form, then picks two seats on the map.
   await signInThroughTheForm(page, accounts.customer)
@@ -42,16 +50,28 @@ test('customer buys two seats and the door admits one ticket once', async ({ pag
   await expect(page.getByRole('button', { name: /chosen$/ })).toHaveCount(2)
   await page.getByRole('button', { name: 'Continue' }).click()
 
-  // Held: pay on the simulated page.
-  await page.getByRole('button', { name: /^Pay / }).click()
+  // Held: the second seat is Reduced (25 % off) and the coupon takes 10 % off the subtotal.
+  const listCents = 850 // the screening price made by support.createScreening
+  const reducedCents = roundCents((listCents * 75) / 100)
+  const subtotalCents = listCents + reducedCents
+  const totalCents = subtotalCents - roundCents((subtotalCents * 10) / 100)
+  await page.getByLabel(/^Ticket type for Row/).nth(1).selectOption({ label: 'Reduced' })
+  await page.getByLabel('Discount code').fill(couponCode)
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByText(`Code ${couponCode} applied`)).toBeVisible()
+  const payButton = page.getByRole('button', { name: `Pay ${euros(totalCents)}` })
+  await expect(payButton).toBeVisible()
+  await payButton.click()
   await expect(page).toHaveURL(/\/pay\/simulated\//)
   await page.getByRole('button', { name: /^Pay / }).click()
   await expect(page.getByRole('heading', { name: 'Purchase confirmed' })).toBeVisible()
 
-  // Both tickets are in My tickets.
+  // Both tickets are in My tickets, each with its type.
   await page.getByRole('link', { name: 'My tickets' }).click()
   const purchase = page.getByRole('article').filter({ has: page.getByRole('heading', { name: title }) })
   await expect(purchase.getByRole('button', { name: /^Show QR for / })).toHaveCount(2)
+  await expect(purchase.getByText(/^General/)).toBeVisible()
+  await expect(purchase.getByText(/^Reduced/)).toBeVisible()
 
   // The door admits the first ticket once.
   const customerToken = await apiLogin(request, accounts.customer)
