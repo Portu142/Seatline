@@ -24,6 +24,33 @@ public abstract record CheckoutResult
     public sealed record Closed(string Detail) : CheckoutResult;
 }
 
+/// <summary>Outcome of <see cref="CheckoutService.PriceAsync"/>.</summary>
+public abstract record PricingResult
+{
+    private PricingResult()
+    {
+    }
+
+    /// <summary>The coupon is null when none was asked for or it was rejected (<see cref="CouponRejection"/>).</summary>
+    public sealed record Priced(
+        PriceBreakdown Breakdown,
+        Coupon? Coupon,
+        string? CouponRejection,
+        IReadOnlyDictionary<Guid, TicketType> Types) : PricingResult;
+
+    /// <summary>No live hold of this user with that id.</summary>
+    public sealed record NotFound : PricingResult;
+
+    /// <summary>The screening no longer sells seats.</summary>
+    public sealed record Closed(string Detail) : PricingResult;
+
+    /// <summary>A seat of the request is not in the hold, or is listed twice.</summary>
+    public sealed record SeatNotInHold : PricingResult;
+
+    /// <summary>A chosen ticket type does not exist or is not active.</summary>
+    public sealed record TypeUnavailable : PricingResult;
+}
+
 /// <summary>The payment gateway failed to create a payment page; no order was left behind.</summary>
 public sealed class PaymentUnavailableException(Exception inner)
     : Exception("The payment provider is not available.", inner);
@@ -34,6 +61,7 @@ public sealed class CheckoutService(
     IPaymentGateway gateway,
     TimeProvider clock,
     IOptions<ScreeningOptions> screeningOptions,
+    CouponRules couponRules,
     ILogger<CheckoutService> logger)
 {
     /// <param name="language">The purchase language as sent; normalized to "en" or "es" (<see cref="OrderLanguages"/>).</param>
@@ -62,31 +90,16 @@ public sealed class CheckoutService(
             await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(userId, screeningId.Value), ct);
             var now = clock.GetUtcNow();
 
-            var seats = await db.SeatReservations.AsNoTracking()
-                .Where(r => r.HoldId == holdId
-                    && r.UserId == userId
-                    && r.Status == ReservationStatus.Held
-                    && r.ExpiresAt > now)
-                .OrderBy(r => r.Seat.Row).ThenBy(r => r.Seat.Number)
-                .Select(r => new { r.SeatId, r.Seat.Row, r.Seat.Number })
-                .ToListAsync(ct);
+            var seats = await LoadHeldSeatsAsync(holdId, userId, now, ct);
             if (seats.Count == 0)
             {
                 return new CheckoutResult.NotFound();
             }
 
-            var screening = await db.Screenings.AsNoTracking()
-                .Where(s => s.Id == screeningId.Value)
-                .Select(s => new { s.Status, s.StartsAt, s.Price, MovieTitle = s.Movie.Title })
-                .SingleAsync(ct);
-            if (screening.Status != ScreeningStatus.Scheduled)
+            var screening = await LoadScreeningAsync(screeningId.Value, ct);
+            if (ClosedReason(screening.Status, screening.StartsAt, now) is { } closed)
             {
-                return new CheckoutResult.Closed("This screening is cancelled.");
-            }
-
-            if (screening.StartsAt <= now)
-            {
-                return new CheckoutResult.Closed("This screening has already started.");
+                return new CheckoutResult.Closed(closed);
             }
 
             description = Describe(screening.MovieTitle, screening.StartsAt, seats.Count);
@@ -190,6 +203,98 @@ public sealed class CheckoutService(
 
         throw new PaymentUnavailableException(new InvalidOperationException("The order was closed during checkout."));
     }
+
+    /// <summary>
+    /// Prices a live hold of the user for the chosen ticket types and coupon without creating anything: no order, no
+    /// coupon use reserved. Same hold checks and outcomes as <see cref="StartAsync"/>; the owner lock is not needed
+    /// because nothing is written.
+    /// </summary>
+    public async Task<PricingResult> PriceAsync(Guid holdId, Guid userId, PricingRequest request, CancellationToken ct)
+    {
+        var screeningId = await db.SeatReservations.AsNoTracking()
+            .Where(r => r.HoldId == holdId && r.UserId == userId)
+            .Select(r => (Guid?)r.ScreeningId)
+            .FirstOrDefaultAsync(ct);
+        if (screeningId is null)
+        {
+            return new PricingResult.NotFound();
+        }
+
+        var now = clock.GetUtcNow();
+        var seats = await LoadHeldSeatsAsync(holdId, userId, now, ct);
+        if (seats.Count == 0)
+        {
+            return new PricingResult.NotFound();
+        }
+
+        var screening = await LoadScreeningAsync(screeningId.Value, ct);
+        if (ClosedReason(screening.Status, screening.StartsAt, now) is { } closed)
+        {
+            return new PricingResult.Closed(closed);
+        }
+
+        var chosen = new Dictionary<Guid, Guid>();
+        foreach (var choice in request.Seats ?? [])
+        {
+            if (seats.All(s => s.SeatId != choice.SeatId) || !chosen.TryAdd(choice.SeatId, choice.TicketTypeId))
+            {
+                return new PricingResult.SeatNotInHold();
+            }
+        }
+
+        var wanted = chosen.Values.Append(DefaultTicketTypes.GeneralId).Distinct().ToList();
+        var types = await db.TicketTypes.AsNoTracking()
+            .Where(t => wanted.Contains(t.Id) && t.Active)
+            .ToDictionaryAsync(t => t.Id, ct);
+        if (wanted.Any(id => !types.ContainsKey(id)))
+        {
+            return new PricingResult.TypeUnavailable();
+        }
+
+        Coupon? coupon = null;
+        string? rejection = null;
+        if (!string.IsNullOrWhiteSpace(request.CouponCode))
+        {
+            var check = await couponRules.CheckAsync(request.CouponCode, userId, holdId, ct);
+            coupon = check.Coupon;
+            rejection = check.Rejection;
+        }
+
+        var inputs = seats.Select(s =>
+        {
+            var type = types[chosen.GetValueOrDefault(s.SeatId, DefaultTicketTypes.GeneralId)];
+            return new PricedSeatInput(s.SeatId, s.Row, s.Number, type.Id, type.DiscountPercent);
+        }).ToList();
+        var breakdown = PriceCalculator.Quote(
+            screening.Price, inputs, coupon is null ? null : new CouponTerms(coupon.Kind, coupon.Value));
+        return new PricingResult.Priced(breakdown, coupon, rejection, types);
+    }
+
+    private Task<List<HeldSeat>> LoadHeldSeatsAsync(Guid holdId, Guid userId, DateTimeOffset now, CancellationToken ct) =>
+        db.SeatReservations.AsNoTracking()
+            .Where(r => r.HoldId == holdId
+                && r.UserId == userId
+                && r.Status == ReservationStatus.Held
+                && r.ExpiresAt > now)
+            .OrderBy(r => r.Seat.Row).ThenBy(r => r.Seat.Number)
+            .Select(r => new HeldSeat(r.SeatId, r.Seat.Row, r.Seat.Number))
+            .ToListAsync(ct);
+
+    private Task<ScreeningFacts> LoadScreeningAsync(Guid screeningId, CancellationToken ct) =>
+        db.Screenings.AsNoTracking()
+            .Where(s => s.Id == screeningId)
+            .Select(s => new ScreeningFacts(s.Status, s.StartsAt, s.Price, s.Movie.Title))
+            .SingleAsync(ct);
+
+    /// <summary>Why the screening no longer sells seats, or null when it does.</summary>
+    private static string? ClosedReason(ScreeningStatus status, DateTimeOffset startsAt, DateTimeOffset now) =>
+        status != ScreeningStatus.Scheduled ? "This screening is cancelled."
+        : startsAt <= now ? "This screening has already started."
+        : null;
+
+    private sealed record HeldSeat(Guid SeatId, string Row, int Number);
+
+    private sealed record ScreeningFacts(ScreeningStatus Status, DateTimeOffset StartsAt, decimal Price, string MovieTitle);
 
     /// <summary>
     /// Sets the language of a Pending order, with no reservation lock held. The read that chose the order was not

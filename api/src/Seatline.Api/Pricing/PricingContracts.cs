@@ -15,6 +15,36 @@ public sealed record AdminTicketTypeDto(
     bool Active,
     int SortOrder);
 
+/// <summary>The ticket type chosen for one held seat.</summary>
+public sealed record SeatTypeChoice(Guid SeatId, Guid TicketTypeId);
+
+/// <summary>
+/// What to price: a type per seat (a held seat left out gets the default type; an empty or missing list prices every
+/// seat with it) and an optional coupon code (blank means none).
+/// </summary>
+public sealed record PricingRequest(IReadOnlyList<SeatTypeChoice>? Seats, string? CouponCode);
+
+public sealed record QuoteLineDto(
+    Guid SeatId,
+    string Row,
+    int Number,
+    Guid TicketTypeId,
+    string TicketTypeName,
+    decimal ListPrice,
+    decimal PaidPrice);
+
+/// <summary>
+/// A price quote for a hold. <see cref="CouponCode"/> is the normalized code asked for (null when none);
+/// <see cref="CouponRejection"/> is why it was not applied, one of <see cref="CouponRejections"/>.
+/// </summary>
+public sealed record QuoteDto(
+    IReadOnlyList<QuoteLineDto> Lines,
+    decimal Subtotal,
+    decimal Discount,
+    decimal Total,
+    string? CouponCode,
+    string? CouponRejection);
+
 public sealed record TicketTypeRequest(
     [Required, StringLength(40, MinimumLength = 1)] string Name,
     [StringLength(40)] string NameEs,

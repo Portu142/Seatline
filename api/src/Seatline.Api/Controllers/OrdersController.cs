@@ -1,11 +1,14 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
+using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Controllers;
@@ -45,6 +48,46 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
                 statusCode: StatusCodes.Status502BadGateway,
                 title: "Payment unavailable.",
                 detail: "The payment provider could not be reached. Try again in a moment.");
+        }
+    }
+
+    /// <summary>
+    /// What the hold would cost with the chosen ticket types and coupon. Creates nothing and reserves no coupon use;
+    /// a rejected coupon is reported in the body and the quote is priced without it.
+    /// </summary>
+    [HttpPost("holds/{holdId:guid}/quote")]
+    [EnableRateLimiting(HoldOptions.RateLimitPolicy)]
+    [ProducesResponseType<QuoteDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Quote(Guid holdId, [FromBody] PricingRequest? request, CancellationToken ct)
+    {
+        switch (await checkout.PriceAsync(holdId, User.GetUserId(), request ?? new PricingRequest(null, null), ct))
+        {
+            case PricingResult.Priced priced:
+                var spanish = RequestLanguage.IsSpanish(Request);
+                var couponCode = string.IsNullOrWhiteSpace(request?.CouponCode) ? null : CouponRules.Normalize(request.CouponCode);
+                return Ok(new QuoteDto(
+                    [.. priced.Breakdown.Seats.Select(s => new QuoteLineDto(
+                        s.SeatId, s.Row, s.Number, s.TicketTypeId,
+                        priced.Types[s.TicketTypeId].NameIn(spanish), s.ListPrice, s.PaidPrice))],
+                    priced.Breakdown.Subtotal,
+                    priced.Breakdown.Discount,
+                    priced.Breakdown.Total,
+                    couponCode,
+                    priced.CouponRejection));
+            case PricingResult.NotFound:
+                return Problem(statusCode: StatusCodes.Status404NotFound, title: "Hold not found.");
+            case PricingResult.Closed closed:
+                return Problem(
+                    statusCode: StatusCodes.Status409Conflict, title: "Screening is not on sale.", detail: closed.Detail);
+            case PricingResult.SeatNotInHold:
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Seat not in hold.");
+            case PricingResult.TypeUnavailable:
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: "Ticket type not available.");
+            default:
+                throw new InvalidOperationException("Unexpected pricing result.");
         }
     }
 

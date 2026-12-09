@@ -170,6 +170,22 @@ public sealed class CouponRulesTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task Own_pending_order_on_this_hold_does_not_exhaust_the_coupon_for_its_owner()
+    {
+        var coupon = await AddCouponAsync(maxUses: 1);
+        var owner = await NewUserAsync();
+        var hold = Guid.NewGuid();
+        await UseAsync(coupon, owner, hold, OrderStatus.Pending);
+
+        var sameHold = await CheckAsync(coupon.Code, owner, hold);
+        var someoneElse = await CheckAsync(coupon.Code, await NewUserAsync(), Guid.NewGuid());
+
+        Assert.Null(sameHold.Rejection);
+        Assert.Equal(coupon.Id, sameHold.Coupon!.Id);
+        Assert.Equal(CouponRejections.Exhausted, someoneElse.Rejection);
+    }
+
+    [Fact]
     public async Task Another_users_use_does_not_block_this_user()
     {
         var coupon = await AddCouponAsync();

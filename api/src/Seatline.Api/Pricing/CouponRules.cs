@@ -38,8 +38,9 @@ public sealed class CouponRules(AppDbContext db, TimeProvider clock, IOptions<Sc
 
     /// <summary>
     /// Unknown, inactive, expired (the last day is inclusive, in the cinema time zone), already used by this user on
-    /// another hold, exhausted, in that order. Orders of <paramref name="holdId"/> do not count against the user, so
-    /// retrying the same hold is not a second use.
+    /// another hold, exhausted, in that order. Orders of <paramref name="holdId"/> count neither against the user nor
+    /// towards the limit: that order is reused or replaced by the checkout of the same hold, so retrying or
+    /// re-pricing the hold is not a second use.
     /// </summary>
     public async Task<CouponCheck> CheckAsync(string code, Guid userId, Guid holdId, CancellationToken ct)
     {
@@ -66,7 +67,7 @@ public sealed class CouponRules(AppDbContext db, TimeProvider clock, IOptions<Sc
             return new CouponCheck(null, CouponRejections.AlreadyUsed);
         }
 
-        if (await uses.CountAsync(ct) >= coupon.MaxUses)
+        if (await uses.CountAsync(o => o.HoldId != holdId, ct) >= coupon.MaxUses)
         {
             return new CouponCheck(null, CouponRejections.Exhausted);
         }
