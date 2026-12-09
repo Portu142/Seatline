@@ -5,6 +5,7 @@ using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
 
@@ -429,6 +430,9 @@ public static class DemoSalesSeeder
                     SeatId = HallLayout.SeatId(label[..1], int.Parse(label[1..])),
                     Row = label[..1],
                     Number = int.Parse(label[1..]),
+                    TicketTypeId = DefaultTicketTypes.GeneralId,
+                    ListPrice = screening.Price,
+                    PaidPrice = screening.Price,
                 })],
             };
             db.Orders.Add(order);

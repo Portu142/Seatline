@@ -11,6 +11,7 @@ using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
 using Seatline.Api.Tickets;
@@ -331,6 +332,8 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
                 SeatId = S("J1"),
                 Row = "J",
                 Number = 1,
+                TicketTypeId = DefaultTicketTypes.GeneralId,
+                PaidPrice = screening.Price,
                 Status = TicketStatus.Valid,
                 CreatedAt = DateTimeOffset.UtcNow,
             });

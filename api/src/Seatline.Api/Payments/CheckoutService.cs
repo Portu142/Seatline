@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Payments;
@@ -123,7 +124,15 @@ public sealed class CheckoutService(
                 Provider = gateway.Provider,
                 Language = orderLanguage,
                 CreatedAt = now,
-                Seats = [.. seats.Select(s => new OrderSeat { SeatId = s.SeatId, Row = s.Row, Number = s.Number })],
+                Seats = [.. seats.Select(s => new OrderSeat
+                {
+                    SeatId = s.SeatId,
+                    Row = s.Row,
+                    Number = s.Number,
+                    TicketTypeId = DefaultTicketTypes.GeneralId,
+                    ListPrice = screening.Price,
+                    PaidPrice = screening.Price,
+                })],
             };
             if (pending is null)
             {

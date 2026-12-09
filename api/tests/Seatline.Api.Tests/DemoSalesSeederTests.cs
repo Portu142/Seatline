@@ -14,6 +14,7 @@ using Seatline.Api.Data;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
 using Seatline.Api.Tickets;
@@ -220,7 +221,15 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
             Status = OrderStatus.Pending,
             Provider = PaymentProviders.Simulated,
             CreatedAt = Now,
-            Seats = [new OrderSeat { SeatId = seat, Row = "F", Number = 10 }],
+            Seats = [new OrderSeat
+            {
+                SeatId = seat,
+                Row = "F",
+                Number = 10,
+                TicketTypeId = DefaultTicketTypes.GeneralId,
+                ListPrice = ordered.Price,
+                PaidPrice = ordered.Price,
+            }],
         });
         await _db.SaveChangesAsync(Ct);
         _db.ChangeTracker.Clear();
@@ -420,7 +429,15 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
             ProviderPaymentId = "sim_pay_real",
             CreatedAt = Now,
             PaidAt = Now,
-            Seats = [new OrderSeat { SeatId = HallLayout.SeatId("A", number), Row = "A", Number = number }],
+            Seats = [new OrderSeat
+            {
+                SeatId = HallLayout.SeatId("A", number),
+                Row = "A",
+                Number = number,
+                TicketTypeId = DefaultTicketTypes.GeneralId,
+                ListPrice = screening.Price,
+                PaidPrice = screening.Price,
+            }],
         };
         _db.Orders.Add(order);
         _db.Tickets.AddRange(Ticket.IssueFor(order, Now));

@@ -2084,8 +2084,14 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<DateTimeOffset?>("ClosedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("CouponId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("Discount")
+                        .HasColumnType("numeric(10,2)");
 
                     b.Property<Guid>("HoldId")
                         .HasColumnType("uuid");
@@ -2144,6 +2150,8 @@ namespace Seatline.Api.Data.Migrations
 
                     b.HasIndex("UserId");
 
+                    b.HasIndex("CouponId", "Status");
+
                     b.ToTable("Orders", (string)null);
                 });
 
@@ -2155,17 +2163,132 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<Guid>("SeatId")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal>("ListPrice")
+                        .HasColumnType("numeric(10,2)");
+
                     b.Property<int>("Number")
                         .HasColumnType("integer");
+
+                    b.Property<decimal>("PaidPrice")
+                        .HasColumnType("numeric(10,2)");
 
                     b.Property<string>("Row")
                         .IsRequired()
                         .HasMaxLength(1)
                         .HasColumnType("character varying(1)");
 
+                    b.Property<Guid>("TicketTypeId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("OrderId", "SeatId");
 
+                    b.HasIndex("TicketTypeId");
+
                     b.ToTable("OrderSeats", (string)null);
+                });
+
+            modelBuilder.Entity("Seatline.Api.Pricing.Coupon", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly?>("ExpiresOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("MaxUses")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("Value")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.ToTable("Coupons", (string)null);
+                });
+
+            modelBuilder.Entity("Seatline.Api.Pricing.TicketType", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DiscountPercent")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("NameEs")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<bool>("RequiresProof")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("TicketTypes", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000a001"),
+                            Active = true,
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 9, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DiscountPercent = 0,
+                            IsDefault = true,
+                            Name = "General",
+                            NameEs = "General",
+                            RequiresProof = false,
+                            SortOrder = 0
+                        },
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000a002"),
+                            Active = true,
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 9, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DiscountPercent = 25,
+                            IsDefault = false,
+                            Name = "Reduced",
+                            NameEs = "Reducida",
+                            RequiresProof = true,
+                            SortOrder = 1
+                        });
                 });
 
             modelBuilder.Entity("Seatline.Api.Reservations.SeatReservation", b =>
@@ -2228,6 +2351,9 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal>("PaidPrice")
+                        .HasColumnType("numeric(10,2)");
+
                     b.Property<string>("Row")
                         .IsRequired()
                         .HasMaxLength(1)
@@ -2244,6 +2370,9 @@ namespace Seatline.Api.Data.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
+                    b.Property<Guid>("TicketTypeId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("UsedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2253,6 +2382,8 @@ namespace Seatline.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("OrderId");
+
+                    b.HasIndex("TicketTypeId");
 
                     b.HasIndex("ScreeningId", "SeatId")
                         .IsUnique()
@@ -2360,6 +2491,11 @@ namespace Seatline.Api.Data.Migrations
 
             modelBuilder.Entity("Seatline.Api.Payments.Order", b =>
                 {
+                    b.HasOne("Seatline.Api.Pricing.Coupon", null)
+                        .WithMany()
+                        .HasForeignKey("CouponId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Seatline.Api.Catalog.Screening", null)
                         .WithMany()
                         .HasForeignKey("ScreeningId")
@@ -2379,6 +2515,12 @@ namespace Seatline.Api.Data.Migrations
                         .WithMany("Seats")
                         .HasForeignKey("OrderId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Seatline.Api.Pricing.TicketType", null)
+                        .WithMany()
+                        .HasForeignKey("TicketTypeId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 
@@ -2411,6 +2553,12 @@ namespace Seatline.Api.Data.Migrations
                         .WithMany()
                         .HasForeignKey("OrderId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Seatline.Api.Pricing.TicketType", null)
+                        .WithMany()
+                        .HasForeignKey("TicketTypeId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 
