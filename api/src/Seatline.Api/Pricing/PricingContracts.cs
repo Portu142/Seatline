@@ -21,3 +21,21 @@ public sealed record TicketTypeRequest(
     [Range(0, 90)] int DiscountPercent,
     bool RequiresProof,
     [Range(0, int.MaxValue)] int SortOrder);
+
+/// <summary><see cref="Kind"/> is "Percent" or "Amount".</summary>
+public sealed record AdminCouponDto(
+    Guid Id,
+    string Code,
+    string Kind,
+    decimal Value,
+    int MaxUses,
+    int Uses,
+    DateOnly? ExpiresOn,
+    bool Active);
+
+public sealed record CouponRequest(
+    [Required] string Code,
+    [Required] string Kind,
+    decimal Value,
+    [Range(1, 100_000)] int MaxUses,
+    DateOnly? ExpiresOn);
