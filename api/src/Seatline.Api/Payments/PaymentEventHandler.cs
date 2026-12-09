@@ -290,16 +290,8 @@ public sealed class PaymentEventHandler(
         }
 
         order.ProviderPaymentId = paymentId;
-        string? couponPastLimits = null;
         if (refundReason is null)
         {
-            // A late payment keeps its coupon even past the coupon's limits (the customer paid the price shown); it is
-            // only logged. Plain reads: the coupon lock is never taken while an order row is locked.
-            if (late && order.CouponId is { } couponId)
-            {
-                couponPastLimits = await CouponPastLimitsAsync(order, couponId, uncancellable);
-            }
-
             var now = clock.GetUtcNow();
             order.Status = OrderStatus.Paid;
             order.PaidAt = now;
@@ -326,10 +318,9 @@ public sealed class PaymentEventHandler(
         if (refundReason is null)
         {
             logger.LogInformation("Order {OrderId} paid (payment {PaymentId}).", orderId, paymentId);
-            if (couponPastLimits is not null)
+            if (late && order.CouponId is { } couponId)
             {
-                logger.LogWarning(
-                    "Coupon {Code} used past its limits by late payment of order {OrderId}", couponPastLimits, orderId);
+                await LogCouponPastLimitsAsync(order, couponId);
             }
 
             await NotifyOccupancyAsync(order.ScreeningId); // its tickets now count as sold
@@ -415,6 +406,28 @@ public sealed class PaymentEventHandler(
         catch (Exception e)
         {
             logger.LogWarning(e, "Notifying the occupancy of screening {ScreeningId} failed.", screeningId);
+        }
+    }
+
+    /// <summary>
+    /// A late payment keeps its coupon even past the coupon's limits (the customer paid the price shown); it is only
+    /// logged. Runs after the decision has committed, so it holds no lock (the coupon lock is never taken while an
+    /// order row is locked) and a failure here only logs: it can never undo or abort the sale. The answer is the same
+    /// as before the commit, since the order's own hold is left out of the count.
+    /// </summary>
+    private async Task LogCouponPastLimitsAsync(Order order, Guid couponId)
+    {
+        try
+        {
+            if (await CouponPastLimitsAsync(order, couponId, CancellationToken.None) is { } code)
+            {
+                logger.LogWarning(
+                    "Coupon {Code} used past its limits by late payment of order {OrderId}", code, order.Id);
+            }
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Checking the coupon limits after the late payment of order {OrderId} failed.", order.Id);
         }
     }
 
