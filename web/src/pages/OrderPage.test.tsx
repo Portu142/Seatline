@@ -171,6 +171,61 @@ describe('cancelling a purchase', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.tickets })
   })
 
+  describe('after a cancel that answers Refunding', () => {
+    const refunding: Order = {
+      ...paid,
+      status: 'Refunding',
+      refundReason: 'customer_cancelled',
+      cancellableUntil: null,
+    }
+
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+
+    beforeEach(() =>
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }),
+    )
+    afterEach(() => vi.useRealTimers())
+
+    async function cancelAfterAMinute() {
+      renderOrder(paid)
+      // The page has been open longer than the polling window when the customer cancels.
+      await advance(61_000)
+      await click(button(t.order.cancel))
+      await click(button(t.order.cancelDialog.confirm))
+    }
+
+    test('polling restarts and the refunded state shows once it lands', async () => {
+      vi.spyOn(purchaseApi, 'cancelOrder').mockResolvedValue(refunding)
+      const poll = vi.spyOn(purchaseApi, 'order').mockResolvedValue({ ...refunding, status: 'Refunded' })
+      await cancelAfterAMinute()
+
+      expect(container.textContent).toContain(t.order.refunding)
+      expect(container.textContent).not.toContain(t.order.stillConfirming)
+      expect(container.textContent).not.toContain(t.order.stillRefunding)
+
+      await advance(2_500)
+      expect(poll).toHaveBeenCalled()
+      expect(container.textContent).toContain(t.order.refunded)
+      expect(container.textContent).toContain(t.order.refundReasons.customer_cancelled)
+    })
+
+    test('when the window passes still refunding, it says so and never "still confirming"', async () => {
+      vi.spyOn(purchaseApi, 'cancelOrder').mockResolvedValue(refunding)
+      const poll = vi.spyOn(purchaseApi, 'order').mockResolvedValue(refunding)
+      await cancelAfterAMinute()
+      await advance(30_000)
+      expect(poll.mock.calls.length).toBeGreaterThan(5) // still polling well past the old, mount-based limit
+      expect(container.textContent).toContain(t.order.refunding)
+
+      await advance(35_000)
+      expect(container.textContent).toContain(t.order.stillRefunding)
+      expect(container.textContent).not.toContain(t.order.stillConfirming)
+    })
+  })
+
   test('the buttons are disabled while the request is pending', async () => {
     vi.spyOn(purchaseApi, 'cancelOrder').mockReturnValue(new Promise(() => {}))
     renderOrder(paid)

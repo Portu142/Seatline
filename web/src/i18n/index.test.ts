@@ -11,18 +11,18 @@ test('detectLanguage picks the first supported language', () => {
 
 test('confirmCancelWithSales agrees in number in English', () => {
   expect(en.screenings.confirmCancelWithSales('Dune', '20:00', 1, 1)).toBe(
-    'Cancel "Dune" at 20:00? 1 purchase (1 seat) will be refunded in full and the buyers emailed.',
+    'Cancel "Dune" at 20:00? 1 purchase (1 seat) will be refunded in full.',
   )
   expect(en.screenings.confirmCancelWithSales('Dune', '20:00', 2, 5)).toBe(
-    'Cancel "Dune" at 20:00? 2 purchases (5 seats) will be refunded in full and the buyers emailed.',
+    'Cancel "Dune" at 20:00? 2 purchases (5 seats) will be refunded in full.',
   )
 })
 
 test('confirmCancelWithSales agrees in number in Spanish', () => {
   expect(es.screenings.confirmCancelWithSales('Dune', '20:00', 1, 1)).toBe(
-    '¿Cancelar «Dune» a las 20:00? Se reembolsará íntegramente 1 compra (1 butaca) y se avisará por correo a los compradores.',
+    '¿Cancelar «Dune» a las 20:00? Se reembolsará íntegramente 1 compra (1 butaca).',
   )
   expect(es.screenings.confirmCancelWithSales('Dune', '20:00', 2, 5)).toBe(
-    '¿Cancelar «Dune» a las 20:00? Se reembolsarán íntegramente 2 compras (5 butacas) y se avisará por correo a los compradores.',
+    '¿Cancelar «Dune» a las 20:00? Se reembolsarán íntegramente 2 compras (5 butacas).',
   )
 })

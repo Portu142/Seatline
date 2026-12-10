@@ -36,7 +36,8 @@ export function OrderPage() {
 }
 
 function OrderView({ id }: { id: string }) {
-  const [startedAt] = useState(() => Date.now())
+  // The polling window opens on mount and again when a cancel succeeds (its refund settles within seconds).
+  const [startedAt, setStartedAt] = useState(() => Date.now())
   const [gaveUp, setGaveUp] = useState(false)
   const [cancelling, setCancelling] = useState(false)
 
@@ -62,6 +63,11 @@ function OrderView({ id }: { id: string }) {
   useEffect(() => {
     if (screeningId) clearPayingHold(screeningId)
   }, [screeningId])
+
+  const restartPolling = () => {
+    setStartedAt(Date.now())
+    setGaveUp(false)
+  }
 
   const status = order.data?.status
   useEffect(() => {
@@ -118,7 +124,7 @@ function OrderView({ id }: { id: string }) {
       {settling(data.status) &&
         (gaveUp ? (
           <p role="status" className="alert">
-            {t.order.stillConfirming}
+            {data.status === 'Refunding' ? t.order.stillRefunding : t.order.stillConfirming}
           </p>
         ) : (
           <p role="status" className="font-display text-3xl">
@@ -169,7 +175,13 @@ function OrderView({ id }: { id: string }) {
       )}
 
       {/* Outside the cancellable block: a refusal refetches the order, which may stop being cancellable. */}
-      <CancelOrderDialog order={data} seats={seats} open={cancelling} onClose={() => setCancelling(false)} />
+      <CancelOrderDialog
+        order={data}
+        seats={seats}
+        open={cancelling}
+        onClose={() => setCancelling(false)}
+        onCancelled={restartPolling}
+      />
 
       {data.status === 'Refunded' && (
         <>

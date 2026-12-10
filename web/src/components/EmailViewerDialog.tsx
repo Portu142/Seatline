@@ -73,6 +73,7 @@ function EmailBody({ orderId }: { orderId: string }) {
     NotSent: t.emailViewer.notSent,
     Pending: t.emailViewer.stillSending,
     Failed: t.emailViewer.failed,
+    Withdrawn: t.emailViewer.withdrawn,
     Sent: null,
   }[data.status]
   return (

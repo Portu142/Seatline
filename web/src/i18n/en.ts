@@ -165,7 +165,8 @@ export const en = {
     confirmed: 'Purchase confirmed',
     confirmedLede: 'Your seats are yours. See you at the cinema.',
     refunded: 'Your payment was refunded',
-    refunding: 'Refunding your payment…',
+    refunding: 'Refunding your payment… This can take a minute.',
+    stillRefunding: 'Still refunding your payment. Refresh in a minute to see it.',
     refundReasons: {
       seats_taken: 'Someone else got the seats before your payment arrived.',
       screening_cancelled: 'The cinema cancelled this screening. We refunded your money.',
@@ -214,6 +215,7 @@ export const en = {
     subject: 'Subject',
     notSent: 'The demo doesn’t send emails; this is the email you would receive.',
     stillSending: 'We’re still sending this email.',
+    withdrawn: 'This email was never sent: the purchase was cancelled first.',
     failed: 'We couldn’t send this email.',
     notAvailableYet: 'The email isn’t available yet. Try again later.',
     attachment: 'Attachment',
@@ -518,7 +520,7 @@ export const en = {
     confirmCancel: (title: string, time: string) => `Cancel the screening of "${title}" at ${time}?`,
     cancelFailed: 'Could not cancel the screening.',
     confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
-      `Cancel "${title}" at ${time}? ${orders} ${orders === 1 ? 'purchase' : 'purchases'} (${seats} ${seats === 1 ? 'seat' : 'seats'}) will be refunded in full and the buyers emailed.`,
+      `Cancel "${title}" at ${time}? ${orders} ${orders === 1 ? 'purchase' : 'purchases'} (${seats} ${seats === 1 ? 'seat' : 'seats'}) will be refunded in full.`,
     alreadyStarted: 'Already started',
   },
   screeningForm: {

@@ -168,7 +168,8 @@ export const es: Messages = {
     confirmed: 'Compra confirmada',
     confirmedLede: 'Tus butacas son tuyas. Nos vemos en el cine.',
     refunded: 'Se te ha devuelto el dinero',
-    refunding: 'Devolviendo tu pago…',
+    refunding: 'Devolviendo tu pago… Puede tardar un minuto.',
+    stillRefunding: 'Seguimos devolviendo tu pago. Recarga la página en un minuto para verlo.',
     refundReasons: {
       seats_taken: 'Otra persona se quedó con las butacas antes de que llegara tu pago.',
       screening_cancelled: 'El cine ha cancelado esta sesión. Te hemos devuelto el dinero.',
@@ -217,6 +218,7 @@ export const es: Messages = {
     subject: 'Asunto',
     notSent: 'La demo no envía correos; este es el correo que recibirías.',
     stillSending: 'Todavía estamos enviando este correo.',
+    withdrawn: 'Este correo no llegó a enviarse: la compra se canceló antes.',
     failed: 'No hemos podido enviar este correo.',
     notAvailableYet: 'El correo aún no está disponible. Inténtalo más tarde.',
     attachment: 'Adjunto',
@@ -523,7 +525,7 @@ export const es: Messages = {
     confirmCancel: (title: string, time: string) => `¿Cancelar la sesión de «${title}» a las ${time}?`,
     cancelFailed: 'No se ha podido cancelar la sesión.',
     confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
-      `¿Cancelar «${title}» a las ${time}? ${orders === 1 ? 'Se reembolsará' : 'Se reembolsarán'} íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}) y se avisará por correo a los compradores.`,
+      `¿Cancelar «${title}» a las ${time}? ${orders === 1 ? 'Se reembolsará' : 'Se reembolsarán'} íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}).`,
     alreadyStarted: 'Ya ha empezado',
   },
   screeningForm: {

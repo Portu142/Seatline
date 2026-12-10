@@ -32,7 +32,7 @@ export interface TicketGroup {
   tickets: Ticket[]
 }
 
-export type EmailStatus = 'Pending' | 'Sent' | 'Failed' | 'NotSent'
+export type EmailStatus = 'Pending' | 'Sent' | 'Failed' | 'NotSent' | 'Withdrawn'
 
 export interface OrderEmail {
   to: string
@@ -106,8 +106,9 @@ export function ticketsPdfName(orderId: string): string {
   return `seatline-tickets-${orderId.replaceAll('-', '').slice(0, 8)}.pdf`
 }
 
-/** Sent or NotSent: the confirmation email can no longer cancel the order (only a Failed email refunds it). */
-export const emailSettled = (status: EmailStatus | undefined) => status === 'Sent' || status === 'NotSent'
+/** Sent, NotSent or Withdrawn: the confirmation email can no longer cancel the order (only a Failed email refunds it). */
+export const emailSettled = (status: EmailStatus | undefined) =>
+  status === 'Sent' || status === 'NotSent' || status === 'Withdrawn'
 
 /** While the email body isn't stored yet, the viewer asks again this often, for at most this long. */
 export const EMAIL_PREPARING_POLL_MS = 3000

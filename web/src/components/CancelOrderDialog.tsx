@@ -14,10 +14,12 @@ interface CancelOrderDialogProps {
   seats: string[]
   open: boolean
   onClose: () => void
+  /** Called once the cancel went through, before the dialog closes. */
+  onCancelled?: () => void
 }
 
 /** Asks for confirmation before cancelling a paid order; a refusal is explained in place. */
-export function CancelOrderDialog({ order, seats, open, onClose }: CancelOrderDialogProps) {
+export function CancelOrderDialog({ order, seats, open, onClose, onCancelled }: CancelOrderDialogProps) {
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
 
@@ -26,6 +28,7 @@ export function CancelOrderDialog({ order, seats, open, onClose }: CancelOrderDi
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.order(order.id), updated)
       void queryClient.invalidateQueries({ queryKey: queryKeys.tickets })
+      onCancelled?.()
       onClose()
     },
     onError: (failure) => {
