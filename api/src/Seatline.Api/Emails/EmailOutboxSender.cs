@@ -191,6 +191,13 @@ public sealed partial class EmailOutboxSender(
             return;
         }
 
+        if (email.Kind != OutgoingEmailKind.Confirmation)
+        {
+            // Only a lost confirmation cancels and refunds the order; a lost cancellation notice changes nothing.
+            LogCancellationUndeliverable(logger, email.OrderId, exception);
+            return;
+        }
+
         LogGaveUp(logger, email.OrderId, attempts, exception);
         try
         {
@@ -246,6 +253,10 @@ public sealed partial class EmailOutboxSender(
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Confirmation email of order {OrderId} failed {Attempts} times; marked Failed, the order is refunded")]
     private static partial void LogGaveUp(ILogger logger, Guid orderId, int attempts, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "The cancellation email of order {OrderId} could not be delivered.")]
+    private static partial void LogCancellationUndeliverable(ILogger logger, Guid orderId, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Reporting the undeliverable confirmation email of order {OrderId} failed")]

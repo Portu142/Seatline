@@ -128,10 +128,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             email.Property(e => e.Subject).HasMaxLength(500);
             email.Property(e => e.Language).HasMaxLength(2).IsRequired();
             email.Property(e => e.Status).HasConversion<string>().HasMaxLength(16);
+            email.Property(e => e.Kind).HasConversion<string>().HasMaxLength(16)
+                .HasDefaultValue(OutgoingEmailKind.Confirmation);
             email.Property(e => e.LastError).HasMaxLength(2000);
 
-            // One confirmation per order.
-            email.HasIndex(e => e.OrderId).IsUnique();
+            // One email of each kind per order.
+            email.HasIndex(e => new { e.OrderId, e.Kind }).IsUnique();
 
             // The sender's claim query: due Pending rows.
             email.HasIndex(e => e.NextAttemptAt).HasFilter("\"Status\" = 'Pending'");

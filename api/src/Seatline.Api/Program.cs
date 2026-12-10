@@ -125,6 +125,10 @@ services.AddOptions<PricingOptions>()
     .BindConfiguration(PricingOptions.SectionName)
     .ValidateOnStart();
 
+services.AddOptions<CancellationOptions>()
+    .BindConfiguration(CancellationOptions.SectionName)
+    .ValidateOnStart();
+
 // --- Payments ---------------------------------------------------------------------------------
 services.AddPayments();
 services.AddScoped<CheckoutService>();

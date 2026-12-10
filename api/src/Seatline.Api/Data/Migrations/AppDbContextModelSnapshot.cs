@@ -2023,6 +2023,13 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<string>("HtmlBody")
                         .HasColumnType("text");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("Confirmation");
+
                     b.Property<string>("Language")
                         .IsRequired()
                         .HasMaxLength(2)
@@ -2066,7 +2073,7 @@ namespace Seatline.Api.Data.Migrations
                     b.HasIndex("NextAttemptAt")
                         .HasFilter("\"Status\" = 'Pending'");
 
-                    b.HasIndex("OrderId")
+                    b.HasIndex("OrderId", "Kind")
                         .IsUnique();
 
                     b.ToTable("OutgoingEmails", (string)null);

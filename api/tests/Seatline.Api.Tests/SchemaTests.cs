@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Emails;
 using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
@@ -277,6 +278,76 @@ public sealed class SchemaTests(SeatlineApiFactory factory)
             await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{database}\" WITH (FORCE)", admin);
             await drop.ExecuteNonQueryAsync(ct);
         }
+    }
+
+    private async Task<Guid> NewEmailOrderAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var user = await factory.WithDbAsync(db => db.Users.Select(u => u.Id).FirstAsync(ct));
+        var movie = NewMovie();
+        var screening = NewScreening(movie.Id, factory.NextSlot());
+        return await factory.WithDbAsync(async db =>
+        {
+            db.Movies.Add(movie);
+            db.Screenings.Add(screening);
+            await db.SaveChangesAsync(ct);
+
+            // Refunded, so the ticket backfill (which looks for Paid orders without tickets) leaves it alone.
+            var order = Guid.NewGuid();
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO "Orders" ("Id", "UserId", "ScreeningId", "HoldId", "Amount", "Discount", "Status", "Provider", "Language", "CreatedAt")
+                VALUES ({order}, {user}, {screening.Id}, {Guid.NewGuid()}, 9.50, 0, 'Refunded', 'simulated', 'en', now());
+                """, ct);
+            return order;
+        });
+    }
+
+    private static OutgoingEmail NewEmail(Guid orderId, OutgoingEmailKind kind) => new()
+    {
+        Id = Guid.NewGuid(),
+        OrderId = orderId,
+        Kind = kind,
+        To = "schema@example.com",
+        Status = OutgoingEmailStatus.NotSent,
+        CreatedAt = DateTimeOffset.UtcNow,
+        NextAttemptAt = DateTimeOffset.UtcNow,
+    };
+
+    [Fact]
+    public async Task Outgoing_emails_are_unique_per_order_and_kind()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var order = await NewEmailOrderAsync();
+
+        await factory.WithDbAsync(async db =>
+        {
+            db.OutgoingEmails.Add(NewEmail(order, OutgoingEmailKind.Confirmation));
+            db.OutgoingEmails.Add(NewEmail(order, OutgoingEmailKind.Cancellation));
+            await db.SaveChangesAsync(ct);
+        });
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => factory.WithDbAsync(async db =>
+        {
+            db.OutgoingEmails.Add(NewEmail(order, OutgoingEmailKind.Confirmation));
+            await db.SaveChangesAsync(ct);
+        }));
+    }
+
+    [Fact]
+    public async Task Existing_email_rows_are_confirmations()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var order = await NewEmailOrderAsync();
+        var id = Guid.NewGuid();
+        await factory.WithDbAsync(db => db.Database.ExecuteSqlAsync($"""
+            INSERT INTO "OutgoingEmails" ("Id", "OrderId", "To", "Language", "Status", "Attempts", "NextAttemptAt", "CreatedAt")
+            VALUES ({id}, {order}, 'old@example.com', 'en', 'Sent', 1, now(), now());
+            """, ct));
+
+        var kind = await factory.WithDbAsync(db =>
+            db.OutgoingEmails.AsNoTracking().Where(e => e.Id == id).Select(e => e.Kind).SingleAsync(ct));
+
+        Assert.Equal(OutgoingEmailKind.Confirmation, kind);
     }
 
     /// <summary>An order and its tickets as they exist before the pricing migration (no per-seat price columns yet).</summary>

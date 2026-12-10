@@ -70,6 +70,7 @@ public static class RefundReasons
     public const string ScreeningStarted = "screening_started";
     public const string DuplicatePayment = "duplicate_payment";
     public const string EmailUndeliverable = "email_undeliverable";
+    public const string CustomerCancelled = "customer_cancelled";
 }
 
 public static class PaymentProviders

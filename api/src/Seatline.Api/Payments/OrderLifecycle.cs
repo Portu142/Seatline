@@ -148,7 +148,8 @@ public sealed class OrderLifecycle(
         {
             orderIds = await db.Orders.AsNoTracking()
                 .Where(o => o.Status == OrderStatus.Paid
-                    && db.OutgoingEmails.Any(e => e.OrderId == o.Id && e.Status == OutgoingEmailStatus.Failed)
+                    && db.OutgoingEmails.Any(e => e.OrderId == o.Id && e.Kind == OutgoingEmailKind.Confirmation
+                        && e.Status == OutgoingEmailStatus.Failed)
                     && !db.Tickets.Any(t => t.OrderId == o.Id && t.Status == TicketStatus.Used))
                 .OrderBy(o => o.CreatedAt)
                 .Select(o => o.Id)

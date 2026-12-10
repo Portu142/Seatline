@@ -41,7 +41,7 @@ public sealed class TicketBackfill(
 
         var unemailed = await db.Orders.AsNoTracking()
             .Where(o => o.Status == OrderStatus.Paid
-                && !db.OutgoingEmails.Any(e => e.OrderId == o.Id)
+                && !db.OutgoingEmails.Any(e => e.OrderId == o.Id && e.Kind == OutgoingEmailKind.Confirmation)
                 && (o.ProviderPaymentId == null || !o.ProviderPaymentId.StartsWith(DemoSalesSeeder.PaymentIdPrefix)))
             .Select(o => o.Id)
             .ToListAsync(ct);

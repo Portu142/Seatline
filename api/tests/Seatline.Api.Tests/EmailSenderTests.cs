@@ -235,6 +235,80 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
         Assert.Equal([orderId], sender.Undeliverable.Orders);
     }
 
+    /// <summary>Writes a Cancellation outbox row for the order, due at <paramref name="due"/>.</summary>
+    private Task AddCancellationRowAsync(Guid orderId, OutgoingEmailStatus status, DateTimeOffset due) =>
+        factory.WithDbAsync(async db =>
+        {
+            db.OutgoingEmails.Add(new OutgoingEmail
+            {
+                Id = Guid.NewGuid(),
+                OrderId = orderId,
+                Kind = OutgoingEmailKind.Cancellation,
+                To = "customer@example.com",
+                Subject = "Cancelled",
+                HtmlBody = "<p>Cancelled</p>",
+                TextBody = "Cancelled",
+                Status = status,
+                CreatedAt = due,
+                NextAttemptAt = due,
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+
+    private Task<OutgoingEmail> CancellationRowAsync(Guid orderId) =>
+        factory.WithDbAsync(db => db.OutgoingEmails.AsNoTracking()
+            .SingleAsync(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Cancellation, Ct));
+
+    [Fact]
+    public async Task A_failed_cancellation_email_does_not_cancel_the_order()
+    {
+        var sender = NewSender();
+        using var host = sender.Host;
+        var orderId = await PayAsync(host, "B7");
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+        await AddCancellationRowAsync(orderId, OutgoingEmailStatus.Pending, sender.Clock.GetUtcNow());
+        sender.Smtp.Fail = true;
+        var attemptsBefore = sender.Smtp.Attempts;
+
+        for (var attempt = 1; attempt <= EmailRetry.MaxAttempts; attempt++)
+        {
+            await sender.Worker.SendDueAsync(Ct);
+            var current = await CancellationRowAsync(orderId);
+            Assert.Equal(attempt, current.Attempts);
+            if (attempt < EmailRetry.MaxAttempts)
+            {
+                sender.Clock.Advance(current.NextAttemptAt - sender.Clock.GetUtcNow());
+            }
+        }
+
+        Assert.Equal(OutgoingEmailStatus.Failed, (await CancellationRowAsync(orderId)).Status);
+        Assert.Equal(EmailRetry.MaxAttempts, sender.Smtp.Attempts - attemptsBefore);
+        Assert.Empty(sender.Undeliverable.Orders);
+        var order = await factory.WithDbAsync(db => db.Orders.AsNoTracking().SingleAsync(o => o.Id == orderId, Ct));
+        Assert.Equal(OrderStatus.Paid, order.Status);
+    }
+
+    [Fact]
+    public async Task A_withdrawn_email_is_never_sent()
+    {
+        var sender = NewSender();
+        using var host = sender.Host;
+        var orderId = await PayAsync(host, "B8");
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+        await AddCancellationRowAsync(orderId, OutgoingEmailStatus.Withdrawn, sender.Clock.GetUtcNow() - TimeSpan.FromHours(1));
+        var attemptsBefore = sender.Smtp.Attempts;
+
+        sender.Clock.Advance(TimeSpan.FromMinutes(15));
+        Assert.Equal(0, await sender.Worker.SendDueAsync(Ct));
+
+        Assert.Equal(attemptsBefore, sender.Smtp.Attempts);
+        var row = await CancellationRowAsync(orderId);
+        Assert.Equal(OutgoingEmailStatus.Withdrawn, row.Status);
+        Assert.Equal(0, row.Attempts);
+        Assert.Null(row.SentAt);
+        Assert.Null(row.LeaseUntil);
+    }
+
     [Fact]
     public async Task Pending_row_without_body_is_rendered_then_sent()
     {

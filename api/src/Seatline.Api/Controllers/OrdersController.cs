@@ -147,7 +147,7 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
     {
         var userId = User.GetUserId();
         var email = await db.OutgoingEmails.AsNoTracking()
-            .Where(e => e.OrderId == id && db.Orders.Any(o => o.Id == id && o.UserId == userId))
+            .Where(e => e.OrderId == id && e.Kind == OutgoingEmailKind.Confirmation && db.Orders.Any(o => o.Id == id && o.UserId == userId))
             .Select(e => new { e.To, e.Subject, e.HtmlBody, e.Status, e.SentAt })
             .FirstOrDefaultAsync(ct);
         if (email is not { Subject: { } subject, HtmlBody: { } html })
