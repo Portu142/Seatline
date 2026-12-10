@@ -114,7 +114,7 @@ public sealed class OrderCancelEndpointTests(SeatlineApiFactory factory)
     }
 
     [Fact]
-    public async Task Refusals_are_409_with_a_reason()
+    public async Task Refusals_are_409_with_a_reason_and_unknown_or_foreign_is_404_and_anonymous_401()
     {
         var host = NewHost();
         var screening = await NewScreeningAsync();
@@ -203,6 +203,57 @@ public sealed class OrderCancelEndpointTests(SeatlineApiFactory factory)
         }
 
         Assert.Null(await UntilAsync(refunded));
+    }
+
+    [Fact]
+    public async Task Cancellable_until_is_null_for_a_failed_confirmation_and_a_cancelled_screening()
+    {
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var failed = await BuyAsync(host, screening, "G1", OutgoingEmailStatus.Failed);
+        var inCancelled = await BuyAsync(host, screening, "G2", OutgoingEmailStatus.Sent);
+
+        async Task<JsonElement> ReadAsync(Purchase p)
+        {
+            using var client = host.ClientFor(p.Token);
+            return (await JsonAsync(await client.GetAsync($"/api/orders/{p.OrderId}", Ct))).GetProperty("cancellableUntil");
+        }
+
+        Assert.Equal(JsonValueKind.Null, (await ReadAsync(failed)).ValueKind);
+        Assert.NotEqual(JsonValueKind.Null, (await ReadAsync(inCancelled)).ValueKind);
+
+        // Never leave a Paid order on a Cancelled screening in the shared DB: restore it before asserting.
+        await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
+        try
+        {
+            Assert.Equal(JsonValueKind.Null, (await ReadAsync(inCancelled)).ValueKind);
+            using var client = host.ClientFor(inCancelled.Token);
+            var response = await CancelAsync(client, inCancelled.OrderId);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("screening_cancelled", (await JsonAsync(response)).GetProperty("reason").GetString());
+        }
+        finally
+        {
+            await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Scheduled), Ct));
+        }
+    }
+
+    [Fact]
+    public async Task Cancel_past_the_window_is_409_too_late()
+    {
+        // The window is longer than the time left, so the real-clock host refuses without a fake clock.
+        var host = NewHost(b => b.UseSetting("Cancellations:Window", "36500.00:00:00"));
+        var purchase = await BuyAsync(host, await NewScreeningAsync(), "G3", OutgoingEmailStatus.Sent);
+        using var client = host.ClientFor(purchase.Token);
+
+        var response = await CancelAsync(client, purchase.OrderId);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("too_late", (await JsonAsync(response)).GetProperty("reason").GetString());
+        var order = await JsonAsync(await client.GetAsync($"/api/orders/{purchase.OrderId}", Ct));
+        Assert.Equal(JsonValueKind.Null, order.GetProperty("cancellableUntil").ValueKind);
     }
 
     [Fact]

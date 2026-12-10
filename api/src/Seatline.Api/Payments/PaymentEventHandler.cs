@@ -343,8 +343,7 @@ public sealed class PaymentEventHandler(
             // charge" (the order is not Paid). The customer path refused both above, so this only touches screening
             // cancels. "No email, no charge" keeps its Failed row: that is what happened.
             await db.OutgoingEmails
-                .Where(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation
-                    && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed))
+                .ConfirmationInFlight(orderId)
                 .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn), ct);
 
             // Queued with the cancel, its reason saved alongside (the sender re-renders a body-less row from it).
@@ -389,15 +388,12 @@ public sealed class PaymentEventHandler(
             return CancelRefusals.ScreeningCancelled;
         }
 
-        if (now > startsAt - cancellationOptions.Value.Window)
+        if (CancelRules.IsTooLate(startsAt, now, cancellationOptions.Value.Window))
         {
             return CancelRefusals.TooLate;
         }
 
-        var confirming = await db.OutgoingEmails.AnyAsync(
-            e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation
-                && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed),
-            ct);
+        var confirming = await db.OutgoingEmails.ConfirmationInFlight(orderId).AnyAsync(ct);
         return confirming ? CancelRefusals.Confirming : null;
     }
 

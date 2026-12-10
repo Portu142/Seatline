@@ -12,7 +12,8 @@ public static class OrderQueries
     /// One of the user's orders as the API shows it, the film title in Spanish when <paramref name="spanish"/>.
     /// Null when it does not exist or is someone else's. <see cref="OrderDto.CancellableUntil"/> follows the rule of
     /// <see cref="PaymentEventHandler.CancelByCustomerAsync"/>: Paid, screening not Cancelled, no Pending or Failed
-    /// confirmation email, and <paramref name="clock"/> not past the start minus <paramref name="window"/>.
+    /// confirmation email, and <paramref name="clock"/> not past the start minus <paramref name="window"/> (see
+    /// <see cref="CancelRules"/>). A Used ticket can still refuse the cancel (<c>ticket_used</c>) after this shows.
     /// </summary>
     public static async Task<OrderDto?> GetDtoAsync(
         AppDbContext db, Guid orderId, Guid userId, bool spanish, TimeProvider clock, TimeSpan window,
@@ -48,12 +49,10 @@ public static class OrderQueries
         if (order.Status == OrderStatus.Paid)
         {
             var deadline = screening.StartsAt - window;
-            if (clock.GetUtcNow() <= deadline
+            if (!CancelRules.IsTooLate(screening.StartsAt, clock.GetUtcNow(), window)
                 && !await db.Screenings.AsNoTracking()
                     .AnyAsync(s => s.Id == order.ScreeningId && s.Status == ScreeningStatus.Cancelled, ct)
-                && !await db.OutgoingEmails.AsNoTracking().AnyAsync(
-                    e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation
-                        && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed), ct))
+                && !await db.OutgoingEmails.AsNoTracking().ConfirmationInFlight(orderId).AnyAsync(ct))
             {
                 cancellableUntil = deadline;
             }
