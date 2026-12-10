@@ -23,6 +23,7 @@ public sealed class AdminScreeningsController(
     IOccupancyNotifier occupancy,
     OrderLifecycle orders,
     IServiceScopeFactory scopes,
+    IHostApplicationLifetime lifetime,
     ILogger<AdminScreeningsController> logger) : ControllerBase
 {
     private readonly ScreeningOptions _options = options.Value;
@@ -220,14 +221,24 @@ public sealed class AdminScreeningsController(
         return ToDto(screening, screening.Movie.TitleIn(Spanish));
     }
 
-    private void RefundInBackground(Guid screeningId) =>
+    private void RefundInBackground(Guid screeningId)
+    {
+        // Not tied to the request, but stopped with the application: the sweeper finishes whatever is left.
+        var stopping = lifetime.ApplicationStopping;
         _ = Task.Run(async () =>
         {
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<OrderLifecycle>()
-                    .CancelPaidOrdersOfScreeningAsync(screeningId, CancellationToken.None);
+                    .CancelPaidOrdersOfScreeningAsync(screeningId, stopping);
+            }
+            catch (Exception e) when (
+                stopping.IsCancellationRequested && e is OperationCanceledException or ObjectDisposedException)
+            {
+                logger.LogWarning(
+                    e, "Refunding the orders of cancelled screening {ScreeningId} stopped at shutdown; the sweeper finishes it.",
+                    screeningId);
             }
             catch (Exception e)
             {
@@ -235,6 +246,7 @@ public sealed class AdminScreeningsController(
                     e, "Refunding the orders of cancelled screening {ScreeningId} failed; the sweeper retries.", screeningId);
             }
         });
+    }
 
     private async Task NotifyFreedAsync(Guid screeningId, IReadOnlyList<Guid> seatIds)
     {

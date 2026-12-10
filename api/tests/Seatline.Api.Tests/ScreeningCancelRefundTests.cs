@@ -239,6 +239,33 @@ public sealed class ScreeningCancelRefundTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task The_sweeper_refunds_a_failed_email_order_of_a_cancelled_screening_as_screening_cancelled()
+    {
+        // Ruling T5a: the cancelled-screening step runs before "no email, no charge", so such an order keeps its seats
+        // sold and is labelled screening_cancelled, never email_undeliverable with its seats released.
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var orderId = await BuyAsync(host, screening.Id, OutgoingEmailStatus.Failed, "B5", "B6");
+        await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
+
+        await host.App.Services.GetServices<IHostedService>().OfType<ExpiredHoldsSweeper>().Single().RunOnceAsync(Ct);
+
+        var order = Assert.Single(await OrdersAsync(screening.Id));
+        Assert.Equal(orderId, order.Id);
+        Assert.Equal(OrderStatus.Refunded, order.Status);
+        Assert.Equal(RefundReasons.ScreeningCancelled, order.RefundReason);
+        Assert.Equal(1, RefundsOf(host, orderId));
+        var rows = await factory.WithDbAsync(db => db.SeatReservations.AsNoTracking()
+            .Where(r => r.ScreeningId == screening.Id).ToListAsync(Ct));
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.Equal(ReservationStatus.Sold, r.Status));
+        var confirmation = await factory.WithDbAsync(db => db.OutgoingEmails.AsNoTracking()
+            .SingleAsync(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation, Ct));
+        Assert.Equal(OutgoingEmailStatus.Withdrawn, confirmation.Status);
+    }
+
+    [Fact]
     public async Task Gateway_outage_leaves_orders_refunding_for_the_sweeper()
     {
         var host = NewHost();
