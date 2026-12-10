@@ -19,6 +19,7 @@ export const en = {
     couponNotFound: 'We couldn’t find that coupon.',
     defaultTypeFixed: 'The default ticket type stays at no discount and cannot be deactivated.',
     couponCodeExists: 'A coupon with that code already exists.',
+    screeningStarted: "This screening has already started, so it can't be cancelled.",
     couponTermsLocked: 'This coupon has been used, so its code, kind and value can no longer change.',
   },
   roles: {
@@ -516,7 +517,9 @@ export const en = {
     cancelLabel: (title: string, time: string) => `Cancel ${title} at ${time}`,
     confirmCancel: (title: string, time: string) => `Cancel the screening of "${title}" at ${time}?`,
     cancelFailed: 'Could not cancel the screening.',
-    hasSoldSeats: 'Seats for this screening have already been sold, so it cannot be cancelled.',
+    confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
+      `Cancel "${title}" at ${time}? ${orders} ${orders === 1 ? 'purchase' : 'purchases'} (${seats} ${seats === 1 ? 'seat' : 'seats'}) will be refunded in full and the buyers emailed.`,
+    alreadyStarted: 'Already started',
   },
   screeningForm: {
     movie: 'Movie',

@@ -21,6 +21,7 @@ export const es: Messages = {
     couponNotFound: 'No hemos encontrado ese cupón.',
     defaultTypeFixed: 'El tipo de entrada por defecto no lleva descuento y no se puede desactivar.',
     couponCodeExists: 'Ya existe un cupón con ese código.',
+    screeningStarted: 'Esta sesión ya ha empezado, así que no se puede cancelar.',
     couponTermsLocked: 'Este cupón ya se ha usado, así que su código, tipo y valor no se pueden cambiar.',
   },
   roles: {
@@ -521,7 +522,9 @@ export const es: Messages = {
     cancelLabel: (title: string, time: string) => `Cancelar ${title} a las ${time}`,
     confirmCancel: (title: string, time: string) => `¿Cancelar la sesión de «${title}» a las ${time}?`,
     cancelFailed: 'No se ha podido cancelar la sesión.',
-    hasSoldSeats: 'Esta sesión ya tiene butacas vendidas, así que no se puede cancelar.',
+    confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
+      `¿Cancelar «${title}» a las ${time}? Se reembolsará íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}) y se avisará por correo a los compradores.`,
+    alreadyStarted: 'Ya ha empezado',
   },
   screeningForm: {
     movie: 'Película',
