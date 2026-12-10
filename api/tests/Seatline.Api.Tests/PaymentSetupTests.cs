@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Tests.Infrastructure;
 
 namespace Seatline.Api.Tests;
@@ -56,7 +57,15 @@ public sealed class PaymentSetupTests(SeatlineApiFactory factory)
             Provider = PaymentProviders.Simulated,
             ProviderSessionId = session,
             CreatedAt = DateTimeOffset.UtcNow,
-            Seats = [new OrderSeat { SeatId = HallLayout.SeatId("A", 1), Row = "A", Number = 1 }],
+            Seats = [new OrderSeat
+            {
+                SeatId = HallLayout.SeatId("A", 1),
+                Row = "A",
+                Number = 1,
+                TicketTypeId = DefaultTicketTypes.GeneralId,
+                ListPrice = 19.00m,
+                PaidPrice = 19.00m,
+            }],
         };
 
         var first = NewOrder(sessionId);

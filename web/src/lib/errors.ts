@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 import { ApiError } from './api'
+import { couponRejectionMessage } from './pricing'
 
 /** API problem titles worth a translated message; any other 4xx stays generic. */
 const KNOWN_TITLES: Record<string, string> = {
@@ -11,6 +12,13 @@ const KNOWN_TITLES: Record<string, string> = {
   'Movie not found.': t.errors.notFound,
   'Screening is not on sale.': t.errors.notOnSale,
   'Account locked': t.errors.locked,
+  'Ticket type not available.': t.errors.ticketTypeUnavailable,
+  'Seat not in hold.': t.errors.seatNotInHold,
+  'Ticket type not found.': t.errors.ticketTypeNotFound,
+  'Coupon not found.': t.errors.couponNotFound,
+  'Default ticket type is fixed.': t.errors.defaultTypeFixed,
+  'Coupon code already exists.': t.errors.couponCodeExists,
+  'Coupon terms are locked.': t.errors.couponTermsLocked,
 }
 
 /** A rejected request the person can act on (validation, conflict, bad credentials). */
@@ -24,6 +32,7 @@ export function isClientError(error: unknown): error is ApiError {
  */
 export function clientErrorMessage(error: ApiError): string {
   const title = typeof error.body?.title === 'string' ? error.body.title : error.message
+  if (title === 'Coupon not accepted.') return couponRejectionMessage(error.body?.reason)
   const known = KNOWN_TITLES[title] ?? KNOWN_TITLES[error.message]
   if (known) return known
   return error.status === 400 ? t.errors.invalid : t.errors.generic
@@ -39,4 +48,28 @@ export function humanError(error: unknown): string {
   }
   if (error instanceof TypeError) return t.errors.offline
   return t.errors.generic
+}
+
+/** What the page does after a failed checkout. */
+export interface CheckoutFailure {
+  notice: string
+  /** The server refused the coupon: stop sending it. */
+  dropCoupon: boolean
+  /** A ticket type is gone: reload the list. */
+  refreshTypes: boolean
+  /** The hold itself is gone (404): re-read it. */
+  holdGone: boolean
+}
+
+/** A known, translated problem keeps its message; anything else is the generic "could not open the payment page". */
+export function checkoutFailure(error: unknown): CheckoutFailure {
+  const title = error instanceof ApiError && typeof error.body?.title === 'string' ? error.body.title : null
+  const message = error instanceof ApiError ? clientErrorMessage(error) : t.errors.generic
+  const generic = message === t.errors.generic || message === t.errors.invalid
+  return {
+    notice: generic ? t.screening.payFailed : message,
+    dropCoupon: title === 'Coupon not accepted.',
+    refreshTypes: title === 'Ticket type not available.',
+    holdGone: error instanceof ApiError && error.status === 404,
+  }
 }

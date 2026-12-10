@@ -14,6 +14,7 @@ using Seatline.Api.Data;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
 using Seatline.Api.Tickets;
@@ -220,7 +221,15 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
             Status = OrderStatus.Pending,
             Provider = PaymentProviders.Simulated,
             CreatedAt = Now,
-            Seats = [new OrderSeat { SeatId = seat, Row = "F", Number = 10 }],
+            Seats = [new OrderSeat
+            {
+                SeatId = seat,
+                Row = "F",
+                Number = 10,
+                TicketTypeId = DefaultTicketTypes.GeneralId,
+                ListPrice = ordered.Price,
+                PaidPrice = ordered.Price,
+            }],
         });
         await _db.SaveChangesAsync(Ct);
         _db.ChangeTracker.Clear();
@@ -236,6 +245,44 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
     }
 
     [Fact]
+    public async Task Seeds_reduced_tickets_and_coupon_orders_deterministically()
+    {
+        await SeedAsync();
+
+        var tickets = await _db.Tickets.AsNoTracking().ToListAsync(Ct);
+        var reduced = tickets.Count(t => t.TicketTypeId == DefaultTicketTypes.ReducedId);
+        Assert.InRange(reduced, tickets.Count / 10, tickets.Count * 3 / 10);
+        Assert.All(tickets, t => Assert.Contains(t.TicketTypeId, new[] { DefaultTicketTypes.GeneralId, DefaultTicketTypes.ReducedId }));
+
+        var coupon = await _db.Coupons.AsNoTracking().SingleAsync(c => c.Code == DemoCatalogSeeder.DemoCouponCode, Ct);
+        var withCoupon = await _db.Orders.AsNoTracking().Where(o => o.CouponId == coupon.Id).ToListAsync(Ct);
+        Assert.NotEmpty(withCoupon);
+        Assert.All(withCoupon, o => Assert.True(o.Discount > 0m));
+        Assert.True(withCoupon.Count <= coupon.MaxUses);
+        Assert.Equal(withCoupon.Count, withCoupon.Select(o => o.UserId).Distinct().Count());
+        Assert.All(
+            await _db.Orders.AsNoTracking().Where(o => o.CouponId == null).ToListAsync(Ct),
+            o => Assert.Equal(0m, o.Discount));
+
+        var before = await _db.Orders.AsNoTracking().OrderBy(o => o.Id).Select(o => new { o.Id, o.Amount, o.CouponId }).ToListAsync(Ct);
+        Assert.Equal(0, await SeedAsync());
+        var after = await _db.Orders.AsNoTracking().OrderBy(o => o.Id).Select(o => new { o.Id, o.Amount, o.CouponId }).ToListAsync(Ct);
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task Seeded_orders_get_no_coupon_when_the_demo_coupon_is_missing()
+    {
+        _db.Coupons.RemoveRange(await _db.Coupons.ToListAsync(Ct));
+        await _db.SaveChangesAsync(Ct);
+
+        await SeedAsync();
+
+        Assert.NotEmpty(await _db.Orders.AsNoTracking().ToListAsync(Ct));
+        Assert.Empty(await _db.Orders.AsNoTracking().Where(o => o.CouponId != null).ToListAsync(Ct));
+    }
+
+    [Fact]
     public async Task Seeded_rows_match_a_real_purchase()
     {
         await SeedAsync();
@@ -243,7 +290,6 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         var orders = await _db.Orders.AsNoTracking().Include(o => o.Seats).ToListAsync(Ct);
         var reservations = (await _db.SeatReservations.AsNoTracking().ToListAsync(Ct)).ToLookup(r => r.HoldId);
         var tickets = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToLookup(t => t.OrderId);
-        var prices = await _db.Screenings.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Price, Ct);
         Assert.NotEmpty(orders);
 
         foreach (var order in orders)
@@ -254,7 +300,8 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
             Assert.True(order.CreatedAt <= order.PaidAt);
             Assert.True(order.PaidAt <= Now);
             Assert.StartsWith(DemoSalesSeeder.PaymentIdPrefix, order.ProviderPaymentId);
-            Assert.Equal(order.Seats.Count * prices[order.ScreeningId], order.Amount);
+            Assert.Equal(order.Seats.Sum(x => x.PaidPrice), order.Amount);
+            Assert.Equal(order.Seats.Sum(x => x.ListPrice) - order.Discount, order.Amount);
             Assert.Contains(order.Language, new[] { OrderLanguages.English, OrderLanguages.Spanish });
 
             var held = reservations[order.HoldId].ToList();
@@ -420,7 +467,15 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
             ProviderPaymentId = "sim_pay_real",
             CreatedAt = Now,
             PaidAt = Now,
-            Seats = [new OrderSeat { SeatId = HallLayout.SeatId("A", number), Row = "A", Number = number }],
+            Seats = [new OrderSeat
+            {
+                SeatId = HallLayout.SeatId("A", number),
+                Row = "A",
+                Number = number,
+                TicketTypeId = DefaultTicketTypes.GeneralId,
+                ListPrice = screening.Price,
+                PaidPrice = screening.Price,
+            }],
         };
         _db.Orders.Add(order);
         _db.Tickets.AddRange(Ticket.IssueFor(order, Now));

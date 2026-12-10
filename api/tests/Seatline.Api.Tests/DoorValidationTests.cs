@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
 using Seatline.Api.Tickets;
@@ -52,6 +53,38 @@ public sealed class DoorValidationTests(SeatlineApiFactory factory)
         Assert.Equal(HttpStatusCode.Created, holdResponse.StatusCode);
         var hold = (await holdResponse.Content.ReadFromJsonAsync<HoldDto>(Ct))!;
         var checkoutResponse = await client.PostAsync($"/api/holds/{hold.HoldId}/checkout", null, Ct);
+        Assert.Equal(HttpStatusCode.OK, checkoutResponse.StatusCode);
+        var orderId = (await checkoutResponse.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!.OrderId;
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Equal(
+                OrderStatus.Paid,
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                    .HandlePaidAsync(orderId, $"pi_{orderId:N}", Ct));
+        }
+
+        return await factory.WithDbAsync(db => db.Tickets.AsNoTracking()
+            .Where(t => t.OrderId == orderId).OrderBy(t => t.Row).ThenBy(t => t.Number).ToListAsync(Ct));
+    }
+
+    /// <summary>A new customer buys one seat per entry, each with its own ticket type; returns the tickets in seat order.</summary>
+    private async Task<List<Ticket>> BuyTypedAsync(
+        WebApplicationFactory<Program> host, Guid screeningId, params (string Seat, Guid Type)[] seats)
+    {
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = users[0].Client.DefaultRequestHeaders.Authorization;
+        users[0].Client.Dispose();
+
+        var holdResponse = await client.PostAsJsonAsync(
+            $"/api/screenings/{screeningId}/holds", new CreateHoldRequest([.. seats.Select(s => S(s.Seat))]), Ct);
+        Assert.Equal(HttpStatusCode.Created, holdResponse.StatusCode);
+        var hold = (await holdResponse.Content.ReadFromJsonAsync<HoldDto>(Ct))!;
+        var checkoutResponse = await client.PostAsJsonAsync(
+            $"/api/holds/{hold.HoldId}/checkout",
+            new CheckoutRequest("en", [.. seats.Select(s => new SeatTypeChoice(S(s.Seat), s.Type))]),
+            Ct);
         Assert.Equal(HttpStatusCode.OK, checkoutResponse.StatusCode);
         var orderId = (await checkoutResponse.Content.ReadFromJsonAsync<CheckoutDto>(Ct))!.OrderId;
 
@@ -365,5 +398,41 @@ public sealed class DoorValidationTests(SeatlineApiFactory factory)
         Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(customer, screening.Id, code)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await PostAsync(anonymous, screening.Id, code)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PostAsync(admin, screening.Id, code)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_valid_verdict_carries_the_ticket_type_and_whether_it_needs_proof()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var tickets = await BuyTypedAsync(
+            host, screening.Id, ("J1", DefaultTicketTypes.GeneralId), ("J2", DefaultTicketTypes.ReducedId));
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        var general = await ValidateAsync(door, screening.Id, CodeOf(tickets[0].Id));
+        var reduced = await ValidateAsync(door, screening.Id, CodeOf(tickets[1].Id));
+        var again = await ValidateAsync(door, screening.Id, CodeOf(tickets[1].Id));
+
+        Assert.Equal("Valid", general.Result);
+        Assert.Equal(new VerdictTicketTypeDto("General", false), general.TicketType);
+        Assert.Equal("Valid", reduced.Result);
+        Assert.Equal(new VerdictTicketTypeDto("Reduced", true), reduced.TicketType);
+        Assert.Equal("AlreadyUsed", again.Result);
+        Assert.Null(again.TicketType);
+    }
+
+    [Fact]
+    public async Task Verdicts_that_are_not_valid_carry_no_ticket_type()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var other = await NewScreeningAsync();
+        var tickets = await BuyTypedAsync(host, other.Id, ("J3", DefaultTicketTypes.ReducedId));
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        var verdict = await ValidateAsync(door, screening.Id, CodeOf(tickets[0].Id));
+
+        Assert.Equal("NotValid", verdict.Result);
+        Assert.Null(verdict.TicketType);
     }
 }

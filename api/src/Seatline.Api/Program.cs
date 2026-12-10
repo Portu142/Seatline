@@ -18,6 +18,7 @@ using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.OpenApi;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Sales;
 using Seatline.Api.Tickets;
@@ -120,11 +121,16 @@ services.AddOptions<ScreeningOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
+services.AddOptions<PricingOptions>()
+    .BindConfiguration(PricingOptions.SectionName)
+    .ValidateOnStart();
+
 // --- Payments ---------------------------------------------------------------------------------
 services.AddPayments();
 services.AddScoped<CheckoutService>();
 services.AddScoped<PaymentEventHandler>();
 services.AddScoped<OrderLifecycle>();
+services.AddScoped<CouponRules>();
 
 // --- Tickets ----------------------------------------------------------------------------------
 services.AddOptions<TicketOptions>()

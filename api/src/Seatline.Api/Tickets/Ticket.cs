@@ -27,6 +27,10 @@ public sealed class Ticket
 
     public int Number { get; set; }
 
+    public Guid TicketTypeId { get; set; }
+
+    public decimal PaidPrice { get; set; }
+
     public TicketStatus Status { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
@@ -48,6 +52,8 @@ public sealed class Ticket
                 SeatId = seat.SeatId,
                 Row = seat.Row,
                 Number = seat.Number,
+                TicketTypeId = seat.TicketTypeId,
+                PaidPrice = seat.PaidPrice,
                 Status = TicketStatus.Valid,
                 CreatedAt = now,
             })];

@@ -8,7 +8,7 @@ namespace Seatline.Api.Tickets;
 
 /// <summary>
 /// Draws an order's tickets as a printable PDF: one A6 page per ticket with the movie, date and time, hall, row and
-/// seat, a large QR code and the order number, in the Seatline identity (paper, ink, ticket yellow). The wording and
+/// seat, its ticket type and paid price (and the order's coupon discount, if any), a large QR code and the order number, in the Seatline identity (paper, ink, ticket yellow). The wording and
 /// the date format are the email's (<see cref="TicketEmailRenderer.Labels"/>), so both agree. Pure CPU, no I/O.
 /// Uses QuestPDF's bundled default font (Lato): the web's Archivo ships only as woff2, which QuestPDF cannot embed.
 /// </summary>
@@ -49,26 +49,39 @@ public static class TicketPdf
 
                     page.Content().Border(1.5f).BorderColor(Ink).Background(Colors.White).Column(column =>
                     {
-                        column.Item().Background(TicketYellow).Padding(10)
+                        column.Item().Background(TicketYellow).Padding(6)
                             .Text("SEATLINE").FontSize(10).Bold().LetterSpacing(0.15f);
 
-                        column.Item().Padding(12).Column(body =>
+                        column.Item().Padding(8).Column(body =>
                         {
-                            body.Spacing(4);
-                            body.Item().Text(doc.MovieTitle).FontSize(18).ExtraBold().ClampLines(3);
+                            body.Spacing(2);
+                            body.Item().Text(doc.MovieTitle).FontSize(16).ExtraBold().ClampLines(2);
                             body.Item().Text($"{labels.Date} · {labels.Time}").FontSize(11);
                             body.Item().Text(labels.Hall).FontSize(11);
-                            body.Item().PaddingTop(6).Text($"{labels.Row} {ticket.Row} · {labels.Seat} {ticket.Number}")
+                            body.Item().PaddingTop(3).Text($"{labels.Row} {ticket.Row} · {labels.Seat} {ticket.Number}")
                                 .FontSize(16).Bold();
+                            // The price sits in its own column so a long type name can never clamp it away.
+                            body.Item().Row(row =>
+                            {
+                                row.Spacing(6);
+                                row.RelativeItem().Text($"{labels.Type}: {ticket.TicketTypeName}").FontSize(10).ClampLines(2);
+                                row.AutoItem().Text($"{labels.Paid} {TicketEmailRenderer.Price(doc, ticket.Price)}")
+                                    .FontSize(10).SemiBold();
+                            });
+                            if (labels.OrderDiscountLabel is not null)
+                            {
+                                body.Item().Text($"{labels.OrderDiscountLabel}: {labels.DiscountAmount}")
+                                    .FontSize(9).FontColor(InkSoft).ClampLines(2);
+                            }
                         });
 
                         column.Item().PaddingHorizontal(12).LineHorizontal(1).LineColor(InkSoft);
 
-                        column.Item().AlignCenter().PaddingVertical(10).Width(150).Image(qr);
+                        column.Item().AlignCenter().PaddingVertical(2).Width(150).Image(qr);
 
                         column.Item().PaddingHorizontal(12).AlignCenter()
                             .Text(show).FontSize(8).FontColor(InkSoft);
-                        column.Item().PaddingTop(2).PaddingBottom(10).AlignCenter()
+                        column.Item().PaddingTop(2).PaddingBottom(6).AlignCenter()
                             .Text($"{labels.Order} {labels.OrderNumber}").FontSize(9).SemiBold();
                     });
                 });

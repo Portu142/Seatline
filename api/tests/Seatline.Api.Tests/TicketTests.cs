@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using Seatline.Api.Catalog;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
 using Seatline.Api.Tickets;
@@ -180,6 +181,8 @@ public sealed class TicketTests(SeatlineApiFactory factory)
                 SeatId = S("E4"),
                 Row = "E",
                 Number = 4,
+                TicketTypeId = DefaultTicketTypes.GeneralId,
+                PaidPrice = 9.50m,
                 Status = TicketStatus.Valid,
                 CreatedAt = DateTimeOffset.UtcNow,
             });

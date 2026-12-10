@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { useAuth } from '../auth/useAuth'
 import { HoldAction, HoldPanel } from '../components/HoldPanel'
 import { MobileBuyBar } from '../components/MobileBuyBar'
+import { PriceBreakdown } from '../components/PriceBreakdown'
 import { Poster } from '../components/Poster'
 import { RatingBadge } from '../components/RatingBadge'
 import { SeatLegend, SeatMap } from '../components/SeatMap'
@@ -11,8 +12,10 @@ import { language, locale, t } from '../i18n'
 import { LoadError } from '../components/LoadError'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
+import { checkoutFailure } from '../lib/errors'
 import { remainingSeconds, serverOffsetMs } from '../lib/countdown'
 import { formatDay, formatTime, localDate } from '../lib/dates'
+import { checkoutSelection, priceReady, pricingApi, totalToShow, type SeatTypeChoice } from '../lib/pricing'
 import { purchaseApi, type MyHold, type SeatMap as SeatMapData, type SeatMapSeat } from '../lib/purchase'
 import {
   MAX_SEATS,
@@ -68,6 +71,10 @@ function Screening({ id }: { id: string }) {
   })
 
   const [selected, setSelected] = useState<string[]>(() => loadSelection(id))
+  /** Ticket type per seat id; a seat without an entry has the default type. */
+  const [typeChoices, setTypeChoices] = useState<Record<string, string>>({})
+  /** The code the person applied (accepted or not); the quote says whether it counts. */
+  const [coupon, setCoupon] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [closedBySale, setClosedBySale] = useState(false)
   /** Seats of the hold request in flight: their live "held" updates are ours, not someone else's. */
@@ -75,6 +82,35 @@ function Screening({ id }: { id: string }) {
 
   const hold = signedIn ? (myHold.data ?? null) : null
   const holdSeatIds = useMemo(() => new Set(hold?.seats.map((seat) => seat.id) ?? []), [hold])
+
+  // Ticket types and the server's price for the held seats. The quote is the source of the total while a hold exists.
+  const ticketTypes = useQuery({
+    queryKey: ['ticketTypes'],
+    queryFn: pricingApi.ticketTypes,
+    staleTime: 10 * 60_000,
+    enabled: hold !== null,
+  })
+  const defaultTypeId = (ticketTypes.data?.find((type) => type.isDefault) ?? ticketTypes.data?.[0])?.id
+  const effectiveChoices = useMemo(() => {
+    const valid = new Set(ticketTypes.data?.map((type) => type.id))
+    return Object.fromEntries(Object.entries(typeChoices).filter(([, typeId]) => valid.has(typeId)))
+  }, [typeChoices, ticketTypes.data])
+  const quoteSeats = useMemo<SeatTypeChoice[]>(
+    () =>
+      hold && defaultTypeId
+        ? hold.seats.map((seat) => ({ seatId: seat.id, ticketTypeId: effectiveChoices[seat.id] ?? defaultTypeId }))
+        : [],
+    [hold, defaultTypeId, effectiveChoices],
+  )
+  const quoteHoldId = hold?.holdId
+  const quote = useQuery({
+    queryKey: ['quote', quoteHoldId, quoteSeats, coupon],
+    queryFn: () => pricingApi.quote(quoteHoldId!, { seats: quoteSeats, couponCode: coupon }),
+    enabled: quoteHoldId !== undefined && quoteSeats.length > 0,
+    retry: false,
+    // Keep the last total on screen while a change is priced, but never one from another hold.
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === quoteHoldId ? previous : undefined),
+  })
 
   // Track the live hold during render (no effect needed): adopt its seats when arriving with an empty
   // selection (back from the payment page), and notice when a hold we had is gone.
@@ -223,7 +259,9 @@ function Screening({ id }: { id: string }) {
   })
 
   const payMutation = useMutation({
-    mutationFn: (holdId: string) => purchaseApi.checkout(holdId, language),
+    // The coupon goes only when the last quote accepted it; the server prices again either way.
+    mutationFn: (holdId: string) =>
+      purchaseApi.checkout(holdId, language, checkoutSelection(quoteSeats, quote.data, coupon)),
     onSuccess: (checkout, holdId) => {
       // Coming back from the payment page, the page adopts the hold's seats; a paid order must not leave a
       // stale selection behind for the next visit. The marker lets the page say so if the hold ran out meanwhile.
@@ -232,9 +270,12 @@ function Screening({ id }: { id: string }) {
       window.location.assign(checkout.paymentUrl)
     },
     onError: (error) => {
-      setNotice(t.screening.payFailed)
+      const failure = checkoutFailure(error)
+      setNotice(failure.notice)
+      if (failure.dropCoupon) setCoupon(null)
+      if (failure.refreshTypes) void queryClient.invalidateQueries({ queryKey: ['ticketTypes'] })
       // 404: the hold is gone; my-hold tells the page so and the selection resets.
-      if (error instanceof ApiError && error.status === 404) {
+      if (failure.holdGone) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.myHold(id) })
       }
     },
@@ -302,8 +343,28 @@ function Screening({ id }: { id: string }) {
     holdMutation.mutate(seatIds)
   }
 
-  const total = euro.format(chosenSeats.length * show.price)
+  const fallbackTotal = euro.format(chosenSeats.length * show.price)
+  const quoted = heldExactly ? quote.data : undefined
+  const total = euro.format(totalToShow(quoted, chosenSeats.length, show.price))
   const panelRemaining = heldExactly ? remaining : null
+  // While the quote prices the held seats, Pay waits for its current answer: the button must not name a stale or
+  // fallback amount. Without a quote (no ticket types to choose from) the fallback is exactly what checkout charges.
+  const quoteActive = heldExactly && quoteSeats.length > 0
+  const payReady = priceReady(quoteActive, quote)
+  const details =
+    heldExactly && ticketTypes.data && ticketTypes.data.length > 0 ? (
+      <PriceBreakdown
+        seats={chosenSeats}
+        types={ticketTypes.data}
+        choices={effectiveChoices}
+        onChoose={(seatId, typeId) => setTypeChoices((current) => ({ ...current, [seatId]: typeId }))}
+        quote={quoted}
+        fallbackTotal={fallbackTotal}
+        couponCode={coupon}
+        onApplyCoupon={setCoupon}
+        onRemoveCoupon={() => setCoupon(null)}
+      />
+    ) : undefined
   // One primary action, shown by the desktop panel and the phone bar alike (only one of them is visible at a time).
   const action = closed ? null : (
     <HoldAction
@@ -315,6 +376,9 @@ function Screening({ id }: { id: string }) {
       waiting={authStatus === 'loading'}
       holding={holdMutation.isPending}
       paying={payMutation.isPending || payMutation.isSuccess}
+      priceReady={payReady}
+      priceError={quoteActive && quote.isError ? quote.error : undefined}
+      onRetryPrice={() => void quote.refetch()}
       onContinue={onContinue}
       onPay={() => hold && payMutation.mutate(hold.holdId)}
     />
@@ -350,6 +414,7 @@ function Screening({ id }: { id: string }) {
             </span>
             <span>{t.screening.hall}</span>
             <span>{t.screening.perSeat(euro.format(show.price))}</span>
+            {show.isSpectatorDay && <span className="font-medium text-ink">{t.pricing.spectatorDay}</span>}
             <span>{t.billboard.minutes(show.durationMinutes)}</span>
             <RatingBadge rating={show.ageRating} />
           </p>
@@ -377,11 +442,12 @@ function Screening({ id }: { id: string }) {
             seatNames={chosenSeats.map((seat) => t.screening.seatName(seat.row, seat.number))}
             total={total}
             remaining={panelRemaining}
+            details={details}
             action={action}
           />
         </div>
       </div>
-      <MobileBuyBar seats={chosenSeats} total={total} remaining={panelRemaining} action={action} />
+      <MobileBuyBar seats={chosenSeats} total={total} remaining={panelRemaining} details={details} action={action} />
     </div>
   )
 }

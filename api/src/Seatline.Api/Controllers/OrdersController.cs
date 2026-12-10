@@ -1,11 +1,14 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
+using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Controllers;
@@ -17,12 +20,17 @@ namespace Seatline.Api.Controllers;
 public sealed class OrdersController(CheckoutService checkout, AppDbContext db) : ControllerBase
 {
     /// <summary>
-    /// Starts the payment of a hold and returns where to pay. Calling it again for the same hold returns the same order.
-    /// The optional body carries the purchase language ("en" or "es"; anything else or no body means "en"), which the
-    /// confirmation email and the PDF use; a repeated checkout updates it while the order is still Pending.
+    /// Starts the payment of a hold and returns where to pay. The optional body carries the purchase language ("en" or
+    /// "es"; anything else or no body means "en"), which the confirmation email and the PDF use, the ticket type of each
+    /// seat (a seat left out is General) and a coupon code. The server prices it. Calling it again for the same hold
+    /// and selection returns the same order (updating its language while it is Pending); another selection replaces
+    /// it. A coupon that cannot be used is a 409 with a <c>reason</c> (one of <see cref="CouponRejections"/>) and
+    /// creates nothing. Rate limited per user like the quote, so the reasons cannot be used to guess codes.
     /// </summary>
     [HttpPost("holds/{holdId:guid}/checkout")]
+    [EnableRateLimiting(HoldOptions.RateLimitPolicy)]
     [ProducesResponseType<CheckoutDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
@@ -30,12 +38,17 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
     {
         try
         {
-            return await checkout.StartAsync(holdId, User.GetUserId(), request?.Language, ct) switch
+            return await checkout.StartAsync(holdId, User.GetUserId(), request ?? new CheckoutRequest(null), ct) switch
             {
                 CheckoutResult.Started started => Ok(new CheckoutDto(started.OrderId, started.PaymentUrl)),
                 CheckoutResult.NotFound => Problem(statusCode: StatusCodes.Status404NotFound, title: "Hold not found."),
                 CheckoutResult.Closed closed => Problem(
                     statusCode: StatusCodes.Status409Conflict, title: "Screening is not on sale.", detail: closed.Detail),
+                CheckoutResult.SeatNotInHold => Problem(
+                    statusCode: StatusCodes.Status400BadRequest, title: "Seat not in hold."),
+                CheckoutResult.TypeUnavailable => Problem(
+                    statusCode: StatusCodes.Status409Conflict, title: "Ticket type not available."),
+                CheckoutResult.CouponRejected rejected => CouponNotAccepted(rejected.Reason),
                 var other => throw new InvalidOperationException($"Unexpected checkout result {other.GetType().Name}."),
             };
         }
@@ -45,6 +58,54 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
                 statusCode: StatusCodes.Status502BadGateway,
                 title: "Payment unavailable.",
                 detail: "The payment provider could not be reached. Try again in a moment.");
+        }
+    }
+
+    private ObjectResult CouponNotAccepted(string reason)
+    {
+        var problem = ProblemDetailsFactory.CreateProblemDetails(
+            HttpContext, StatusCodes.Status409Conflict, "Coupon not accepted.");
+        problem.Extensions["reason"] = reason;
+        return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
+    }
+
+    /// <summary>
+    /// What the hold would cost with the chosen ticket types and coupon. Creates nothing and reserves no coupon use;
+    /// a rejected coupon is reported in the body and the quote is priced without it.
+    /// </summary>
+    [HttpPost("holds/{holdId:guid}/quote")]
+    [EnableRateLimiting(HoldOptions.RateLimitPolicy)]
+    [ProducesResponseType<QuoteDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Quote(Guid holdId, [FromBody] PricingRequest? request, CancellationToken ct)
+    {
+        switch (await checkout.PriceAsync(holdId, User.GetUserId(), request ?? new PricingRequest(null, null), ct))
+        {
+            case PricingResult.Priced priced:
+                var spanish = RequestLanguage.IsSpanish(Request);
+                var couponCode = string.IsNullOrWhiteSpace(request?.CouponCode) ? null : CouponRules.Normalize(request.CouponCode);
+                return Ok(new QuoteDto(
+                    [.. priced.Breakdown.Seats.Select(s => new QuoteLineDto(
+                        s.SeatId, s.Row, s.Number, s.TicketTypeId,
+                        priced.Types[s.TicketTypeId].NameIn(spanish), s.ListPrice, s.PaidPrice))],
+                    priced.Breakdown.Subtotal,
+                    priced.Breakdown.Discount,
+                    priced.Breakdown.Total,
+                    couponCode,
+                    priced.CouponRejection));
+            case PricingResult.NotFound:
+                return Problem(statusCode: StatusCodes.Status404NotFound, title: "Hold not found.");
+            case PricingResult.Closed closed:
+                return Problem(
+                    statusCode: StatusCodes.Status409Conflict, title: "Screening is not on sale.", detail: closed.Detail);
+            case PricingResult.SeatNotInHold:
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Seat not in hold.");
+            case PricingResult.TypeUnavailable:
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: "Ticket type not available.");
+            default:
+                throw new InvalidOperationException("Unexpected pricing result.");
         }
     }
 

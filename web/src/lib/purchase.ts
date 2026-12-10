@@ -1,5 +1,6 @@
 import type { Language } from '../i18n'
 import { apiFetch } from './api'
+import type { SeatTypeChoice } from './pricing'
 
 export type SeatState = 'available' | 'held' | 'sold'
 
@@ -56,6 +57,22 @@ export interface Order {
   screening: { id: string; movieTitle: string; startsAt: string; endsAt: string }
   seats: SeatRef[]
   refundReason: RefundReason | null
+  /** Taken off by the coupon; absent from an older API. */
+  discount?: number
+  couponCode?: string | null
+  /** One line per seat in seat order, with the type name in the request language; null on orders from before ticket types. */
+  lines?: OrderLine[] | null
+}
+
+export interface OrderLine {
+  seatId: string
+  row: string
+  number: number
+  ticketTypeName: string
+  /** Paid after the coupon's share. */
+  price: number
+  /** Before the coupon: the lines' list prices add up to the subtotal, and subtotal − discount = amount. */
+  listPrice: number
 }
 
 export interface Checkout {
@@ -72,6 +89,8 @@ export interface PublicScreening {
   endsAt: string
   price: number
   status: 'Scheduled' | 'Cancelled'
+  /** Label only: the price shown is already the day's price. */
+  isSpectatorDay: boolean
 }
 
 /** The screening page's view: the listing fields plus the film's details. */
@@ -96,8 +115,11 @@ export const purchaseApi = {
   myHold: async (screeningId: string): Promise<MyHold | null> =>
     (await apiFetch<MyHold | undefined>(`/api/screenings/${screeningId}/my-hold`)) ?? null,
   /** The language goes on the order: the confirmation email and the PDF are written in it. */
-  checkout: (holdId: string, language: Language) =>
-    apiFetch<Checkout>(`/api/holds/${holdId}/checkout`, { method: 'POST', body: JSON.stringify({ language }) }),
+  checkout: (holdId: string, language: Language, selection: { seats?: SeatTypeChoice[]; couponCode?: string | null } = {}) =>
+    apiFetch<Checkout>(`/api/holds/${holdId}/checkout`, {
+      method: 'POST',
+      body: JSON.stringify({ language, seats: selection.seats, couponCode: selection.couponCode ?? undefined }),
+    }),
   order: (id: string) => apiFetch<Order>(`/api/orders/${id}`),
   simulatedPay: (orderId: string) => apiFetch<Order>(`/api/payments/simulated/${orderId}/pay`, { method: 'POST' }),
   simulatedCancel: (orderId: string) => apiFetch<void>(`/api/payments/simulated/${orderId}/cancel`, { method: 'POST' }),

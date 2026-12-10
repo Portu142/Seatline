@@ -19,7 +19,13 @@ public sealed class Order
 
     public Guid HoldId { get; set; }
 
+    /// <summary>What the customer pays: the sum of the seats' paid prices.</summary>
     public decimal Amount { get; set; }
+
+    public Guid? CouponId { get; set; }
+
+    /// <summary>The coupon's share of the price; <c>Amount = sum of list prices - Discount</c>.</summary>
+    public decimal Discount { get; set; }
 
     public OrderStatus Status { get; set; }
 

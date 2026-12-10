@@ -14,13 +14,13 @@ public sealed class SalesQueries(
     private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(options.Value.TimeZone);
 
     private sealed record DayScreening(
-        Guid Id, string MovieTitle, DateTimeOffset StartsAt, decimal Price, int Capacity);
+        Guid Id, string MovieTitle, DateTimeOffset StartsAt, int Capacity);
 
-    private sealed record SoldCount(Guid ScreeningId, int Sold);
+    private sealed record SoldCount(Guid ScreeningId, int Sold, decimal Revenue);
 
     /// <summary>
     /// Scheduled screenings starting on the day (default today, cinema time), soonest first, with tickets sold and
-    /// revenue. Refunded orders, live holds and Cancelled tickets are not sales.
+    /// revenue (the sum of what the tickets were paid, after ticket types and coupons). Refunded orders, live holds and Cancelled tickets are not sales.
     /// </summary>
     public async Task<DaySalesDto> DayAsync(DateOnly? date, CancellationToken ct)
     {
@@ -35,7 +35,7 @@ public sealed class SalesQueries(
                 db.Auditoriums,
                 s => s.AuditoriumId,
                 a => a.Id,
-                (s, a) => new DayScreening(s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.Price, a.Rows * a.SeatsPerRow))
+                (s, a) => new DayScreening(s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, a.Rows * a.SeatsPerRow))
             .ToListAsync(ct);
 
         var ids = screenings.Select(s => s.Id).ToList();
@@ -43,13 +43,13 @@ public sealed class SalesQueries(
             .Where(t => ids.Contains(t.ScreeningId) && t.Status != TicketStatus.Cancelled)
             .Join(db.Orders.Where(o => o.Status == OrderStatus.Paid), t => t.OrderId, o => o.Id, (t, _) => t)
             .GroupBy(t => t.ScreeningId)
-            .Select(g => new SoldCount(g.Key, g.Count()))
-            .ToDictionaryAsync(c => c.ScreeningId, c => c.Sold, ct);
+            .Select(g => new SoldCount(g.Key, g.Count(), g.Sum(t => t.PaidPrice)))
+            .ToDictionaryAsync(c => c.ScreeningId, ct);
 
         var rows = screenings.Select(s =>
         {
-            var count = sold.GetValueOrDefault(s.Id);
-            return new ScreeningSalesDto(s.Id, s.MovieTitle, s.StartsAt, s.Capacity, count, count * s.Price);
+            var row = sold.GetValueOrDefault(s.Id);
+            return new ScreeningSalesDto(s.Id, s.MovieTitle, s.StartsAt, s.Capacity, row?.Sold ?? 0, row?.Revenue ?? 0m);
         }).ToList();
 
         return new DaySalesDto(

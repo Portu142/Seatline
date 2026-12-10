@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Seatline.Api.Data;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
 
@@ -54,6 +55,7 @@ public sealed class PaymentEventHandler(
     TicketEmailComposer emailComposer,
     IOptions<EmailOptions> emailOptions,
     IOccupancyNotifier occupancy,
+    CouponRules couponRules,
     ILogger<PaymentEventHandler> logger) : IEmailUndeliverableHandler
 {
     public static string RefundKey(Guid orderId) => $"refund-{orderId}";
@@ -251,6 +253,7 @@ public sealed class PaymentEventHandler(
         }
 
         // Pending or Expired: a payment that completed while the page was being closed is still honoured or refunded.
+        var late = order.Status == OrderStatus.Expired;
         // Lock order step 2: decisions of every order of this hold queue here, so "is another order of this hold
         // Paid?" below cannot race a sibling that sold the hold but has not committed Paid yet.
         await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldPayment(order.HoldId), ct);
@@ -315,6 +318,11 @@ public sealed class PaymentEventHandler(
         if (refundReason is null)
         {
             logger.LogInformation("Order {OrderId} paid (payment {PaymentId}).", orderId, paymentId);
+            if (late && order.CouponId is { } couponId)
+            {
+                await LogCouponPastLimitsAsync(order, couponId);
+            }
+
             await NotifyOccupancyAsync(order.ScreeningId); // its tickets now count as sold
         }
         else
@@ -399,6 +407,45 @@ public sealed class PaymentEventHandler(
         {
             logger.LogWarning(e, "Notifying the occupancy of screening {ScreeningId} failed.", screeningId);
         }
+    }
+
+    /// <summary>
+    /// A late payment keeps its coupon even past the coupon's limits (the customer paid the price shown); it is only
+    /// logged. Runs after the decision has committed, so it holds no lock (the coupon lock is never taken while an
+    /// order row is locked) and a failure here only logs: it can never undo or abort the sale. The answer is the same
+    /// as before the commit, since the order's own hold is left out of the count.
+    /// </summary>
+    private async Task LogCouponPastLimitsAsync(Order order, Guid couponId)
+    {
+        try
+        {
+            if (await CouponPastLimitsAsync(order, couponId, CancellationToken.None) is { } code)
+            {
+                logger.LogWarning(
+                    "Coupon {Code} used past its limits by late payment of order {OrderId}", code, order.Id);
+            }
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Checking the coupon limits after the late payment of order {OrderId} failed.", order.Id);
+        }
+    }
+
+    /// <summary>
+    /// The coupon's code when this order, becoming Paid again, takes it past its limits: more active uses than
+    /// <see cref="Coupon.MaxUses"/>, or a second use by the customer. Orders of the same hold are left out, as at
+    /// checkout (<see cref="CouponRules.CheckAsync"/>); null when within the limits.
+    /// </summary>
+    private async Task<string?> CouponPastLimitsAsync(Order order, Guid couponId, CancellationToken ct)
+    {
+        var coupon = await db.Coupons.AsNoTracking()
+            .Where(c => c.Id == couponId)
+            .Select(c => new { c.Code, c.MaxUses })
+            .SingleAsync(ct);
+        var others = couponRules.ActiveUses(couponId).Where(o => o.HoldId != order.HoldId);
+        var past = await others.CountAsync(ct) + 1 > coupon.MaxUses
+            || await others.AnyAsync(o => o.UserId == order.UserId, ct);
+        return past ? coupon.Code : null;
     }
 
     private async Task<bool> AnotherPaidOrderOfHoldAsync(Order order, CancellationToken ct) =>

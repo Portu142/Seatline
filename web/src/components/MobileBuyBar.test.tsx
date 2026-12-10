@@ -80,6 +80,20 @@ describe('MobileBuyBar', () => {
     expect(paid).toBe(1)
   })
 
+  test('keeps the ticket types and coupon in a sheet that opens on demand', () => {
+    act(() =>
+      root.render(
+        <MobileBuyBar seats={[seat]} total="€9.50" remaining={125} details={<p>sheet content</p>} action={action(125)} />,
+      ),
+    )
+    expect(container.textContent).not.toContain('sheet content')
+    const toggle = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Ticket types and discount')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    act(() => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('sheet content')
+  })
+
   test('uses the same primary action as the desktop panel', () => {
     act(() => root.render(<HoldPanel seatNames={['E10']} total="€9.50" remaining={null} action={action(null)} />))
     const panelButton = container.querySelector('button')?.outerHTML

@@ -21,6 +21,9 @@ export interface Ticket {
   status: TicketStatus
   row: string
   number: number
+  /** Name in the request language and the price paid; absent from an older API. */
+  ticketTypeName?: string
+  price?: number
   screening: TicketScreening
 }
 

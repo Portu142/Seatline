@@ -6,13 +6,18 @@ using Seatline.Api.Payments;
 
 namespace Seatline.Api.Tickets;
 
-/// <summary>One ticket as the email, the PDF and the viewer show it. <see cref="Code"/> is what its QR encodes.</summary>
-public sealed record TicketLine(Guid Id, string Row, int Number, string Code, TicketStatus Status);
+/// <summary>
+/// One ticket as the email, the PDF and the viewer show it. <see cref="Code"/> is what its QR encodes;
+/// <see cref="TicketTypeName"/> is in the order's language and <see cref="Price"/> what the seat cost after any coupon.
+/// </summary>
+public sealed record TicketLine(
+    Guid Id, string Row, int Number, string Code, TicketStatus Status, string TicketTypeName, decimal Price);
 
 /// <summary>
 /// Everything needed to show an order's tickets: the email, the PDF and the viewer read the same document.
 /// <see cref="StartsAtLocal"/> is in the cinema's time zone (<c>Screenings:TimeZone</c>); <see cref="HallName"/> is
-/// the stored (English) name, localized by whoever shows it.
+/// the stored (English) name, localized by whoever shows it. <see cref="Discount"/> is the coupon's share of the order
+/// (0 without a coupon) and <see cref="CouponCode"/> the code that gave it.
 /// </summary>
 public sealed record TicketDocument(
     Guid OrderId,
@@ -21,19 +26,24 @@ public sealed record TicketDocument(
     string MovieTitle,
     string HallName,
     DateTimeOffset StartsAtLocal,
-    IReadOnlyList<TicketLine> Tickets);
+    IReadOnlyList<TicketLine> Tickets,
+    decimal Discount,
+    string? CouponCode);
 
 /// <summary>Builds <see cref="TicketDocument"/>s. Scoped: it reads through the request's <see cref="AppDbContext"/>.</summary>
 public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions<ScreeningOptions> screeningOptions)
 {
     private sealed record Header(string CustomerEmail, string MovieTitle, string HallName, DateTimeOffset StartsAt);
 
+    /// <summary>What an order's tickets say about pricing: type names (in the order's language) and the coupon.</summary>
+    private sealed record Pricing(IReadOnlyDictionary<Guid, string> TypeNames, decimal Discount, string? CouponCode);
+
     /// <summary>The order's document from the database (its stored tickets), or null for an unknown order.</summary>
     public async Task<TicketDocument?> LoadAsync(Guid orderId, CancellationToken ct)
     {
         var order = await db.Orders.AsNoTracking()
             .Where(o => o.Id == orderId)
-            .Select(o => new { o.Id, o.UserId, o.ScreeningId, o.Language })
+            .Select(o => new { o.Id, o.UserId, o.ScreeningId, o.Language, o.Discount, o.CouponId })
             .FirstOrDefaultAsync(ct);
         if (order is null)
         {
@@ -45,7 +55,8 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
             .OrderBy(t => t.Row).ThenBy(t => t.Number)
             .ToListAsync(ct);
         var header = await LoadHeaderAsync(order.UserId, order.ScreeningId, order.Language, ct);
-        return Build(order.Id, order.Language, header, tickets);
+        var pricing = await LoadPricingAsync(tickets, order.Discount, order.CouponId, order.Language, ct);
+        return Build(order.Id, order.Language, header, tickets, pricing);
     }
 
     /// <summary>
@@ -55,10 +66,12 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
     public async Task<TicketDocument> ForIssuedAsync(Order order, IReadOnlyList<Ticket> tickets, CancellationToken ct)
     {
         var header = await LoadHeaderAsync(order.UserId, order.ScreeningId, order.Language, ct);
-        return Build(order.Id, order.Language, header, tickets);
+        var pricing = await LoadPricingAsync(tickets, order.Discount, order.CouponId, order.Language, ct);
+        return Build(order.Id, order.Language, header, tickets, pricing);
     }
 
-    private TicketDocument Build(Guid orderId, string language, Header header, IEnumerable<Ticket> tickets)
+    private TicketDocument Build(
+        Guid orderId, string language, Header header, IEnumerable<Ticket> tickets, Pricing pricing)
     {
         var zone = TimeZoneInfo.FindSystemTimeZoneById(screeningOptions.Value.TimeZone);
         return new TicketDocument(
@@ -71,7 +84,24 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
             [.. tickets
                 .OrderBy(t => t.Row, StringComparer.Ordinal)
                 .ThenBy(t => t.Number)
-                .Select(t => new TicketLine(t.Id, t.Row, t.Number, codes.Create(t.Id), t.Status))]);
+                .Select(t => new TicketLine(t.Id, t.Row, t.Number, codes.Create(t.Id), t.Status, pricing.TypeNames.GetValueOrDefault(t.TicketTypeId, ""), t.PaidPrice))],
+            pricing.Discount,
+            pricing.CouponCode);
+    }
+
+    /// <summary>The names of the tickets' types in the order's language and the code of the order's coupon, if any.</summary>
+    private async Task<Pricing> LoadPricingAsync(
+        IEnumerable<Ticket> tickets, decimal discount, Guid? couponId, string language, CancellationToken ct)
+    {
+        var spanish = OrderLanguages.Normalize(language) == OrderLanguages.Spanish;
+        var typeIds = tickets.Select(t => t.TicketTypeId).Distinct().ToList();
+        var names = await db.TicketTypes.AsNoTracking()
+            .Where(t => typeIds.Contains(t.Id))
+            .ToDictionaryAsync(t => t.Id, t => t.NameIn(spanish), ct);
+        var code = couponId is null
+            ? null
+            : await db.Coupons.AsNoTracking().Where(c => c.Id == couponId).Select(c => c.Code).FirstOrDefaultAsync(ct);
+        return new Pricing(names, discount, code);
     }
 
     /// <summary>The customer and screening details, the film title in the order's language.</summary>

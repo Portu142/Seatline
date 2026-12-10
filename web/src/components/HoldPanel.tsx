@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { t } from '../i18n'
+import { LoadError } from './LoadError'
 import { formatCountdown } from '../lib/countdown'
 import { MAX_SEATS } from '../lib/selection'
 
@@ -20,6 +21,14 @@ interface HoldActionProps {
   waiting: boolean
   holding: boolean
   paying: boolean
+  /**
+   * The total is the server's current figure for the selection. False while a change is being priced or after the
+   * quote failed: Pay is disabled then, so it never names an amount other than the one that would be charged.
+   */
+  priceReady?: boolean
+  /** Why the quote failed, if it did: a translated note with a retry is shown under Pay. */
+  priceError?: unknown
+  onRetryPrice?: () => void
   onContinue: () => void
   onPay: () => void
 }
@@ -34,6 +43,9 @@ export function HoldAction({
   waiting,
   holding,
   paying,
+  priceReady = true,
+  priceError,
+  onRetryPrice,
   onContinue,
   onPay,
 }: HoldActionProps) {
@@ -41,7 +53,7 @@ export function HoldAction({
   return (
     <>
       {held ? (
-        <button type="button" onClick={onPay} disabled={paying} className="btn-primary w-full">
+        <button type="button" onClick={onPay} disabled={paying || !priceReady} className="btn-primary w-full">
           {paying ? t.screening.openingPayment : t.screening.pay(total)}
         </button>
       ) : (
@@ -53,6 +65,14 @@ export function HoldAction({
         >
           {holding ? t.screening.holding : t.screening.continue}
         </button>
+      )}
+      {held && priceError != null && (
+        <LoadError
+          className="mt-2 text-sm text-alert"
+          message={t.pricing.quoteFailed}
+          error={priceError}
+          onRetry={onRetryPrice}
+        />
       )}
       {!held && anonymous && count > 0 && <p className="mt-2 text-xs text-ink-soft">{t.screening.signInFirst}</p>}
       {!held && holdDiffers && count > 0 && <p className="mt-2 text-xs text-ink-soft">{t.screening.changeHint}</p>}
@@ -67,12 +87,14 @@ interface HoldPanelProps {
   total: string
   /** Seconds left on the live hold, when the chosen seats are exactly the held ones. */
   remaining: number | null
+  /** Ticket types, coupon and priced totals ({@link PriceBreakdown}); replaces the plain total row when present. */
+  details?: ReactNode
   /** The main action ({@link HoldAction}); absent when the screening is closed. */
   action: ReactNode
 }
 
 /** Chosen seats, total and the main action: the sidebar beside the map on desktop (phones use MobileBuyBar). */
-export function HoldPanel({ seatNames, total, remaining, action }: HoldPanelProps) {
+export function HoldPanel({ seatNames, total, remaining, details, action }: HoldPanelProps) {
   const count = seatNames.length
   const held = remaining !== null && remaining > 0
   const lastMinute = held && remaining <= 60
@@ -101,10 +123,14 @@ export function HoldPanel({ seatNames, total, remaining, action }: HoldPanelProp
                 </li>
               ))}
             </ul>
-            <p className="mt-3 flex items-baseline justify-between border-t border-rule pt-3">
-              <span className="text-sm text-ink-soft">{t.screening.total}</span>
-              <span className="font-display text-3xl">{total}</span>
-            </p>
+            {details ? (
+              <div className="mt-3 border-t border-rule pt-3">{details}</div>
+            ) : (
+              <p className="mt-3 flex items-baseline justify-between border-t border-rule pt-3">
+                <span className="text-sm text-ink-soft">{t.screening.total}</span>
+                <span className="font-display text-3xl">{total}</span>
+              </p>
+            )}
           </div>
         )}
 

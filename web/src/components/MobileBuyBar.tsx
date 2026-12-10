@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { t } from '../i18n'
 import { formatCountdown } from '../lib/countdown'
 import type { SeatRef } from '../lib/purchase'
@@ -9,6 +9,8 @@ interface MobileBuyBarProps {
   total: string
   /** Seconds left on the live hold, when the chosen seats are exactly the held ones. */
   remaining: number | null
+  /** Ticket types and coupon, shown in an expandable sheet; absent until the seats are held. */
+  details?: ReactNode
   /** The main action, the same element the desktop panel shows. */
   action: ReactNode
 }
@@ -18,7 +20,9 @@ interface MobileBuyBarProps {
  * footer at the end of the page (sticky, so nothing is ever hidden behind it). Only with a seat chosen; from `lg` up
  * the sidebar HoldPanel takes over.
  */
-export function MobileBuyBar({ seats, total, remaining, action }: MobileBuyBarProps) {
+export function MobileBuyBar({ seats, total, remaining, details, action }: MobileBuyBarProps) {
+  const sheetId = useId()
+  const [open, setOpen] = useState(false)
   if (seats.length === 0) return null
   const held = remaining !== null && remaining > 0
   const lastMinute = held && remaining <= 60
@@ -52,6 +56,24 @@ export function MobileBuyBar({ seats, total, remaining, action }: MobileBuyBarPr
           <span className="font-display text-2xl">{total}</span>
         </p>
       </div>
+      {details && (
+        <div className="mb-2">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={sheetId}
+            onClick={() => setOpen((value) => !value)}
+            className="w-full py-1 text-left text-sm font-medium underline underline-offset-4"
+          >
+            {t.pricing.details}
+          </button>
+          {open && (
+            <div id={sheetId} className="mt-2 max-h-[50vh] overflow-y-auto overscroll-contain pr-1">
+              {details}
+            </div>
+          )}
+        </div>
+      )}
       {action}
     </section>
   )

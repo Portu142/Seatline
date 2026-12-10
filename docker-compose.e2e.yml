@@ -17,3 +17,5 @@ services:
       Stripe__WebhookSecret: ""
       # One run signs in a handful of times and reloads signed-in pages; the production limit is not under test here.
       RateLimiting__AuthRequestsPerMinute: "1000"
+      # Holds, quotes and checkouts share a per-user limit and every spec buys as the same demo customer.
+      RateLimiting__HoldRequestsPerMinute: "1000"

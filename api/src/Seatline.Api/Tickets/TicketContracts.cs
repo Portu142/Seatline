@@ -5,10 +5,19 @@ public sealed record TicketScreeningDto(
 
 /// <summary>
 /// <see cref="Status"/> is the <see cref="TicketStatus"/> name; <see cref="OrderPaidAt"/> is when the order was
-/// paid, so the app can tell apart several orders for one screening.
+/// paid, so the app can tell apart several orders for one screening. <see cref="TicketTypeName"/> is in the request
+/// language and <see cref="Price"/> what the seat cost (after any coupon).
 /// </summary>
 public sealed record TicketDto(
-    Guid Id, Guid OrderId, DateTimeOffset OrderPaidAt, string Status, string Row, int Number, TicketScreeningDto Screening);
+    Guid Id,
+    Guid OrderId,
+    DateTimeOffset OrderPaidAt,
+    string Status,
+    string Row,
+    int Number,
+    TicketScreeningDto Screening,
+    string TicketTypeName = "",
+    decimal Price = 0);
 
 /// <summary>
 /// The stored confirmation email as the in-app viewer shows it. <see cref="Html"/> carries each QR as a

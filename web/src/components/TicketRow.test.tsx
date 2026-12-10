@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import type { Ticket } from '../lib/tickets'
+import { TicketRow } from './TicketRow'
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+const ticket: Ticket = {
+  id: 't1',
+  orderId: 'o1',
+  orderPaidAt: '2026-12-01T10:00:00Z',
+  status: 'Valid',
+  row: 'C',
+  number: 4,
+  ticketTypeName: 'Reduced',
+  price: 7.5,
+  screening: {
+    id: 's1',
+    movieTitle: 'Movie',
+    startsAt: '2026-12-20T18:00:00Z',
+    endsAt: '2026-12-20T20:00:00Z',
+    hallName: 'Hall 1',
+  },
+}
+
+function render(value: Ticket) {
+  act(() =>
+    root.render(
+      <ul>
+        <TicketRow ticket={value} now={new Date('2026-12-10T10:00:00Z')} onShowQr={() => {}} />
+      </ul>,
+    ),
+  )
+}
+
+describe('TicketRow', () => {
+  test('shows the ticket type and the paid price', () => {
+    render(ticket)
+    expect(container.textContent).toContain('Reduced')
+    expect(container.textContent).toMatch(/7[.,]50/)
+  })
+
+  test('an older API without type and price still renders the seat', () => {
+    render({ ...ticket, ticketTypeName: undefined, price: undefined })
+    expect(container.textContent).toContain('C')
+    expect(container.textContent).not.toContain('undefined')
+    expect(container.textContent).not.toContain('NaN')
+  })
+})

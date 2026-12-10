@@ -1,0 +1,52 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { t } from '../i18n'
+import type { TicketVerdict } from '../lib/door'
+import { VerdictOverlay } from './VerdictOverlay'
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+const valid = (ticketType: TicketVerdict['ticketType']): TicketVerdict => ({
+  result: 'Valid',
+  reason: null,
+  ticket: { id: 't', row: 'F', number: 12 },
+  usedAt: null,
+  usedBy: null,
+  otherScreening: null,
+  ticketType,
+})
+
+describe('VerdictOverlay', () => {
+  test('a Valid verdict whose type requires proof asks for it, with the type name from the API', () => {
+    act(() => root.render(<VerdictOverlay verdict={valid({ name: 'Reduced', requiresProof: true })} onDone={() => {}} />))
+    expect(container.textContent).toContain(t.door.askProof('Reduced'))
+    expect(t.door.askProof('Reduced')).toMatch(/^Reduced: ask for proof$/)
+  })
+
+  test('nothing extra for a type that does not require proof, or an older API', () => {
+    act(() => root.render(<VerdictOverlay verdict={valid({ name: 'General', requiresProof: false })} onDone={() => {}} />))
+    expect(container.textContent).not.toContain('proof')
+    expect(container.textContent).not.toContain('General')
+    act(() => root.render(<VerdictOverlay verdict={valid(null)} onDone={() => {}} />))
+    expect(container.textContent).not.toContain('proof')
+  })
+})

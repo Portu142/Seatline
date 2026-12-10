@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Catalog;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
+using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
 
@@ -29,6 +30,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<OrderSeat> OrderSeats => Set<OrderSeat>();
 
     public DbSet<Ticket> Tickets => Set<Ticket>();
+
+    public DbSet<TicketType> TicketTypes => Set<TicketType>();
+
+    public DbSet<Coupon> Coupons => Set<Coupon>();
 
     public DbSet<OutgoingEmail> OutgoingEmails => Set<OutgoingEmail>();
 
@@ -58,9 +63,32 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
         ConfigureCatalog(builder);
         ConfigureReservations(builder);
+        ConfigurePricing(builder);
         ConfigureOrders(builder);
         ConfigureTickets(builder);
         ConfigureOutbox(builder);
+    }
+
+    private static void ConfigurePricing(ModelBuilder builder)
+    {
+        builder.Entity<TicketType>(type =>
+        {
+            type.ToTable("TicketTypes");
+            type.HasKey(t => t.Id);
+            type.Property(t => t.Name).HasMaxLength(40).IsRequired();
+            type.Property(t => t.NameEs).HasMaxLength(40).IsRequired();
+            type.HasData(DefaultTicketTypes.All());
+        });
+
+        builder.Entity<Coupon>(coupon =>
+        {
+            coupon.ToTable("Coupons");
+            coupon.HasKey(c => c.Id);
+            coupon.Property(c => c.Code).HasMaxLength(20).IsRequired();
+            coupon.Property(c => c.Kind).HasConversion<string>().HasMaxLength(16);
+            coupon.Property(c => c.Value).HasColumnType("numeric(10,2)");
+            coupon.HasIndex(c => c.Code).IsUnique();
+        });
     }
 
     private static void ConfigureTickets(ModelBuilder builder)
@@ -71,6 +99,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             ticket.HasKey(t => t.Id);
             ticket.Property(t => t.Row).HasMaxLength(1).IsRequired();
             ticket.Property(t => t.Status).HasConversion<string>().HasMaxLength(16);
+            ticket.Property(t => t.PaidPrice).HasColumnType("numeric(10,2)");
+            ticket.HasOne<TicketType>()
+                .WithMany()
+                .HasForeignKey(t => t.TicketTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
 
             // Like seat reservations, the database refuses a second live ticket for a seat of a screening. Cancelled
             // tickets ("no email, no charge") are left out, so a seat put back on sale can be sold and ticketed again.
@@ -116,6 +149,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             order.ToTable("Orders");
             order.HasKey(o => o.Id);
             order.Property(o => o.Amount).HasColumnType("numeric(8,2)");
+            order.Property(o => o.Discount).HasColumnType("numeric(10,2)");
             order.Property(o => o.Status).HasConversion<string>().HasMaxLength(16);
             order.Property(o => o.Provider).HasMaxLength(16).IsRequired();
             order.Property(o => o.ProviderSessionId).HasMaxLength(255);
@@ -125,6 +159,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             order.Property(o => o.Language).HasMaxLength(2).IsRequired().HasDefaultValue(OrderLanguages.English);
             order.HasIndex(o => o.ProviderSessionId).IsUnique().HasFilter("\"ProviderSessionId\" IS NOT NULL");
             order.HasIndex(o => o.HoldId);
+            order.HasIndex(o => new { o.CouponId, o.Status });
+            order.HasOne<Coupon>()
+                .WithMany()
+                .HasForeignKey(o => o.CouponId)
+                .OnDelete(DeleteBehavior.Restrict);
             order.HasOne<AppUser>()
                 .WithMany()
                 .HasForeignKey(o => o.UserId)
@@ -144,6 +183,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             seat.ToTable("OrderSeats");
             seat.HasKey(s => new { s.OrderId, s.SeatId });
             seat.Property(s => s.Row).HasMaxLength(1).IsRequired();
+            seat.Property(s => s.ListPrice).HasColumnType("numeric(10,2)");
+            seat.Property(s => s.PaidPrice).HasColumnType("numeric(10,2)");
+            seat.HasOne<TicketType>()
+                .WithMany()
+                .HasForeignKey(s => s.TicketTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 
