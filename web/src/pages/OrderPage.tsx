@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { CancelOrderDialog } from '../components/CancelOrderDialog'
 import { EmailViewerDialog } from '../components/EmailViewerDialog'
 import { OrderLines } from '../components/OrderLines'
 import { PdfDownloadButton } from '../components/PdfDownloadButton'
@@ -35,12 +36,18 @@ export function OrderPage() {
 function OrderView({ id }: { id: string }) {
   const [startedAt] = useState(() => Date.now())
   const [gaveUp, setGaveUp] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
 
   const order = useQuery({
     queryKey: queryKeys.order(id),
     queryFn: () => purchaseApi.order(id),
-    refetchInterval: (query) =>
-      settling(query.state.data?.status) && Date.now() - startedAt < POLL_LIMIT_MS ? POLL_MS : false,
+    // Pending and Refunding settle within seconds; a Paid order whose confirmation email is not out yet cannot be
+    // cancelled (cancellableUntil is null), so it is polled the same way until the button can appear.
+    refetchInterval: (query) => {
+      const data = query.state.data
+      const waiting = settling(data?.status) || (data?.status === 'Paid' && !data.cancellableUntil)
+      return waiting && Date.now() - startedAt < POLL_LIMIT_MS ? POLL_MS : false
+    },
   })
 
   // The payment page came back here, not to the screening: its "hold ran out" marker is no longer needed.
@@ -137,6 +144,17 @@ function OrderView({ id }: { id: string }) {
               <dd className="font-medium">{euro.format(data.amount)}</dd>
             </dl>
           </div>
+          {data.cancellableUntil && (
+            <div className="mt-6">
+              <p className="text-ink-soft">
+                {t.order.cancelUntil(formatDay(localDate(data.cancellableUntil)), formatTime(data.cancellableUntil))}
+              </p>
+              <button type="button" className="btn-secondary mt-3" onClick={() => setCancelling(true)}>
+                {t.order.cancel}
+              </button>
+              <CancelOrderDialog order={data} seats={seats} open={cancelling} onClose={() => setCancelling(false)} />
+            </div>
+          )}
           <OrderTickets orderId={data.id} />
           <Link to="/" className="btn-secondary mt-8 inline-block">
             {t.order.billboard}

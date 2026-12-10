@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { locale, t } from '../i18n'
 import { displayStatus, type Ticket } from '../lib/tickets'
 
@@ -34,16 +35,21 @@ export function TicketRow({ ticket, now, onShowQr }: TicketRowProps) {
           </span>
         )}
       </div>
-      {!cancelled && (
-        <button
-          type="button"
-          className={`shrink-0 ${status === 'Valid' ? 'btn-primary' : 'btn-secondary'}`}
-          aria-label={t.tickets.showQrFor(seat)}
-          onClick={() => onShowQr(ticket)}
-        >
-          {t.tickets.showQr}
-        </button>
-      )}
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <Link to={`/orders/${ticket.orderId}`} className="btn-secondary">
+          {t.tickets.viewPurchase}
+        </Link>
+        {!cancelled && (
+          <button
+            type="button"
+            className={`${status === 'Valid' ? 'btn-primary' : 'btn-secondary'}`}
+            aria-label={t.tickets.showQrFor(seat)}
+            onClick={() => onShowQr(ticket)}
+          >
+            {t.tickets.showQr}
+          </button>
+        )}
+      </div>
     </li>
   )
 }

@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { purchaseApi } from './purchase'
+import { ApiError } from './api'
+import { cancelRefusal, purchaseApi } from './purchase'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -42,4 +43,23 @@ test('checkout with no selection posts only the language', async () => {
   const fetchMock = stubFetch()
   await purchaseApi.checkout('h1', 'en')
   expect(sentBody(fetchMock)).toEqual({ language: 'en' })
+})
+
+test('cancelOrder posts to the order cancel endpoint', async () => {
+  const fetchMock = stubFetch()
+  await purchaseApi.cancelOrder('o1')
+  const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+  expect(call[0]).toContain('/api/orders/o1/cancel')
+  expect(call[1].method).toBe('POST')
+})
+
+test('cancelRefusal reads the reason of a cancel conflict and nothing else', () => {
+  const problem = (reason: unknown) => new ApiError(409, 'Order cannot be cancelled.', { reason })
+  for (const reason of ['not_paid', 'confirming', 'too_late', 'ticket_used', 'screening_cancelled']) {
+    expect(cancelRefusal(problem(reason))).toBe(reason)
+  }
+  expect(cancelRefusal(problem('something_new'))).toBeNull()
+  expect(cancelRefusal(new ApiError(409, 'Order cannot be cancelled.'))).toBeNull()
+  expect(cancelRefusal(new ApiError(429, 'Too many'))).toBeNull()
+  expect(cancelRefusal(new Error('x'))).toBeNull()
 })

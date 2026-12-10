@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { t } from '../i18n'
+import { ApiError } from '../lib/api'
+import { queryKeys } from '../lib/catalog'
+import { formatDay, formatTime, localDate } from '../lib/dates'
+import { purchaseApi, type Order } from '../lib/purchase'
+import { OrderPage } from './OrderPage'
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  // jsdom has no modal dialogs: open/close just toggle the attribute.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open')
+  }
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.restoreAllMocks()
+})
+
+const paid: Order = {
+  id: 'o1',
+  status: 'Paid',
+  amount: 15.75,
+  currency: 'EUR',
+  screening: { id: 's1', movieTitle: 'Movie', startsAt: '2026-12-20T18:00:00Z', endsAt: '2026-12-20T20:00:00Z' },
+  seats: [
+    { id: 'b', row: 'G', number: 9 },
+    { id: 'a', row: 'G', number: 8 },
+  ],
+  refundReason: null,
+  cancellableUntil: '2026-12-20T16:00:00Z',
+}
+
+function renderOrder(data: Order) {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
+  client.setQueryData(queryKeys.order('o1'), data)
+  client.setQueryData(queryKeys.tickets, [])
+  client.setQueryData(queryKeys.orderEmail('o1'), { status: 'Sent' })
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/orders/o1']}>
+          <Routes>
+            <Route path="/orders/:id" element={<OrderPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  )
+}
+
+const deadline = t.order.cancelUntil(formatDay(localDate(paid.cancellableUntil!)), formatTime(paid.cancellableUntil!))
+
+const button = (label: string) =>
+  [...document.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement | undefined
+
+async function click(el: HTMLElement | undefined) {
+  await act(async () => {
+    el?.click()
+  })
+}
+
+describe('cancelling a purchase', () => {
+  test('no cancel button or deadline when the order cannot be cancelled', () => {
+    renderOrder({ ...paid, cancellableUntil: null })
+    expect(button(t.order.cancel)).toBeUndefined()
+    expect(container.textContent).not.toContain(deadline)
+  })
+
+  test('a cancellable order shows the deadline and the button', () => {
+    renderOrder(paid)
+    expect(container.textContent).toContain(deadline)
+    expect(button(t.order.cancel)).toBeDefined()
+  })
+
+  test('the dialog shows the amount and seats; confirming cancels once and shows the refund', async () => {
+    const cancel = vi
+      .spyOn(purchaseApi, 'cancelOrder')
+      .mockResolvedValue({ ...paid, status: 'Refunded', refundReason: 'customer_cancelled', cancellableUntil: null })
+    renderOrder(paid)
+    await click(button(t.order.cancel))
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.textContent).toMatch(/15[.,]75/)
+    expect(dialog.textContent).toContain('G8, G9')
+    expect(dialog.textContent).toContain(t.order.cancelDialog.warning)
+
+    await click(button(t.order.cancelDialog.confirm))
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain(t.order.refundReasons.customer_cancelled)
+    expect(container.textContent).toContain(t.order.refunded)
+  })
+
+  test.each(['not_paid', 'confirming', 'too_late', 'ticket_used', 'screening_cancelled'] as const)(
+    'a %s refusal is explained inside the dialog',
+    async (reason) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(purchaseApi, 'cancelOrder').mockRejectedValue(
+        new ApiError(409, 'Order cannot be cancelled.', { title: 'Order cannot be cancelled.', reason }),
+      )
+      renderOrder(paid)
+      await click(button(t.order.cancel))
+      await click(button(t.order.cancelDialog.confirm))
+      const dialog = document.querySelector('dialog')!
+      expect(dialog.textContent).toContain(t.order.cancelRefusals[reason])
+    },
+  )
+
+  test('too_late reads as the two-hour rule', async () => {
+    expect(t.order.cancelRefusals.too_late).toContain('2 hours')
+  })
+
+  test('a rate limit says to wait', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(purchaseApi, 'cancelOrder').mockRejectedValue(new ApiError(429, 'Too Many Requests'))
+    renderOrder(paid)
+    await click(button(t.order.cancel))
+    await click(button(t.order.cancelDialog.confirm))
+    expect(document.querySelector('dialog')!.textContent).toContain(t.errors.tooMany)
+  })
+})

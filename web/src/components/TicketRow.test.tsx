@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { t } from '../i18n'
 import type { Ticket } from '../lib/tickets'
 import { TicketRow } from './TicketRow'
 
@@ -45,9 +47,11 @@ const ticket: Ticket = {
 function render(value: Ticket) {
   act(() =>
     root.render(
-      <ul>
-        <TicketRow ticket={value} now={new Date('2026-12-10T10:00:00Z')} onShowQr={() => {}} />
-      </ul>,
+      <MemoryRouter>
+        <ul>
+          <TicketRow ticket={value} now={new Date('2026-12-10T10:00:00Z')} onShowQr={() => {}} />
+        </ul>
+      </MemoryRouter>,
     ),
   )
 }
@@ -64,5 +68,12 @@ describe('TicketRow', () => {
     expect(container.textContent).toContain('C')
     expect(container.textContent).not.toContain('undefined')
     expect(container.textContent).not.toContain('NaN')
+  })
+
+  test('links to the purchase it belongs to', () => {
+    render(ticket)
+    const link = container.querySelector('a')
+    expect(link?.getAttribute('href')).toBe('/orders/o1')
+    expect(link?.textContent).toBe(t.tickets.viewPurchase)
   })
 })

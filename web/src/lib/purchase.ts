@@ -1,5 +1,5 @@
 import type { Language } from '../i18n'
-import { apiFetch } from './api'
+import { ApiError, apiFetch } from './api'
 import type { SeatTypeChoice } from './pricing'
 
 export type SeatState = 'available' | 'held' | 'sold'
@@ -47,7 +47,12 @@ export interface MyHold {
 export type OrderStatus = 'Pending' | 'Paid' | 'Expired' | 'Refunding' | 'Refunded'
 
 export type RefundReason =
-  'seats_taken' | 'screening_cancelled' | 'screening_started' | 'duplicate_payment' | 'email_undeliverable'
+  | 'seats_taken'
+  | 'screening_cancelled'
+  | 'screening_started'
+  | 'duplicate_payment'
+  | 'email_undeliverable'
+  | 'customer_cancelled'
 
 export interface Order {
   id: string
@@ -57,11 +62,24 @@ export interface Order {
   screening: { id: string; movieTitle: string; startsAt: string; endsAt: string }
   seats: SeatRef[]
   refundReason: RefundReason | null
+  /** The last instant the customer can cancel; null when a cancel could not succeed now. Absent from an older API. */
+  cancellableUntil?: string | null
   /** Taken off by the coupon; absent from an older API. */
   discount?: number
   couponCode?: string | null
   /** One line per seat in seat order, with the type name in the request language; null on orders from before ticket types. */
   lines?: OrderLine[] | null
+}
+
+export const CANCEL_REFUSALS = ['not_paid', 'confirming', 'too_late', 'ticket_used', 'screening_cancelled'] as const
+
+export type CancelRefusal = (typeof CANCEL_REFUSALS)[number]
+
+/** Why the API refused a cancellation (409 `reason`), or null for any other failure or an unknown code. */
+export function cancelRefusal(error: unknown): CancelRefusal | null {
+  if (!(error instanceof ApiError)) return null
+  const reason = error.body?.reason
+  return CANCEL_REFUSALS.includes(reason as CancelRefusal) ? (reason as CancelRefusal) : null
 }
 
 export interface OrderLine {
@@ -121,6 +139,7 @@ export const purchaseApi = {
       body: JSON.stringify({ language, seats: selection.seats, couponCode: selection.couponCode ?? undefined }),
     }),
   order: (id: string) => apiFetch<Order>(`/api/orders/${id}`),
+  cancelOrder: (id: string) => apiFetch<Order>(`/api/orders/${id}/cancel`, { method: 'POST' }),
   simulatedPay: (orderId: string) => apiFetch<Order>(`/api/payments/simulated/${orderId}/pay`, { method: 'POST' }),
   simulatedCancel: (orderId: string) => apiFetch<void>(`/api/payments/simulated/${orderId}/cancel`, { method: 'POST' }),
 }
