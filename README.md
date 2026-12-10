@@ -59,6 +59,11 @@ of the same code says "Already used".
   <img src="docs/media/mobile-tickets.png" alt="My tickets on a phone: the scanned ticket shows Used, the other one Valid" width="390">
 </p>
 
+**Cancel a purchase, get your money back.** A customer can cancel a whole purchase from its order page until 2 hours
+before the screening and is refunded in full; the seats go back on sale and a cancellation email confirms it. If the
+box office cancels a screening that has sales, every buyer is refunded automatically.
+See [Cancellations and refunds](#cancellations-and-refunds).
+
 **Run the box office.** Films, screenings (overlaps are refused by the database), live occupancy per screening and a
 sales view with tickets, revenue and occupancy for any day of the fortnight.
 
@@ -212,6 +217,36 @@ for tickets nobody received.
 
 Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md).
 
+### Cancellations and refunds
+
+- **Customer cancel.** The order page shows **Cancel purchase** (with a confirmation dialog) once the confirmation
+  email is out, until `StartsAt - Window`. `Cancellations__Window` defaults to 2 hours; the deadline is inclusive, and
+  the order's `cancellableUntil` field tells the web when it ends. The whole order is cancelled and the full amount
+  paid is refunded (no fee, no partial cancels).
+- **Same safe path as "no email, no charge".** Under the order and hold-payment locks the `Valid` tickets become
+  `Cancelled`, the order goes to `Refunding` and the cancellation email is queued, all in one commit. Afterwards the
+  seats go back on sale and the usual two-phase refund (`refund-{orderId}`) runs with no lock held. A double tap or two
+  tabs produce one cancel, one refund and one email; the rest are refused with a 409.
+- **Refusals.** `POST /api/orders/{id}/cancel` answers 409 with a `reason`: `not_paid` (already cancelled or never
+  sold), `confirming` (the confirmation email is still being sent), `too_late` (inside the window),
+  `ticket_used` and `screening_cancelled`. Someone else's order is a 404. The web translates the code.
+- **Used tickets are never refunded by a customer.** If any ticket was already scanned at the door, the cancel rolls
+  back and answers `ticket_used`. A cancel racing a door scan has exactly one winner.
+- **The box office cancels a screening with sales,** any time before it starts (after that: 409 `screening_started`).
+  The screening stops selling at once, every Paid order is cancelled with reason `screening_cancelled` and refunded in
+  the background, so the request returns promptly. Here the money returns even if a ticket was already used (the
+  screening will not take place), and the seats are not put back on sale.
+- **Cancellation email.** Both paths queue an email (outbox `Kind=Cancellation`, in the order's language) saying the
+  purchase was cancelled and the amount refunded. A confirmation that was never sent is withdrawn so it cannot go out
+  after the cancel, and a failing cancellation email never triggers "no email, no charge".
+- **Sweeper backstop.** The background sweeper finishes anything a crash left half done: orders stuck in `Refunding`,
+  seats still sold after a customer cancel, and Paid orders of a cancelled screening that were never cancelled (that
+  step runs before the undeliverable-email step).
+- **My tickets** links each row to its order (**View purchase**), where a cancelled order shows as refunded.
+- **Demo data.** The seeder includes three customer-cancelled orders in upcoming screenings (Refunded, tickets
+  `Cancelled`, seats free, a `NotSent` confirmation and cancellation email each), so the sales numbers and the viewer
+  show them. Cancelled tickets leave sales revenue and counts.
+
 ## Door validation and occupancy
 
 At the door, staff scan the QR with the phone camera (or type the code) and get a full-screen verdict: **Valid**,
@@ -278,6 +313,7 @@ Everything has a working default in `docker-compose.yml`; copy `.env.example` to
 | `Seed__DemoUsers`, `Seed__DemoPassword` (`DEMO_PASSWORD`) | The three demo accounts and their password |
 | `Seed__DemoCatalog` | Demo films, the rolling fortnight of screenings and their seeded sales (on in docker-compose) |
 | `Screenings__DoorOpensMinutesBefore` (`DOOR_OPENS_MINUTES_BEFORE`) | When the door starts admitting a screening (45 minutes before) |
+| `Cancellations__Window` | How long before a screening customers can still cancel (`02:00:00`, 2 hours) |
 | `Screenings__TimeZone` | The cinema's time zone (`Europe/Madrid`): cinema days, the billboard and the sales days follow it |
 | `Stripe__SecretKey`, `Stripe__WebhookSecret` (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) | Empty: simulated payments. Test keys only |
 | `Email__Enabled` (`EMAIL_ENABLED`) | `true` sends through SMTP (Mailpit in docker-compose); `false` (default elsewhere) stores the email as `NotSent` |
@@ -385,18 +421,18 @@ docker compose up -d --no-build
 | Auth | `POST /api/auth/register`, `login`, `refresh`, `logout`, `GET /api/auth/me` |
 | Catalog (public) | `GET /api/movies`, `/api/movies/{id}`, `/api/screenings?from=&to=`, `/api/screenings/{id}`, `/api/auditoriums` |
 | Seats | `GET /api/screenings/{id}/seats` (seat map, public), `POST /api/screenings/{id}/holds`, `GET /api/screenings/{id}/my-hold` and `DELETE /api/holds/{holdId}` (signed in) |
-| Orders and payment | `POST /api/holds/{holdId}/checkout`, `GET /api/orders/{id}` (signed in); `POST /api/payments/stripe/webhook` (Stripe only, signed); `POST /api/payments/simulated/{orderId}/pay` and `/cancel` (simulated gateway only) |
+| Orders and payment | `POST /api/holds/{holdId}/checkout`, `GET /api/orders/{id}` (signed in); `POST /api/payments/stripe/webhook` (Stripe only, signed); `POST /api/orders/{id}/cancel` (owner, until 2 h before the screening: full refund); `POST /api/payments/simulated/{orderId}/pay` and `/cancel` (simulated gateway only) |
 | Tickets and email | `GET /api/tickets`, `GET /api/tickets/{id}/qr.svg`, `GET /api/orders/{id}/tickets.pdf`, `GET /api/orders/{id}/email` (signed in, owner only, 404 otherwise) |
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
 | Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
-| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel`, `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=` |
+| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=` |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
 `/admin` has four tabs: **Movies** (list, create, edit, delete), **Screenings** (list by day, create with computed
-end time and inline overlap errors, cancel with confirmation), **Occupancy** (live sold / inside / held per screening)
+end time and inline overlap errors, cancel with confirmation, refunding any buyers), **Occupancy** (live sold / inside / held per screening)
 and **Sales** (tickets, revenue and occupancy per day and per screening, updated live). Door staff use `/door`.
 
 ## Deploy your own
@@ -443,13 +479,12 @@ docker-compose.e2e.yml  Override for the end-to-end run: own project and volume,
 - [x] **5. Door & box office** (done 4/12/2026): QR scanning with animated verdicts, atomic one-time acceptance, live occupancy tab for staff
 - [x] **6. Polish** (done 7/12/2026): a demo cinema with original posters, a past week and seeded sales, box office sales tab, mobile layouts, clearer tickets and account pages, end-to-end tests in CI, Lighthouse ≥ 90 in every category on the measured pages, this README with screenshots and a GIF, deployment prepared
 - [x] **7. Ticket types and coupons** (done 9/12/2026): General and Reduced tickets chosen per seat, discount codes with a use limit and expiry, prices computed and quoted by the server, tariffs and coupons tabs in the box office, tickets and sales showing the price actually paid
+- [x] **8. Cancellations and refunds** (done 10/12/2026): customers cancel a whole purchase until 2 hours before the screening and get a full refund, the box office can cancel a screening with sales and refund every buyer, a cancellation email, used tickets never refunded by a customer, a sweeper backstop
 
 ### Next (phase 2 and later)
 
-Deliberately left out of the six blocks above, so the demo does not offer them yet:
+Deliberately left out of the blocks above, so the demo does not offer them yet:
 
-- **Customer cancellations and refunds**: today a ticket is only cancelled and refunded automatically (a late payment
-  whose seats were taken, or a confirmation email that could not be delivered); customers cannot cancel their own.
 - Counter sales at the box office and CSV export of sales.
 - Several halls, and door staff assigned to one of them.
 - Offline door validation (scanning without a connection and syncing later).

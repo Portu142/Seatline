@@ -96,3 +96,36 @@ test('customer buys a reduced seat with a coupon and the door admits one ticket 
   await page.getByRole('button', { name: 'Check' }).click()
   await expect(verdict).toHaveText('Already used')
 })
+
+test('customer cancels a purchase and sees it refunded', async ({ page, request }) => {
+  const title = `E2E Cancel ${Date.now()}`
+  const adminToken = await apiLogin(request, accounts.admin)
+  const movieId = await createMovie(request, adminToken, title)
+  // Five hours out: well before the 2-hour cancellation deadline.
+  const screeningId = await createScreening(request, adminToken, movieId, 300)
+
+  await signInThroughTheForm(page, accounts.customer)
+  await page.goto(`/screenings/${screeningId}`)
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+  await page.getByRole('button', { name: /available$/ }).first().click()
+  await expect(page.getByRole('button', { name: /chosen$/ })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('button', { name: /^Pay / }).click()
+  await expect(page).toHaveURL(/\/pay\/simulated\//)
+  await page.getByRole('button', { name: /^Pay / }).click()
+  await expect(page.getByRole('heading', { name: 'Purchase confirmed' })).toBeVisible()
+
+  // The button appears once the confirmation email is out (sent, or stored when sending is off): wait for it.
+  const cancel = page.getByRole('button', { name: 'Cancel purchase' })
+  await expect(cancel).toBeVisible({ timeout: 60_000 })
+  await cancel.click()
+  await page.getByRole('button', { name: 'Yes, cancel and refund' }).click()
+  await expect(page.getByRole('heading', { name: 'Your payment was refunded' })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('You cancelled this purchase. We refunded your money.')).toBeVisible()
+
+  // The ticket is still listed, now cancelled.
+  await page.getByRole('link', { name: 'My tickets' }).click()
+  const purchase = page.getByRole('article').filter({ has: page.getByRole('heading', { name: title }) })
+  await expect(purchase.getByText('Cancelled', { exact: true })).toBeVisible()
+  await expect(purchase.getByRole('button', { name: /^Show QR for / })).toHaveCount(0)
+})
