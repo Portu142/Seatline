@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
@@ -39,11 +40,14 @@ namespace Seatline.Api.Payments;
 /// next Paid delivery or <see cref="ResumeRefundAsync"/> completes; the key makes the repeat safe.
 /// </para>
 /// <para>
-/// The one transition out of Paid is <see cref="HandleEmailUndeliverableAsync"/> ("no email, no charge"). It commits
-/// tickets Cancelled + Refunding under the order row and hold-payment locks first; only then, without the order row
-/// lock, <see cref="ReleaseUndeliverableSeatsAsync"/> re-takes the hold-payment lock and releases the seats through
-/// <see cref="SeatReservationService.ReleaseSoldSeatsAsync"/> (reservation locks inside it); then the two-phase refund.
-/// A seat is therefore never back on sale while a live ticket for it exists.
+/// Every transition out of Paid goes through one locked step, <see cref="CancelPaidAsync"/>: "no email, no charge"
+/// (<see cref="HandleEmailUndeliverableAsync"/>), the customer's cancel (<see cref="CancelByCustomerAsync"/>) and the
+/// box office's screening cancel (<see cref="CancelForScreeningAsync"/>). It commits tickets Cancelled + Refunding
+/// (with the confirmation withdrawn and the cancellation email queued) under the order row and hold-payment locks
+/// first; only then, without the order row lock, <see cref="ReleaseCancelledSeatsAsync"/> re-takes the hold-payment
+/// lock and releases the seats through <see cref="SeatReservationService.ReleaseSoldSeatsAsync"/> (reservation locks
+/// inside it; not for a cancelled screening, whose seats stay sold); then the two-phase refund. A seat is therefore
+/// never back on sale while a live ticket for it exists.
 /// </para>
 /// </remarks>
 public sealed class PaymentEventHandler(
@@ -56,8 +60,15 @@ public sealed class PaymentEventHandler(
     IOptions<EmailOptions> emailOptions,
     IOccupancyNotifier occupancy,
     CouponRules couponRules,
+    IOptions<CancellationOptions> cancellationOptions,
     ILogger<PaymentEventHandler> logger) : IEmailUndeliverableHandler
 {
+    /// <summary>
+    /// Internal answer of <see cref="CancelPaidAsync"/> for a screening cancel of an order whose screening is not
+    /// Cancelled (never refunded with that reason; the seats would stay sold).
+    /// </summary>
+    private const string ScreeningNotCancelled = "screening_not_cancelled";
+
     public static string RefundKey(Guid orderId) => $"refund-{orderId}";
 
     /// <summary>
@@ -101,50 +112,83 @@ public sealed class PaymentEventHandler(
     /// "No email, no charge": the order's confirmation email could not be delivered, so a Paid order is cancelled and
     /// refunded. Its tickets become Cancelled and the order Refunding (reason
     /// <see cref="RefundReasons.EmailUndeliverable"/>) in one committed step; then its seats go back on sale unless the
-    /// screening has started (<see cref="ReleaseUndeliverableSeatsAsync"/>); then the usual two-phase refund completes
+    /// screening has started (<see cref="ReleaseCancelledSeatsAsync"/>); then the usual two-phase refund completes
     /// it. Any other order is left as is, so repeated or concurrent reports are harmless: only the call that moves the
     /// order out of Paid releases seats and calls the gateway. Whatever it cannot finish (release, refund) the sweeper
     /// finishes. An order with a ticket already used at the door is left Paid (an error is logged for staff).
     /// </summary>
     public async Task HandleEmailUndeliverableAsync(Guid orderId, CancellationToken ct)
     {
-        if (!await CancelUndeliverableAsync(orderId, ct))
+        if (await CancelPaidAsync(orderId, RefundReasons.EmailUndeliverable, ownerId: null, ct) is not null)
         {
             return;
         }
 
-        try
-        {
-            await ReleaseUndeliverableSeatsAsync(orderId, ct);
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            // The order is already cancelled, so the money must not wait for the seats: refund now and let the
-            // sweeper release the seats (OrderLifecycle.ReleaseUndeliverableSeatsAsync).
-            logger.LogError(e, "Releasing the seats of cancelled order {OrderId} failed; the sweeper retries it.", orderId);
-        }
-
+        await ReleaseAfterCancelAsync(orderId, ct);
         await CompleteRefundAsync(orderId, ct);
     }
 
     /// <summary>
-    /// Puts the seats of an order cancelled by "no email, no charge" back on sale, unless the screening has started or
-    /// another order of the same hold is Paid (it adopted the still-sold seats: releasing them would sell them twice).
-    /// Idempotent by hold; called right after the cancellation and by the sweeper until no sold seat of the hold is left.
+    /// The customer cancels their own Paid order (reason <see cref="RefundReasons.CustomerCancelled"/>): tickets
+    /// Cancelled, the order Refunding and the cancellation email queued in one committed step; then the seats go back
+    /// on sale; then the two-phase refund. Null when this call cancelled the order (the refund was attempted: the order
+    /// is Refunded, or Refunding if the gateway failed and the sweeper retries it); otherwise a
+    /// <see cref="CancelRefusals"/> value and nothing changed. Someone else's order answers
+    /// <see cref="CancelRefusals.NotFound"/>, like an unknown one. Repeated or concurrent cancels are harmless: only
+    /// the call that moves the order out of Paid does the rest; the others answer <see cref="CancelRefusals.NotPaid"/>.
+    /// </summary>
+    public async Task<string?> CancelByCustomerAsync(Guid orderId, Guid userId, CancellationToken ct)
+    {
+        var refusal = await CancelPaidAsync(orderId, RefundReasons.CustomerCancelled, userId, ct);
+        if (refusal is not null)
+        {
+            return refusal;
+        }
+
+        await ReleaseAfterCancelAsync(orderId, ct);
+        await CompleteRefundAsync(orderId, ct);
+        return null;
+    }
+
+    /// <summary>
+    /// The box office cancelled the order's screening: a Paid order is cancelled and refunded (reason
+    /// <see cref="RefundReasons.ScreeningCancelled"/>) even if a ticket was already used (the screening will not take
+    /// place; Used tickets stay Used, Valid ones become Cancelled). A Pending or Failed confirmation email is
+    /// withdrawn and the cancellation email queued, in the same committed step. The seats stay sold (nothing can be
+    /// bought for a cancelled screening). True when this call cancelled the order; false when the order is unknown,
+    /// no longer Paid, or its screening is not Cancelled (then nothing changes).
+    /// </summary>
+    public async Task<bool> CancelForScreeningAsync(Guid orderId, CancellationToken ct)
+    {
+        if (await CancelPaidAsync(orderId, RefundReasons.ScreeningCancelled, ownerId: null, ct) is not null)
+        {
+            return false;
+        }
+
+        await CompleteRefundAsync(orderId, ct);
+        return true;
+    }
+
+    /// <summary>
+    /// Puts the seats of an order cancelled by "no email, no charge" or by its customer back on sale, unless the
+    /// screening has started or another order of the same hold is Paid (it adopted the still-sold seats: releasing them
+    /// would sell them twice). Idempotent by hold; called right after the cancellation and by the sweeper
+    /// (<see cref="OrderLifecycle.ReleaseCancelledSeatsAsync"/>) until no sold seat of the hold is left. Orders
+    /// refunded for any other reason are left alone (a cancelled screening keeps its seats sold).
     /// </summary>
     /// <remarks>
     /// Holds no order row lock. It re-takes the hold-payment lock (lock order step 2, transaction-scoped) so no Paid
     /// decision of a sibling order runs meanwhile, and the reservation locks are taken inside
     /// <see cref="SeatReservationService.ReleaseSoldSeatsAsync"/> on a connection of its own (step 3).
     /// </remarks>
-    public async Task ReleaseUndeliverableSeatsAsync(Guid orderId, CancellationToken ct)
+    public async Task ReleaseCancelledSeatsAsync(Guid orderId, CancellationToken ct)
     {
         var order = await db.Orders.AsNoTracking()
             .Where(o => o.Id == orderId)
             .Select(o => new { o.HoldId, o.ScreeningId, o.Status, o.RefundReason })
             .FirstOrDefaultAsync(ct);
         if (order is null
-            || order.RefundReason != RefundReasons.EmailUndeliverable
+            || !ReleasesSeats(order.RefundReason)
             || order.Status is not (OrderStatus.Refunding or OrderStatus.Refunded))
         {
             return;
@@ -176,29 +220,86 @@ public sealed class PaymentEventHandler(
         }
     }
 
+    /// <summary>The former name of <see cref="ReleaseCancelledSeatsAsync"/>, kept for existing callers.</summary>
+    public Task ReleaseUndeliverableSeatsAsync(Guid orderId, CancellationToken ct) =>
+        ReleaseCancelledSeatsAsync(orderId, ct);
+
+    /// <summary>The refund reasons whose cancellation puts the seats back on sale.</summary>
+    internal static bool ReleasesSeats(string? refundReason) =>
+        refundReason is RefundReasons.EmailUndeliverable or RefundReasons.CustomerCancelled;
+
     /// <summary>
-    /// Step 1 of the "no email, no charge" refund, under the order lock: tickets Cancelled and the order Refunding,
-    /// committed together before any seat is released, so a seat is never on sale while a live ticket exists for it.
-    /// True when the order was Paid and none of its tickets had been used at the door (then nothing changes: the
-    /// customer was let in, so the order is neither cancelled nor refunded).
+    /// Releases the seats right after a cancel committed. The order is already cancelled, so the money must not wait
+    /// for the seats: a failure is logged and the sweeper releases them (OrderLifecycle.ReleaseCancelledSeatsAsync).
     /// </summary>
-    private async Task<bool> CancelUndeliverableAsync(Guid orderId, CancellationToken ct)
+    private async Task ReleaseAfterCancelAsync(Guid orderId, CancellationToken ct)
     {
+        try
+        {
+            await ReleaseCancelledSeatsAsync(orderId, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            logger.LogError(e, "Releasing the seats of cancelled order {OrderId} failed; the sweeper retries it.", orderId);
+        }
+    }
+
+    /// <summary>
+    /// The one locked step that takes a Paid order out of Paid ("no email, no charge", customer cancel, screening
+    /// cancel), in one transaction: tickets Cancelled, the order Refunding with <paramref name="reason"/>, the
+    /// confirmation email withdrawn and the cancellation email queued, committed together before any seat is released
+    /// or money moves, so a seat is never on sale while a live ticket exists for it and no confirmation goes out after
+    /// a cancellation. Null when the order was cancelled; otherwise a <see cref="CancelRefusals"/> value (or
+    /// <see cref="ScreeningNotCancelled"/>) and nothing changed.
+    /// </summary>
+    /// <remarks>
+    /// Lock order as every Paid decision: the order row (step 1), then the hold-payment lock (step 2). No network call,
+    /// reservation lock or coupon lock is taken here; the release and the refund run after the commit.
+    /// </remarks>
+    private async Task<string?> CancelPaidAsync(Guid orderId, string reason, Guid? ownerId, CancellationToken ct)
+    {
+        var undeliverable = reason == RefundReasons.EmailUndeliverable;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
-        // Lock order step 1.
+        // Lock order step 1. Someone else's order is answered exactly like an unknown one.
         var order = await LockOrderAsync(orderId, ct);
-        if (order is null)
+        if (order is null || (ownerId is { } owner && order.UserId != owner))
         {
-            logger.LogWarning("Undeliverable email reported for unknown order {OrderId}; ignored.", orderId);
-            return false;
+            if (undeliverable)
+            {
+                logger.LogWarning("Undeliverable email reported for unknown order {OrderId}; ignored.", orderId);
+            }
+
+            return CancelRefusals.NotFound;
         }
 
         if (order.Status != OrderStatus.Paid)
         {
-            // Already cancelled by an earlier report, or never sold: nothing to do.
+            // Already cancelled by an earlier call, or never sold: nothing to do.
             await transaction.CommitAsync(ct);
-            return false;
+            return CancelRefusals.NotPaid;
+        }
+
+        var now = clock.GetUtcNow();
+        var screening = await db.Screenings.AsNoTracking()
+            .Where(s => s.Id == order.ScreeningId)
+            .Select(s => new { s.Status, s.StartsAt })
+            .SingleAsync(ct);
+        if (reason == RefundReasons.CustomerCancelled
+            && await CustomerRefusalAsync(orderId, screening.Status, screening.StartsAt, now, ct) is { } refusal)
+        {
+            await transaction.CommitAsync(ct);
+            return refusal;
+        }
+
+        if (reason == RefundReasons.ScreeningCancelled && screening.Status != ScreeningStatus.Cancelled)
+        {
+            await transaction.CommitAsync(ct);
+            logger.LogWarning(
+                "Order {OrderId} was to be refunded for a cancelled screening, but its screening is not cancelled; "
+                + "left as is.",
+                orderId);
+            return ScreeningNotCancelled;
         }
 
         // Lock order step 2: a Paid decision of another order of this hold waits until this one has committed, so it
@@ -211,25 +312,93 @@ public sealed class PaymentEventHandler(
         await db.Tickets
             .Where(t => t.OrderId == orderId && t.Status == TicketStatus.Valid)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TicketStatus.Cancelled), ct);
-        if (await db.Tickets.AnyAsync(t => t.OrderId == orderId && t.Status == TicketStatus.Used, ct))
+        if (reason != RefundReasons.ScreeningCancelled
+            && await db.Tickets.AnyAsync(t => t.OrderId == orderId && t.Status == TicketStatus.Used, ct))
         {
-            // The customer was let in: no cancel, no refund. The order stays Paid and its email row stays Failed.
+            // The customer was let in: no cancel, no refund. The order stays Paid (and its email row as it was).
             await transaction.RollbackAsync(ct);
-            logger.LogError(
-                "The tickets of order {OrderId} could not be emailed, but a ticket was already used at the door; "
-                + "the order is not cancelled or refunded. Staff should contact the customer.",
-                orderId);
-            return false;
+            if (undeliverable)
+            {
+                logger.LogError(
+                    "The tickets of order {OrderId} could not be emailed, but a ticket was already used at the door; "
+                    + "the order is not cancelled or refunded. Staff should contact the customer.",
+                    orderId);
+            }
+            else
+            {
+                logger.LogInformation(
+                    "Order {OrderId} was not cancelled ({Reason}): a ticket was already used at the door.",
+                    orderId, reason);
+            }
+
+            return CancelRefusals.TicketUsed;
         }
 
         order.Status = OrderStatus.Refunding;
-        order.RefundReason = RefundReasons.EmailUndeliverable;
+        order.RefundReason = reason;
+        if (!undeliverable)
+        {
+            // A confirmation not sent yet must never go out now (its QR codes are cancelled). The sender only claims
+            // and finishes Pending rows, so a Withdrawn row is final; a Failed one can no longer reach "no email, no
+            // charge" (the order is not Paid). The customer path refused both above, so this only touches screening
+            // cancels. "No email, no charge" keeps its Failed row: that is what happened.
+            await db.OutgoingEmails
+                .Where(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation
+                    && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed))
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn), ct);
+
+            // Queued with the cancel, its reason saved alongside (the sender re-renders a body-less row from it).
+            // Loaded under the lock, after the ticket update; rendering never throws.
+            var document = await documents.LoadAsync(orderId, ct)
+                ?? throw new InvalidOperationException($"Order {orderId} has no ticket document.");
+            db.OutgoingEmails.Add(emailComposer.ComposeCancellation(document, reason, emailOptions.Value.Enabled, now));
+        }
+
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        logger.LogWarning(
-            "The tickets of order {OrderId} could not be emailed; tickets cancelled, refunding.", orderId);
+        if (undeliverable)
+        {
+            logger.LogWarning(
+                "The tickets of order {OrderId} could not be emailed; tickets cancelled, refunding.", orderId);
+        }
+        else
+        {
+            logger.LogInformation("Order {OrderId} cancelled ({Reason}); refunding.", orderId, reason);
+        }
+
         await NotifyOccupancyAsync(order.ScreeningId); // its tickets no longer count as sold
-        return true;
+        return null;
+    }
+
+    /// <summary>
+    /// Why the customer may not cancel this Paid order, in this order: the screening was cancelled (the box office
+    /// refund handles it), the window has closed (inclusive deadline: exactly <c>StartsAt - Window</c> is allowed), or
+    /// the confirmation email is still Pending or Failed ("no email, no charge" may still cancel it, and a confirmation
+    /// must never go out after a cancel). An order without a confirmation row may be cancelled. Null when allowed.
+    /// </summary>
+    /// <remarks>
+    /// Read under the order row lock. A confirmation that is Sent or NotSent never becomes Pending again, and a Paid
+    /// order only gains a missing row from the startup ticket backfill, as NotSent, so the answer cannot go stale
+    /// before the commit.
+    /// </remarks>
+    private async Task<string?> CustomerRefusalAsync(
+        Guid orderId, ScreeningStatus screeningStatus, DateTimeOffset startsAt, DateTimeOffset now, CancellationToken ct)
+    {
+        if (screeningStatus == ScreeningStatus.Cancelled)
+        {
+            return CancelRefusals.ScreeningCancelled;
+        }
+
+        if (now > startsAt - cancellationOptions.Value.Window)
+        {
+            return CancelRefusals.TooLate;
+        }
+
+        var confirming = await db.OutgoingEmails.AnyAsync(
+            e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation
+                && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed),
+            ct);
+        return confirming ? CancelRefusals.Confirming : null;
     }
 
     /// <summary>The locked decision of a Paid event (the spec's "Payment events → Paid").</summary>

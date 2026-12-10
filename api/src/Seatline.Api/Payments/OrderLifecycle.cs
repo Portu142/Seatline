@@ -8,7 +8,8 @@ namespace Seatline.Api.Payments;
 
 /// <summary>
 /// Closes payment pages whose seats are no longer held (hold released, replaced, expired, swept or converted by a
-/// late payment; screening cancelled), cancels Paid orders whose email failed and finishes refunds left half-done.
+/// late payment; screening cancelled), cancels Paid orders whose email failed, releases the seats of cancelled orders
+/// and finishes refunds left half-done.
 /// Best effort: no method throws (except on cancellation); every failure is logged and the sweeper retries on its next
 /// tick, because a Pending order with no live hold, a Paid order with a Failed email, or a Refunding order, is found
 /// again there.
@@ -178,18 +179,20 @@ public sealed class OrderLifecycle(
     }
 
     /// <summary>
-    /// Releases the seats of orders cancelled by "no email, no charge" that are still sold: the release right after
-    /// the cancellation failed or the process died before it. Skips holds another order of which is Paid and
-    /// screenings that have started (those seats stay sold for good, so they are not looked at again).
+    /// Releases the seats of orders cancelled by "no email, no charge" or by their customer that are still sold: the
+    /// release right after the cancellation failed or the process died before it. Skips holds another order of which
+    /// is Paid and screenings that have started (those seats stay sold for good, so they are not looked at again).
+    /// Orders refunded for a cancelled screening keep their seats sold and are not looked at.
     /// </summary>
-    public async Task ReleaseUndeliverableSeatsAsync(CancellationToken ct)
+    public async Task ReleaseCancelledSeatsAsync(CancellationToken ct)
     {
         List<Guid> orderIds;
         try
         {
             var now = clock.GetUtcNow();
             orderIds = await db.Orders.AsNoTracking()
-                .Where(o => o.RefundReason == RefundReasons.EmailUndeliverable
+                .Where(o => (o.RefundReason == RefundReasons.EmailUndeliverable
+                        || o.RefundReason == RefundReasons.CustomerCancelled)
                     && (o.Status == OrderStatus.Refunding || o.Status == OrderStatus.Refunded)
                     && db.SeatReservations.Any(r => r.HoldId == o.HoldId && r.Status == ReservationStatus.Sold)
                     && !db.Orders.Any(p => p.HoldId == o.HoldId && p.Status == OrderStatus.Paid)
@@ -210,7 +213,7 @@ public sealed class OrderLifecycle(
             {
                 await using var scope = scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
-                    .ReleaseUndeliverableSeatsAsync(orderId, ct);
+                    .ReleaseCancelledSeatsAsync(orderId, ct);
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
