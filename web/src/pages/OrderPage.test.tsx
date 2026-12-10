@@ -150,9 +150,11 @@ describe('cancelling a purchase', () => {
     renderOrder(paid)
     await click(button(t.order.cancel))
     await click(button(t.order.cancelDialog.confirm))
-    await act(async () => {})
-    expect(reload).toHaveBeenCalled()
-    expect(button(t.order.cancel)).toBeUndefined()
+    // The rejection, the order refetch and the re-render settle on react-query's own timers: wait for each.
+    await act(async () => {
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+      await vi.waitFor(() => expect(button(t.order.cancel)).toBeUndefined())
+    })
     expect(document.querySelector('dialog')!.textContent).toContain(t.order.cancelRefusals.too_late)
   })
 
