@@ -523,7 +523,7 @@ export const es: Messages = {
     confirmCancel: (title: string, time: string) => `¿Cancelar la sesión de «${title}» a las ${time}?`,
     cancelFailed: 'No se ha podido cancelar la sesión.',
     confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
-      `¿Cancelar «${title}» a las ${time}? Se reembolsará íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}) y se avisará por correo a los compradores.`,
+      `¿Cancelar «${title}» a las ${time}? ${orders === 1 ? 'Se reembolsará' : 'Se reembolsarán'} íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}) y se avisará por correo a los compradores.`,
     alreadyStarted: 'Ya ha empezado',
   },
   screeningForm: {

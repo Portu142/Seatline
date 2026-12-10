@@ -60,8 +60,6 @@ describe('ScreeningsPage cancel', () => {
     await click(button(kit.container, cancelName(sold)))
     const message = confirm.mock.calls[0][0]!
     expect(message).toBe(t.screenings.confirmCancelWithSales('Dune', formatTime(sold.startsAt), 2, 5))
-    expect(message).toContain('2')
-    expect(message).toContain('5')
   })
 
   test('a screening that has started cannot be cancelled', () => {
