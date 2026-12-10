@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Emails;
 using Seatline.Api.Reservations;
@@ -8,8 +9,8 @@ namespace Seatline.Api.Payments;
 
 /// <summary>
 /// Closes payment pages whose seats are no longer held (hold released, replaced, expired, swept or converted by a
-/// late payment; screening cancelled), cancels Paid orders whose email failed, releases the seats of cancelled orders
-/// and finishes refunds left half-done.
+/// late payment; screening cancelled), cancels Paid orders whose email failed or whose screening was cancelled,
+/// releases the seats of cancelled orders and finishes refunds left half-done.
 /// Best effort: no method throws (except on cancellation); every failure is logged and the sweeper retries on its next
 /// tick, because a Pending order with no live hold, a Paid order with a Failed email, or a Refunding order, is found
 /// again there.
@@ -179,6 +180,31 @@ public sealed class OrderLifecycle(
     }
 
     /// <summary>
+    /// Cancels and refunds every Paid order of a cancelled screening (reason
+    /// <see cref="RefundReasons.ScreeningCancelled"/>), oldest first, one at a time, each on its own scope: the box
+    /// office's cancel starts this after its commit, not tied to the request. A failure is logged and skipped (the
+    /// next order still runs); <see cref="CancelPaidOrdersOfCancelledScreeningsAsync"/> retries it on the next sweep.
+    /// </summary>
+    /// <remarks>
+    /// Call only after the screening's Cancelled status has committed: <see cref="PaymentEventHandler.CancelForScreeningAsync"/>
+    /// re-reads it and does nothing for a screening that is not Cancelled. No lock is held across orders.
+    /// </remarks>
+    public async Task CancelPaidOrdersOfScreeningAsync(Guid screeningId, CancellationToken ct) =>
+        await CancelForScreeningAsync(
+            db.Orders.AsNoTracking().Where(o => o.ScreeningId == screeningId && o.Status == OrderStatus.Paid), ct);
+
+    /// <summary>
+    /// Sweeper backstop of <see cref="CancelPaidOrdersOfScreeningAsync"/>: cancels and refunds every Paid order of
+    /// every Cancelled screening, which a crash or a failure left behind after the cancel committed. Racing the
+    /// cancel's own run is harmless: the handler locks each order and only the call that moves it out of Paid refunds.
+    /// </summary>
+    public async Task CancelPaidOrdersOfCancelledScreeningsAsync(CancellationToken ct) =>
+        await CancelForScreeningAsync(
+            db.Orders.AsNoTracking().Where(o => o.Status == OrderStatus.Paid
+                && db.Screenings.Any(s => s.Id == o.ScreeningId && s.Status == ScreeningStatus.Cancelled)),
+            ct);
+
+    /// <summary>
     /// Releases the seats of orders cancelled by "no email, no charge" or by their customer that are still sold: the
     /// release right after the cancellation failed or the process died before it. Skips holds another order of which
     /// is Paid and screenings that have started (those seats stay sold for good, so they are not looked at again).
@@ -219,6 +245,35 @@ public sealed class OrderLifecycle(
             {
                 logger.LogError(
                     e, "Releasing the seats of cancelled order {OrderId} failed; retrying on the next sweep.", orderId);
+            }
+        }
+    }
+
+    private async Task CancelForScreeningAsync(IQueryable<Order> candidates, CancellationToken ct)
+    {
+        List<Guid> orderIds;
+        try
+        {
+            orderIds = await candidates.OrderBy(o => o.CreatedAt).Select(o => o.Id).ToListAsync(ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(e, "Finding the paid orders of cancelled screenings failed; retrying on the next sweep.");
+            return;
+        }
+
+        foreach (var orderId in orderIds)
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                    .CancelForScreeningAsync(orderId, ct);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                logger.LogError(
+                    e, "Cancelling order {OrderId} (screening cancelled) failed; retrying on the next sweep.", orderId);
             }
         }
     }

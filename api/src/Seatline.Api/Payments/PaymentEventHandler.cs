@@ -158,6 +158,11 @@ public sealed class PaymentEventHandler(
     /// bought for a cancelled screening). True when this call cancelled the order; false when the order is unknown,
     /// no longer Paid, or its screening is not Cancelled (then nothing changes).
     /// </summary>
+    /// <remarks>
+    /// The screening is read without a lock, so call this only after the screening's Cancelled status has committed
+    /// (the box office's cancel starts it after its commit; the sweeper finds Cancelled screenings). Called earlier,
+    /// it logs a warning and does nothing.
+    /// </remarks>
     public async Task<bool> CancelForScreeningAsync(Guid orderId, CancellationToken ct)
     {
         if (await CancelPaidAsync(orderId, RefundReasons.ScreeningCancelled, ownerId: null, ct) is not null)

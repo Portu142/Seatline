@@ -479,8 +479,10 @@ public sealed class HoldTests(SeatlineApiFactory factory)
     }
 
     [Fact]
-    public async Task Cancelling_screening_with_sold_seats_is_409()
+    public async Task Cancelling_screening_with_sold_seats_keeps_them_sold()
     {
+        // Sold seats no longer block a cancel (their Paid orders are refunded: ScreeningCancelRefundTests); the seats
+        // stay sold, since nothing can be bought for a cancelled screening. This sale has no order.
         var screening = await NewScreeningAsync();
         var users = await TestUsers.CreateCustomersAsync(factory, 1);
         var hold = await HoldOkAsync(users[0].Client, screening.Id, "B2");
@@ -489,11 +491,13 @@ public sealed class HoldTests(SeatlineApiFactory factory)
 
         var response = await admin.PostAsync($"/api/admin/screenings/{screening.Id}/cancel", null, Ct);
 
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var status = await factory.WithDbAsync(db =>
             db.Screenings.Where(s => s.Id == screening.Id).Select(s => s.Status).SingleAsync(Ct));
-        Assert.Equal(ScreeningStatus.Scheduled, status);
+        Assert.Equal(ScreeningStatus.Cancelled, status);
+        var sold = await factory.WithDbAsync(db => db.SeatReservations.CountAsync(
+            r => r.ScreeningId == screening.Id && r.Status == ReservationStatus.Sold, Ct));
+        Assert.Equal(1, sold);
     }
 
     [Fact]

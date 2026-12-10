@@ -121,6 +121,10 @@ public sealed class OrderCancellationTests(SeatlineApiFactory factory)
         factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screeningId)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
 
+    private Task RestoreScreeningAsync(Guid screeningId) =>
+        factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screeningId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Scheduled)));
+
     private Task<Order> OrderAsync(Guid orderId) =>
         factory.WithDbAsync(db => db.Orders.AsNoTracking().SingleAsync(o => o.Id == orderId, Ct));
 
@@ -285,12 +289,20 @@ public sealed class OrderCancellationTests(SeatlineApiFactory factory)
         Assert.Equal(2, (await RowsAsync(screening.Id)).Count(r => r.SeatId == S("D5") || r.SeatId == S("D6")));
         Assert.DoesNotContain(await EmailsAsync(used.OrderId), e => e.Kind == OutgoingEmailKind.Cancellation);
 
-        // Last, on its own screening: a cancelled screening is the box office's refund.
+        // Last, on its own screening: a cancelled screening is the box office's refund. Restored afterwards: a Paid
+        // order left on a Cancelled screening in the shared database would be refunded by the next sweep anywhere.
         var cancelledScreening = await NewScreeningAsync();
         var stranded = await BuyAsync(host, cancelledScreening.Id, "D7");
         await CancelScreeningInDbAsync(cancelledScreening.Id);
-        Assert.Equal(CancelRefusals.ScreeningCancelled, await CustomerCancelAsync(host, stranded));
-        Assert.Equal(OrderStatus.Paid, (await OrderAsync(stranded.OrderId)).Status);
+        try
+        {
+            Assert.Equal(CancelRefusals.ScreeningCancelled, await CustomerCancelAsync(host, stranded));
+            Assert.Equal(OrderStatus.Paid, (await OrderAsync(stranded.OrderId)).Status);
+        }
+        finally
+        {
+            await RestoreScreeningAsync(cancelledScreening.Id);
+        }
 
         Assert.Empty(host.Gateway.Refunds);
         Assert.Equal(OrderStatus.Paid, (await OrderAsync(mine.OrderId)).Status);

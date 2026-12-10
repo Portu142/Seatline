@@ -22,6 +22,7 @@ public sealed class AdminScreeningsController(
     ISeatChangeNotifier notifier,
     IOccupancyNotifier occupancy,
     OrderLifecycle orders,
+    IServiceScopeFactory scopes,
     ILogger<AdminScreeningsController> logger) : ControllerBase
 {
     private readonly ScreeningOptions _options = options.Value;
@@ -50,7 +51,8 @@ public sealed class AdminScreeningsController(
                 s.Status.ToString(),
                 db.SeatReservations.Count(r =>
                     r.ScreeningId == s.Id && r.Status == ReservationStatus.Held && r.ExpiresAt > now),
-                db.SeatReservations.Count(r => r.ScreeningId == s.Id && r.Status == ReservationStatus.Sold)))
+                db.SeatReservations.Count(r => r.ScreeningId == s.Id && r.Status == ReservationStatus.Sold),
+                db.Orders.Count(o => o.ScreeningId == s.Id && o.Status == OrderStatus.Paid)))
             .ToListAsync(ct);
     }
 
@@ -137,6 +139,13 @@ public sealed class AdminScreeningsController(
             nameof(ScreeningsController.Get), "Screenings", new { id = screening.Id }, ToDto(screening, movie.TitleIn(Spanish)));
     }
 
+    /// <summary>
+    /// Cancels a screening that has not started (409 <c>screening_started</c> once it has, sales or not). Its holds
+    /// are dropped and the response returns as soon as Cancelled commits; its sold seats stay sold. Afterwards, not
+    /// tied to the request, its payment pages are closed and every Paid order is cancelled and refunded
+    /// (<see cref="OrderLifecycle.CancelPaidOrdersOfScreeningAsync"/>); the sweeper finishes whatever that run misses.
+    /// Cancelling a cancelled screening is a no-op 200.
+    /// </summary>
     [HttpPost("{id:guid}/cancel")]
     [ProducesResponseType<ScreeningDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -167,9 +176,21 @@ public sealed class AdminScreeningsController(
                 return ToDto(screening, screening.Movie.TitleIn(Spanish));
             }
 
-            // Drop the holds first (only Held rows, so a sale can never be deleted here), then refuse if anything
-            // was sold. Checking after the delete also catches a confirmation that committed in between:
-            // the DELETE waits for it and then skips its now-Sold rows.
+            // Decided under the row lock, against the injected clock: once it has started it cannot be cancelled.
+            if (clock.GetUtcNow() >= screening.StartsAt)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                var problem = ProblemDetailsFactory.CreateProblemDetails(
+                    HttpContext,
+                    StatusCodes.Status409Conflict,
+                    "Screening has started.",
+                    detail: "This screening has already started, so it cannot be cancelled.");
+                problem.Extensions["reason"] = "screening_started";
+                return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
+            }
+
+            // Drop the holds (only Held rows, so a sale can never be deleted here). Sold seats stay sold: nothing can
+            // be bought for a cancelled screening, and their Paid orders are refunded after the commit.
             var freed = await db.SeatReservations
                 .FromSql($"""
                     DELETE FROM "SeatReservations"
@@ -178,14 +199,6 @@ public sealed class AdminScreeningsController(
                     """)
                 .AsNoTracking()
                 .ToListAsync(ct);
-            if (await db.SeatReservations.AnyAsync(r => r.ScreeningId == id && r.Status == ReservationStatus.Sold, ct))
-            {
-                await transaction.RollbackAsync(CancellationToken.None);
-                return Problem(
-                    statusCode: StatusCodes.Status409Conflict,
-                    title: "Screening has sold seats.",
-                    detail: "Seats for this screening have already been sold, so it cannot be cancelled.");
-            }
 
             screening.Status = ScreeningStatus.Cancelled;
             await db.SaveChangesAsync(ct);
@@ -198,10 +211,30 @@ public sealed class AdminScreeningsController(
             await NotifyFreedAsync(id, [.. freed.Select(r => r.SeatId).Distinct()]);
             await NotifyOccupancyAsync(id);
             await orders.ExpirePendingForScreeningAsync(id, CancellationToken.None);
+
+            // The refunds run after the response (one gateway call per order): on a scope of their own, never awaited.
+            // A crash or an outage mid-way is finished by the sweeper (CancelPaidOrdersOfCancelledScreeningsAsync).
+            RefundInBackground(id);
         }
 
         return ToDto(screening, screening.Movie.TitleIn(Spanish));
     }
+
+    private void RefundInBackground(Guid screeningId) =>
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<OrderLifecycle>()
+                    .CancelPaidOrdersOfScreeningAsync(screeningId, CancellationToken.None);
+            }
+            catch (Exception e)
+            {
+                logger.LogError(
+                    e, "Refunding the orders of cancelled screening {ScreeningId} failed; the sweeper retries.", screeningId);
+            }
+        });
 
     private async Task NotifyFreedAsync(Guid screeningId, IReadOnlyList<Guid> seatIds)
     {

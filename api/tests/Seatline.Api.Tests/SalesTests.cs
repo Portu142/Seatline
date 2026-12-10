@@ -157,14 +157,24 @@ public sealed class SalesTests(SeatlineApiFactory factory)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct);
         });
 
-        var day = await SalesAsync("2046-09-10");
+        try
+        {
+            var day = await SalesAsync("2046-09-10");
 
-        var row = Assert.Single(day.Screenings);
-        Assert.Equal(kept.Id, row.ScreeningId);
-        Assert.DoesNotContain(day.Screenings, s => s.ScreeningId == cancelled.Id);
-        Assert.Equal(1, day.TicketsSold);
-        Assert.Equal(8.50m, day.Revenue);
-        Assert.Equal(200, day.Capacity);
+            var row = Assert.Single(day.Screenings);
+            Assert.Equal(kept.Id, row.ScreeningId);
+            Assert.DoesNotContain(day.Screenings, s => s.ScreeningId == cancelled.Id);
+            Assert.Equal(1, day.TicketsSold);
+            Assert.Equal(8.50m, day.Revenue);
+            Assert.Equal(200, day.Capacity);
+        }
+        finally
+        {
+            // Never leave Paid orders on a Cancelled screening in the shared database: the next sweep anywhere would
+            // refund them.
+            await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == cancelled.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Scheduled)));
+        }
     }
 
     [Fact]
