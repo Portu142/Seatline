@@ -34,7 +34,8 @@ public sealed record OrderDto(
     string? RefundReason,
     decimal Discount = 0,
     string? CouponCode = null,
-    IReadOnlyList<OrderLineDto>? Lines = null);
+    IReadOnlyList<OrderLineDto>? Lines = null,
+    DateTimeOffset? CancellableUntil = null);
 
 /// <summary>One seat of an order: its ticket type (named in the request language) and what it costs after the coupon.</summary>
 /// <summary>

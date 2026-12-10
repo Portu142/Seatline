@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Emails;
 using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Payments;
@@ -8,10 +10,13 @@ public static class OrderQueries
 {
     /// <summary>
     /// One of the user's orders as the API shows it, the film title in Spanish when <paramref name="spanish"/>.
-    /// Null when it does not exist or is someone else's.
+    /// Null when it does not exist or is someone else's. <see cref="OrderDto.CancellableUntil"/> follows the rule of
+    /// <see cref="PaymentEventHandler.CancelByCustomerAsync"/>: Paid, screening not Cancelled, no Pending or Failed
+    /// confirmation email, and <paramref name="clock"/> not past the start minus <paramref name="window"/>.
     /// </summary>
     public static async Task<OrderDto?> GetDtoAsync(
-        AppDbContext db, Guid orderId, Guid userId, bool spanish, CancellationToken ct)
+        AppDbContext db, Guid orderId, Guid userId, bool spanish, TimeProvider clock, TimeSpan window,
+        CancellationToken ct)
     {
         var order = await db.Orders.AsNoTracking()
             .Where(o => o.Id == orderId && o.UserId == userId)
@@ -39,6 +44,21 @@ public static class OrderQueries
                 s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.EndsAt))
             .SingleAsync(ct);
 
+        DateTimeOffset? cancellableUntil = null;
+        if (order.Status == OrderStatus.Paid)
+        {
+            var deadline = screening.StartsAt - window;
+            if (clock.GetUtcNow() <= deadline
+                && !await db.Screenings.AsNoTracking()
+                    .AnyAsync(s => s.Id == order.ScreeningId && s.Status == ScreeningStatus.Cancelled, ct)
+                && !await db.OutgoingEmails.AsNoTracking().AnyAsync(
+                    e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation
+                        && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed), ct))
+            {
+                cancellableUntil = deadline;
+            }
+        }
+
         var typeIds = order.Seats.Select(s => s.TicketTypeId).Distinct().ToList();
         var names = await db.TicketTypes.AsNoTracking()
             .Where(t => typeIds.Contains(t.Id))
@@ -55,6 +75,7 @@ public static class OrderQueries
             order.Discount,
             order.CouponCode,
             [.. order.Seats.Select(s => new OrderLineDto(
-                s.SeatId, s.Row, s.Number, names.GetValueOrDefault(s.TicketTypeId, ""), s.PaidPrice, s.ListPrice))]);
+                s.SeatId, s.Row, s.Number, names.GetValueOrDefault(s.TicketTypeId, ""), s.PaidPrice, s.ListPrice))],
+            cancellableUntil);
     }
 }

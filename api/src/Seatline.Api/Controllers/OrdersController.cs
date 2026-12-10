@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
@@ -17,7 +18,12 @@ namespace Seatline.Api.Controllers;
 [ApiController]
 [Route("api")]
 [Authorize]
-public sealed class OrdersController(CheckoutService checkout, AppDbContext db) : ControllerBase
+public sealed class OrdersController(
+    CheckoutService checkout,
+    AppDbContext db,
+    PaymentEventHandler payments,
+    TimeProvider clock,
+    IOptions<CancellationOptions> cancellation) : ControllerBase
 {
     /// <summary>
     /// Starts the payment of a hold and returns where to pay. The optional body carries the purchase language ("en" or
@@ -114,9 +120,45 @@ public sealed class OrdersController(CheckoutService checkout, AppDbContext db) 
     [ProducesResponseType<OrderDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<OrderDto>> Get(Guid id, CancellationToken ct) =>
-        await OrderQueries.GetDtoAsync(db, id, User.GetUserId(), RequestLanguage.IsSpanish(Request), ct) is { } order
+        await ReadOrderAsync(id, ct) is { } order
             ? order
             : Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
+
+    /// <summary>
+    /// Cancels one of the caller's Paid orders and refunds it in full, then returns the order. Allowed until
+    /// <see cref="OrderDto.CancellableUntil"/>. An unknown or foreign order is a 404; any other refusal is a 409 whose
+    /// <c>reason</c> is one of <see cref="CancelRefusals"/>. Repeated or parallel calls refund once. Rate limited per
+    /// user like checkout.
+    /// </summary>
+    [HttpPost("orders/{id:guid}/cancel")]
+    [EnableRateLimiting(HoldOptions.RateLimitPolicy)]
+    [ProducesResponseType<OrderDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<OrderDto>> Cancel(Guid id, CancellationToken ct)
+    {
+        var refusal = await payments.CancelByCustomerAsync(id, User.GetUserId(), ct);
+        if (refusal == CancelRefusals.NotFound)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
+        }
+
+        if (refusal is not null)
+        {
+            var problem = ProblemDetailsFactory.CreateProblemDetails(
+                HttpContext, StatusCodes.Status409Conflict, "Order cannot be cancelled.");
+            problem.Extensions["reason"] = refusal;
+            return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
+        }
+
+        return await ReadOrderAsync(id, ct) is { } order
+            ? order
+            : Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
+    }
+
+    private Task<OrderDto?> ReadOrderAsync(Guid id, CancellationToken ct) =>
+        OrderQueries.GetDtoAsync(
+            db, id, User.GetUserId(), RequestLanguage.IsSpanish(Request), clock, cancellation.Value.Window, ct);
 
     /// <summary>The PDF with one page per ticket of one of the caller's Paid orders. Any other order is a 404.</summary>
     [HttpGet("orders/{id:guid}/tickets.pdf")]
