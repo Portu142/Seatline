@@ -161,6 +161,7 @@ services.AddOptions<EmailOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 services.AddSingleton<ITicketEmailRenderer, TicketEmailRenderer>();
+services.AddSingleton<ICancellationEmailRenderer, CancellationEmailRenderer>();
 services.AddSingleton<TicketEmailComposer>();
 services.AddSingleton<IValidateOptions<SmtpOptions>, SmtpOptionsValidator>();
 services.AddOptions<SmtpOptions>()

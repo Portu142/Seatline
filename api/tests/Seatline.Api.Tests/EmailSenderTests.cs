@@ -109,8 +109,9 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
         return orderId;
     }
 
-    private Task<OutgoingEmail> EmailAsync(Guid orderId) =>
-        factory.WithDbAsync(db => db.OutgoingEmails.AsNoTracking().SingleAsync(e => e.OrderId == orderId, Ct));
+    private Task<OutgoingEmail> EmailAsync(Guid orderId, OutgoingEmailKind kind = OutgoingEmailKind.Confirmation) =>
+        factory.WithDbAsync(db => db.OutgoingEmails.AsNoTracking()
+            .SingleAsync(e => e.OrderId == orderId && e.Kind == kind, Ct));
 
     private Task<List<Ticket>> TicketsAsync(Guid orderId) =>
         factory.WithDbAsync(db => db.Tickets.AsNoTracking().Where(t => t.OrderId == orderId).ToListAsync(Ct));
@@ -236,7 +237,8 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
     }
 
     /// <summary>Writes a Cancellation outbox row for the order, due at <paramref name="due"/>.</summary>
-    private Task AddCancellationRowAsync(Guid orderId, OutgoingEmailStatus status, DateTimeOffset due) =>
+    private Task AddCancellationRowAsync(
+        Guid orderId, OutgoingEmailStatus status, DateTimeOffset due, bool withBody = true) =>
         factory.WithDbAsync(async db =>
         {
             db.OutgoingEmails.Add(new OutgoingEmail
@@ -245,9 +247,9 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
                 OrderId = orderId,
                 Kind = OutgoingEmailKind.Cancellation,
                 To = "customer@example.com",
-                Subject = "Cancelled",
-                HtmlBody = "<p>Cancelled</p>",
-                TextBody = "Cancelled",
+                Subject = withBody ? "Cancelled" : null,
+                HtmlBody = withBody ? "<p>Cancelled</p>" : null,
+                TextBody = withBody ? "Cancelled" : null,
                 Status = status,
                 CreatedAt = due,
                 NextAttemptAt = due,
@@ -286,6 +288,53 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
         Assert.Empty(sender.Undeliverable.Orders);
         var order = await factory.WithDbAsync(db => db.Orders.AsNoTracking().SingleAsync(o => o.Id == orderId, Ct));
         Assert.Equal(OrderStatus.Paid, order.Status);
+    }
+
+    [Fact]
+    public async Task A_cancellation_email_is_sent_once_without_attachments()
+    {
+        var sender = NewSender();
+        using var host = sender.Host;
+        var orderId = await PayAsync(host, "B9");
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+        await AddCancellationRowAsync(orderId, OutgoingEmailStatus.Pending, sender.Clock.GetUtcNow());
+
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+
+        Assert.Equal(2, sender.Smtp.Sent.Count);
+        var message = sender.Smtp.Sent.Last();
+        Assert.Equal("Cancelled", message.Subject);
+        Assert.Empty(message.Attachments);
+        Assert.Empty(InlineImages(message));
+        var row = await CancellationRowAsync(orderId);
+        Assert.Equal(OutgoingEmailStatus.Sent, row.Status);
+        Assert.Equal(sender.Clock.GetUtcNow(), row.SentAt);
+
+        Assert.Equal(0, await sender.Worker.SendDueAsync(Ct));
+        Assert.Equal(2, sender.Smtp.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_cancellation_row_without_body_is_rendered_from_the_refund_reason()
+    {
+        var sender = NewSender();
+        using var host = sender.Host;
+        var orderId = await PayAsync(host, "C1");
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+        await factory.WithDbAsync(db => db.Orders.Where(o => o.Id == orderId)
+            .ExecuteUpdateAsync(set => set.SetProperty(o => o.RefundReason, RefundReasons.ScreeningCancelled), Ct));
+        await AddCancellationRowAsync(orderId, OutgoingEmailStatus.Pending, sender.Clock.GetUtcNow(), withBody: false);
+
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+
+        var message = sender.Smtp.Sent.Last();
+        Assert.StartsWith("Purchase cancelled: ", message.Subject);
+        Assert.Contains("The cinema cancelled this screening.", message.TextBody);
+        Assert.Empty(message.Attachments);
+        Assert.Empty(InlineImages(message));
+        var row = await CancellationRowAsync(orderId);
+        Assert.Equal(OutgoingEmailStatus.Sent, row.Status);
+        Assert.Equal(message.Subject, row.Subject);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using MimeKit;
 using Seatline.Api.Data;
 using Seatline.Api.Tickets;
 
@@ -96,18 +97,9 @@ public sealed partial class EmailOutboxSender(
         var stage = "Rendering";
         try
         {
-            var doc = await services.GetRequiredService<TicketDocuments>().LoadAsync(email.OrderId, ct)
-                ?? throw new InvalidOperationException($"Order {email.OrderId} does not exist.");
-            if (email.Subject is null || email.HtmlBody is null || email.TextBody is null)
-            {
-                rendered = services.GetRequiredService<ITicketEmailRenderer>().Render(doc);
-                email.Subject = rendered.Subject;
-                email.HtmlBody = rendered.HtmlBody;
-                email.TextBody = rendered.TextBody;
-            }
-
-            stage = "Building";
-            var message = services.GetRequiredService<TicketEmailMessageBuilder>().Build(email, doc, TicketPdf.Render(doc));
+            var message = email.Kind == OutgoingEmailKind.Cancellation
+                ? await BuildCancellationAsync(services, email, r => rendered = r, ct)
+                : await BuildConfirmationAsync(services, email, r => rendered = r, ct);
             stage = "Sending";
             await services.GetRequiredService<ISmtpSender>().SendAsync(message, ct);
         }
@@ -119,6 +111,49 @@ public sealed partial class EmailOutboxSender(
 
         await RecordSentAsync(services, email, rendered);
         return true;
+    }
+
+    private static async Task<MimeMessage> BuildConfirmationAsync(
+        IServiceProvider services, OutgoingEmail email, Action<RenderedEmail> onRendered, CancellationToken ct)
+    {
+        var doc = await services.GetRequiredService<TicketDocuments>().LoadAsync(email.OrderId, ct)
+            ?? throw new InvalidOperationException($"Order {email.OrderId} does not exist.");
+        if (email.Subject is null || email.HtmlBody is null || email.TextBody is null)
+        {
+            var rendered = services.GetRequiredService<ITicketEmailRenderer>().Render(doc);
+            Apply(email, rendered);
+            onRendered(rendered);
+        }
+
+        return services.GetRequiredService<TicketEmailMessageBuilder>().Build(email, doc, TicketPdf.Render(doc));
+    }
+
+    /// <summary>A cancellation notice carries no QR images and no PDF; it is rendered from the order's refund reason when it has no body yet.</summary>
+    private static async Task<MimeMessage> BuildCancellationAsync(
+        IServiceProvider services, OutgoingEmail email, Action<RenderedEmail> onRendered, CancellationToken ct)
+    {
+        if (email.Subject is null || email.HtmlBody is null || email.TextBody is null)
+        {
+            var doc = await services.GetRequiredService<TicketDocuments>().LoadAsync(email.OrderId, ct)
+                ?? throw new InvalidOperationException($"Order {email.OrderId} does not exist.");
+            var refundReason = await services.GetRequiredService<AppDbContext>().Orders.AsNoTracking()
+                .Where(o => o.Id == email.OrderId)
+                .Select(o => o.RefundReason)
+                .FirstOrDefaultAsync(ct)
+                ?? throw new InvalidOperationException($"Order {email.OrderId} has no refund reason.");
+            var rendered = services.GetRequiredService<ICancellationEmailRenderer>().Render(doc, refundReason);
+            Apply(email, rendered);
+            onRendered(rendered);
+        }
+
+        return services.GetRequiredService<TicketEmailMessageBuilder>().BuildCancellation(email);
+    }
+
+    private static void Apply(OutgoingEmail email, RenderedEmail rendered)
+    {
+        email.Subject = rendered.Subject;
+        email.HtmlBody = rendered.HtmlBody;
+        email.TextBody = rendered.TextBody;
     }
 
     // Outcomes are recorded even while shutting down (CancellationToken.None): a sent email left unrecorded would be
@@ -147,7 +182,7 @@ public sealed partial class EmailOutboxSender(
             LogLeaseLost(logger, email.Id, email.OrderId);
         }
 
-        LogSent(logger, email.OrderId, email.Attempts + 1);
+        LogSent(logger, email.Kind, email.OrderId, email.Attempts + 1);
     }
 
     private async Task RecordFailureAsync(
@@ -187,7 +222,7 @@ public sealed partial class EmailOutboxSender(
 
         if (!failed)
         {
-            LogAttemptFailed(logger, email.OrderId, attempts, nextAttemptAt, exception);
+            LogAttemptFailed(logger, email.Kind, email.OrderId, attempts, nextAttemptAt, exception);
             return;
         }
 
@@ -242,13 +277,13 @@ public sealed partial class EmailOutboxSender(
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Confirmation email of order {OrderId} sent (attempt {Attempt})")]
-    private static partial void LogSent(ILogger logger, Guid orderId, int attempt);
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Kind} email of order {OrderId} sent (attempt {Attempt})")]
+    private static partial void LogSent(ILogger logger, OutgoingEmailKind kind, Guid orderId, int attempt);
 
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "Confirmation email of order {OrderId} failed (attempt {Attempt}); next attempt at {NextAttemptAt}")]
+        Message = "{Kind} email of order {OrderId} failed (attempt {Attempt}); next attempt at {NextAttemptAt}")]
     private static partial void LogAttemptFailed(
-        ILogger logger, Guid orderId, int attempt, DateTimeOffset nextAttemptAt, Exception exception);
+        ILogger logger, OutgoingEmailKind kind, Guid orderId, int attempt, DateTimeOffset nextAttemptAt, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Confirmation email of order {OrderId} failed {Attempts} times; marked Failed, the order is refunded")]
