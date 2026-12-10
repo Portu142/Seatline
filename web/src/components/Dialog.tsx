@@ -8,10 +8,12 @@ interface DialogProps {
   children: ReactNode
   /** `wide` for content that needs room, such as an email body. */
   size?: 'normal' | 'wide'
+  /** While true Escape, the backdrop and the close button do nothing (a request is in flight). */
+  locked?: boolean
 }
 
 /** Modal built on the native <dialog>: focus is trapped, Escape closes, focus returns to the trigger. */
-export function Dialog({ open, onClose, title, children, size = 'normal' }: DialogProps) {
+export function Dialog({ open, onClose, title, children, size = 'normal', locked = false }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const pressedOnBackdrop = useRef(false)
   const titleId = useId()
@@ -33,6 +35,9 @@ export function Dialog({ open, onClose, title, children, size = 'normal' }: Dial
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      onCancel={(event) => {
+        if (locked) event.preventDefault()
+      }}
       onClose={() => {
         // StrictMode re-runs the effect (open, close, open); the stale close event must not dismiss the dialog.
         if (!ref.current?.open) onClose()
@@ -45,7 +50,7 @@ export function Dialog({ open, onClose, title, children, size = 'normal' }: Dial
         // and ends outside the dialog must not dismiss the form.
         const startedOnBackdrop = pressedOnBackdrop.current
         pressedOnBackdrop.current = false
-        if (startedOnBackdrop && event.target === ref.current) onClose()
+        if (!locked && startedOnBackdrop && event.target === ref.current) onClose()
       }}
       className={`m-auto w-[calc(100%-2rem)] ${size === 'wide' ? 'max-w-3xl' : 'max-w-lg'} rounded-md border border-rule bg-paper p-0 text-ink shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45)]`}
     >
@@ -57,6 +62,7 @@ export function Dialog({ open, onClose, title, children, size = 'normal' }: Dial
           <button
             type="button"
             onClick={onClose}
+            disabled={locked}
             aria-label={t.dialog.close}
             className="rounded px-2 py-1 text-ink-soft transition-colors hover:text-ink"
           >

@@ -43,7 +43,7 @@ export function CancelOrderDialog({ order, seats, open, onClose }: CancelOrderDi
   }
 
   return (
-    <Dialog open={open} onClose={close} title={t.order.cancelDialog.title}>
+    <Dialog open={open} onClose={close} title={t.order.cancelDialog.title} locked={cancel.isPending}>
       <p className="font-medium">{t.order.cancelDialog.refund(euro.format(order.amount))}</p>
       <p className="mt-2 text-ink-soft">{seats.join(', ')}</p>
       <p className="mt-2 text-ink-soft">{t.order.cancelDialog.warning}</p>
@@ -53,7 +53,7 @@ export function CancelOrderDialog({ order, seats, open, onClose }: CancelOrderDi
         </p>
       )}
       <div className="mt-6 flex justify-end gap-3">
-        <button type="button" onClick={close} className="btn-secondary">
+        <button type="button" onClick={close} disabled={cancel.isPending} className="btn-secondary">
           {t.order.cancelDialog.keep}
         </button>
         <button type="button" onClick={() => cancel.mutate()} disabled={cancel.isPending} className="btn-primary">

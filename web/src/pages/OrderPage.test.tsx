@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
+import { es } from '../i18n/es'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
@@ -68,6 +69,7 @@ function renderOrder(data: Order) {
       </QueryClientProvider>,
     ),
   )
+  return client
 }
 
 const deadline = t.order.cancelUntil(formatDay(localDate(paid.cancellableUntil!)), formatTime(paid.cancellableUntil!))
@@ -137,5 +139,52 @@ describe('cancelling a purchase', () => {
     await click(button(t.order.cancel))
     await click(button(t.order.cancelDialog.confirm))
     expect(document.querySelector('dialog')!.textContent).toContain(t.errors.tooMany)
+  })
+
+  test('the refusal stays visible when the refetched order is no longer cancellable', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(purchaseApi, 'cancelOrder').mockRejectedValue(
+      new ApiError(409, 'Order cannot be cancelled.', { reason: 'too_late' }),
+    )
+    const reload = vi.spyOn(purchaseApi, 'order').mockResolvedValue({ ...paid, cancellableUntil: null })
+    renderOrder(paid)
+    await click(button(t.order.cancel))
+    await click(button(t.order.cancelDialog.confirm))
+    await act(async () => {})
+    expect(reload).toHaveBeenCalled()
+    expect(button(t.order.cancel)).toBeUndefined()
+    expect(document.querySelector('dialog')!.textContent).toContain(t.order.cancelRefusals.too_late)
+  })
+
+  test('a successful cancel reloads the tickets', async () => {
+    vi.spyOn(purchaseApi, 'cancelOrder').mockResolvedValue({
+      ...paid,
+      status: 'Refunded',
+      refundReason: 'customer_cancelled',
+    })
+    const client = renderOrder(paid)
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    await click(button(t.order.cancel))
+    await click(button(t.order.cancelDialog.confirm))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.tickets })
+  })
+
+  test('the buttons are disabled while the request is pending', async () => {
+    vi.spyOn(purchaseApi, 'cancelOrder').mockReturnValue(new Promise(() => {}))
+    renderOrder(paid)
+    await click(button(t.order.cancel))
+    await click(button(t.order.cancelDialog.confirm))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    expect(button(t.order.cancelDialog.working)?.disabled).toBe(true)
+    expect(button(t.order.cancelDialog.keep)?.disabled).toBe(true)
+  })
+
+  test('the Spanish copy is the natural one', () => {
+    expect(es.order.cancel).toBe('Cancelar compra')
+    expect(es.order.cancelRefusals.too_late).toContain('2 horas antes de la sesión')
+    expect(es.order.cancelRefusals.confirming).toContain('Inténtalo de nuevo')
+    expect(es.order.refundReasons.customer_cancelled).toBe('Has cancelado esta compra. Te hemos devuelto el dinero.')
   })
 })

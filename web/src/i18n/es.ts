@@ -188,7 +188,7 @@ export const es: Messages = {
     },
     cancelRefusals: {
       not_paid: 'Esta compra no está pagada, así que no hay nada que devolver.',
-      confirming: 'Todavía estamos confirmando esta compra. Vuelve a probar en un minuto.',
+      confirming: 'Todavía estamos confirmando esta compra. Inténtalo de nuevo en un minuto.',
       too_late: 'Ya es tarde para cancelar: las cancelaciones se cierran 2 horas antes de la sesión.',
       ticket_used: 'No se puede cancelar: ya se ha usado una entrada de esta compra.',
       screening_cancelled: 'El cine ha cancelado esta sesión, así que te estamos devolviendo el dinero.',

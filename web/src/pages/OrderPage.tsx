@@ -19,6 +19,8 @@ const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' 
 
 const POLL_MS = 2000
 const POLL_LIMIT_MS = 60_000
+/** Cancellations close this long before the screening. */
+const CANCEL_WINDOW_MS = 2 * 60 * 60 * 1000
 
 const settling = (status: Order['status'] | undefined) => status === 'Pending' || status === 'Refunding'
 /** Paid, or on its way to Refunded: a refund that outlives the first minute's polling still shows up. */
@@ -45,7 +47,12 @@ function OrderView({ id }: { id: string }) {
     // cancelled (cancellableUntil is null), so it is polled the same way until the button can appear.
     refetchInterval: (query) => {
       const data = query.state.data
-      const waiting = settling(data?.status) || (data?.status === 'Paid' && !data.cancellableUntil)
+      // The button can only appear while the cancellation window is still open.
+      const canStillOpen =
+        data?.status === 'Paid' &&
+        !data.cancellableUntil &&
+        Date.now() < Date.parse(data.screening.startsAt) - CANCEL_WINDOW_MS
+      const waiting = settling(data?.status) || canStillOpen
       return waiting && Date.now() - startedAt < POLL_LIMIT_MS ? POLL_MS : false
     },
   })
@@ -152,7 +159,6 @@ function OrderView({ id }: { id: string }) {
               <button type="button" className="btn-secondary mt-3" onClick={() => setCancelling(true)}>
                 {t.order.cancel}
               </button>
-              <CancelOrderDialog order={data} seats={seats} open={cancelling} onClose={() => setCancelling(false)} />
             </div>
           )}
           <OrderTickets orderId={data.id} />
@@ -161,6 +167,9 @@ function OrderView({ id }: { id: string }) {
           </Link>
         </>
       )}
+
+      {/* Outside the cancellable block: a refusal refetches the order, which may stop being cancellable. */}
+      <CancelOrderDialog order={data} seats={seats} open={cancelling} onClose={() => setCancelling(false)} />
 
       {data.status === 'Refunded' && (
         <>
