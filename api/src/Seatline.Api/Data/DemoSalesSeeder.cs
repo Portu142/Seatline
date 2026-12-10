@@ -18,11 +18,11 @@ namespace Seatline.Api.Data;
 /// small history for <c>customer@</c>, whose two orders get a <see cref="OutgoingEmailStatus.NotSent"/> email row
 /// (composed like <see cref="TicketBackfill"/> does, never claimed by the sender) so the in-app viewer can show it.
 /// On a first fill, <see cref="CancelledOrders"/> orders of upcoming screenings are shown as cancelled by their
-/// customer (Refunded, tickets Cancelled, seats free, a NotSent confirmation and cancellation row each). A screening is filled only while it has no order (any status) and no
-/// reservation, so real sales are never mixed with seeded ones. Each screening is one transaction: the unique
-/// indexes still apply, and a violation rolls back that screening only. On every run, tickets of seeded orders whose
-/// screening has since started are marked Used by the same per-order rule (see <c>AgeAsync</c>), so a long-lived
-/// database keeps looking used.
+/// customer (Refunded, tickets Cancelled, seats free, a NotSent confirmation and cancellation row each). A screening
+/// is filled only while it has no order (any status) and no reservation, so real sales are never mixed with seeded
+/// ones. Each screening is one transaction: the unique indexes still apply, and a violation rolls back that screening
+/// only. On every run, tickets of seeded orders whose screening has since started are marked Used by the same
+/// per-order rule (see <c>AgeAsync</c>), so a long-lived database keeps looking used.
 /// </summary>
 public static class DemoSalesSeeder
 {

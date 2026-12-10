@@ -244,8 +244,8 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
   step runs before the undeliverable-email step).
 - **My tickets** links each row to its order (**View purchase**), where a cancelled order shows as refunded.
 - **Demo data.** The seeder includes three customer-cancelled orders in upcoming screenings (Refunded, tickets
-  `Cancelled`, seats free, a `NotSent` confirmation and cancellation email each), so the sales numbers and the viewer
-  show them. Cancelled tickets leave sales revenue and counts.
+  `Cancelled`, seats free, a `NotSent` confirmation and cancellation email each), they appear in My tickets (Cancelled)
+  and on their order page (Refunded, "You cancelled..."), and are left out of sales revenue and counts.
 
 ## Door validation and occupancy
 
@@ -260,8 +260,8 @@ names that screening).
   of one code produce exactly one `Valid`. No other code path marks a ticket used.
 - **Door opening time.** Tickets of a screening can be scanned from 45 minutes before it starts
   (`Screenings:DoorOpensMinutesBefore`); an earlier scan answers "too early" with the opening time and changes nothing.
-- **Used tickets are never refunded.** An order with a `Used` ticket is never cancelled or refunded by "no email, no
-  charge": the cancel only touches `Valid` tickets inside the order lock and rolls back if any ticket is `Used`, and the
+- **Used tickets are never refunded**, except when the box office cancels the screening. An order with a `Used` ticket
+  is never cancelled or refunded by a customer cancel or by "no email, no charge": the cancel only touches `Valid` tickets inside the order lock and rolls back if any ticket is `Used`, and the
   sweep skips such orders.
 - **Live occupancy, staff only.** `/admin` has an **Occupancy** tab: per screening, sold (valid + used), inside (used),
   held (live holds) and a seat map showing who is inside. It updates without reloading through the existing SignalR hub:
@@ -432,8 +432,8 @@ Full contract in Swagger UI. Errors are RFC 7807 problem details.
 ## Admin pages
 
 `/admin` has four tabs: **Movies** (list, create, edit, delete), **Screenings** (list by day, create with computed
-end time and inline overlap errors, cancel with confirmation, refunding any buyers), **Occupancy** (live sold / inside / held per screening)
-and **Sales** (tickets, revenue and occupancy per day and per screening, updated live). Door staff use `/door`.
+end time and inline overlap errors, cancel with confirmation, refunding any buyers), **Occupancy** (live sold /
+inside / held per screening) and **Sales** (tickets, revenue and occupancy per day and per screening, updated live). Door staff use `/door`.
 
 ## Deploy your own
 

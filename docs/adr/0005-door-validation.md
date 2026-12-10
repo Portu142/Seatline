@@ -96,3 +96,9 @@ Real PostgreSQL (Testcontainers):
 - Web unit tests (Vitest) cover the door's duplicate-read filter, the default screening choice, the Madrid day the door
   list follows, the mapping of each verdict to its copy and colour, the hub's token factory, and the occupancy
   helpers. The verdicts, the camera and the live tab were checked by hand in the browser.
+
+## Addendum (2026-12-10, block 8)
+
+Decision 5 still holds for customer cancels and for "no email, no charge": neither touches an order with a `Used`
+ticket. The one exception is a screening the box office cancels: every buyer is refunded in full, `Used` tickets
+included.

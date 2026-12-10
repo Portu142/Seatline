@@ -87,3 +87,8 @@ Real PostgreSQL (Testcontainers), a fake `ISmtpSender` unless stated:
 - One end-to-end test sends through a real SMTP server (Mailpit in a container) and checks the PDF attachment.
 - Endpoints are owner-only (404 for anyone else), the PDF starts with `%PDF`, and the viewer HTML contains a
   `data:image/png` per ticket.
+
+## Addendum (2026-12-10, block 8)
+
+The outbox now holds one row per order and email kind: the unique index is on `(OrderId, Kind)`, where `Kind` is
+`Confirmation` or `Cancellation`. A confirmation that was never sent can be `Withdrawn` when the order is cancelled.

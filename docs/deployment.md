@@ -32,7 +32,7 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Database__MigrateOnStartup` | no | Defaults to `true`: migrations run when the container starts |
 | `Screenings__DoorOpensMinutesBefore` | no | Minutes before the start that the door admits a screening (default 45); earlier scans are refused with the opening time |
 | `Screenings__TimeZone` | no | The cinema's IANA time zone (default `Europe/Madrid`): cinema days, the billboard and the sales days follow it. The API refuses to start with an unknown id |
-| `Cancellations__Window` | no | How long after paying a customer may cancel an order for a full refund, as a `hh:mm:ss` time span (default `02:00:00`) |
+| `Cancellations__Window` | no | How long before the screening starts customer cancellations close (a full refund until then), as a `hh:mm:ss` time span, never negative (default `02:00:00`). The web copy ("cancellations close 2 hours before the screening") assumes the default 2 h |
 | `Screenings__CleaningMinutes` | no | Minutes the hall stays blocked after a screening (default 15) |
 | `RateLimiting__AuthRequestsPerMinute` | no | Login, register and refresh requests per IP per minute (default 20) |
 | `RateLimiting__HoldRequestsPerMinute` | no | Seat hold, quote and checkout requests per signed-in user per minute (default 30) |

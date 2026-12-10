@@ -24,14 +24,17 @@ public enum OutgoingEmailKind
     /// <summary>The ticket email, written when the order is paid.</summary>
     Confirmation,
 
-    /// <summary>The notice that the customer cancelled the order.</summary>
+    /// <summary>
+    /// The cancellation notice, used both when the customer cancels the order and when a screening is cancelled.
+    /// </summary>
     Cancellation,
 }
 
 /// <summary>
 /// The transactional outbox row of an order's email: the confirmation, written in the same transaction that sets the
-/// order Paid, or the cancellation notice. One per order and <see cref="Kind"/>. The HTML holds one <see cref="TicketEmailRenderer.QrPlaceholder"/> per ticket where its
-/// QR image goes; the sender and the viewer replace it.
+/// order Paid, or the cancellation notice. One per order and <see cref="Kind"/>. The HTML holds one
+/// <see cref="TicketEmailRenderer.QrPlaceholder"/> per ticket where its QR image goes; the sender and the viewer
+/// replace it.
 /// </summary>
 public sealed class OutgoingEmail
 {

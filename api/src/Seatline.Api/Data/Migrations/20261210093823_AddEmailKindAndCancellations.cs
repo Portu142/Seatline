@@ -32,6 +32,9 @@ namespace Seatline.Api.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // The old unique index on OrderId cannot hold two rows of one order.
+            migrationBuilder.Sql("DELETE FROM \"OutgoingEmails\" WHERE \"Kind\" = 'Cancellation';");
+
             migrationBuilder.DropIndex(
                 name: "IX_OutgoingEmails_OrderId_Kind",
                 table: "OutgoingEmails");
