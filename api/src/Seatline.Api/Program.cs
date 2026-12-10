@@ -127,6 +127,7 @@ services.AddOptions<PricingOptions>()
 
 services.AddOptions<CancellationOptions>()
     .BindConfiguration(CancellationOptions.SectionName)
+    .Validate(o => o.Window >= TimeSpan.Zero, "Cancellations:Window must not be negative.")
     .ValidateOnStart();
 
 // --- Payments ---------------------------------------------------------------------------------

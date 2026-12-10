@@ -254,7 +254,8 @@ public sealed class PaymentEventHandler(
     /// cancel), in one transaction: tickets Cancelled, the order Refunding with <paramref name="reason"/>, the
     /// confirmation email withdrawn and the cancellation email queued, committed together before any seat is released
     /// or money moves, so a seat is never on sale while a live ticket exists for it and no confirmation goes out after
-    /// a cancellation. Null when the order was cancelled; otherwise a <see cref="CancelRefusals"/> value (or
+    /// a cancellation. An undeliverable email on an order of a Cancelled screening takes the screening-cancel path
+    /// (reason <see cref="RefundReasons.ScreeningCancelled"/>). Null when the order was cancelled; otherwise a <see cref="CancelRefusals"/> value (or
     /// <see cref="ScreeningNotCancelled"/>) and nothing changed.
     /// </summary>
     /// <remarks>
@@ -263,14 +264,13 @@ public sealed class PaymentEventHandler(
     /// </remarks>
     private async Task<string?> CancelPaidAsync(Guid orderId, string reason, Guid? ownerId, CancellationToken ct)
     {
-        var undeliverable = reason == RefundReasons.EmailUndeliverable;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
         // Lock order step 1. Someone else's order is answered exactly like an unknown one.
         var order = await LockOrderAsync(orderId, ct);
         if (order is null || (ownerId is { } owner && order.UserId != owner))
         {
-            if (undeliverable)
+            if (reason == RefundReasons.EmailUndeliverable)
             {
                 logger.LogWarning("Undeliverable email reported for unknown order {OrderId}; ignored.", orderId);
             }
@@ -290,6 +290,15 @@ public sealed class PaymentEventHandler(
             .Where(s => s.Id == order.ScreeningId)
             .Select(s => new { s.Status, s.StartsAt })
             .SingleAsync(ct);
+        if (reason == RefundReasons.EmailUndeliverable && screening.Status == ScreeningStatus.Cancelled)
+        {
+            // The screening is cancelled: this is the box office's refund, whatever tripped it (seats stay sold, a
+            // Used ticket is refunded too, the cancellation email is queued). The screening is read without a lock;
+            // a Cancelled screening never becomes anything else.
+            reason = RefundReasons.ScreeningCancelled;
+        }
+
+        var undeliverable = reason == RefundReasons.EmailUndeliverable;
         if (reason == RefundReasons.CustomerCancelled
             && await CustomerRefusalAsync(orderId, screening.Status, screening.StartsAt, now, ct) is { } refusal)
         {

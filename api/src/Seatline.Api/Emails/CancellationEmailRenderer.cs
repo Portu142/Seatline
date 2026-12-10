@@ -47,7 +47,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
 
     private static readonly Copy Spanish = new(
         Subject: title => $"Compra cancelada: {title}",
-        Heading: "Tu compra ha sido cancelada",
+        Heading: "Hemos cancelado tu compra",
         CustomerReason: "Has cancelado esta compra.",
         ScreeningReason: "El cine ha cancelado esta sesión.",
         Refunded: "Reembolsado",

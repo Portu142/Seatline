@@ -59,6 +59,7 @@ public sealed class CancellationEmailTests
         Assert.Equal("Compra cancelada: A film", email.Subject);
         foreach (var body in new[] { email.HtmlBody, email.TextBody })
         {
+            Assert.Contains("Hemos cancelado tu compra", body);
             Assert.Contains("El cine ha cancelado esta sesión.", body);
             Assert.Contains("Fila E, butaca 10 · General", body);
             Assert.Contains("Reembolsado: " + TicketEmailRenderer.Price(doc, 13.39m), body);
