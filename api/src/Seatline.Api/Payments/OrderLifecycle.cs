@@ -111,7 +111,9 @@ public sealed class OrderLifecycle(
     /// </summary>
     /// <remarks>
     /// Resuming must stay single-instance: at Stripe, listing the payment's refunds and then creating one is not
-    /// atomic, and past the 24 h idempotency-key window two sweepers racing on one record could both create it.
+    /// atomic, and past the 24 h idempotency-key window two sweepers racing on one record could both create it. The
+    /// sweeper is the only path that resumes a cancel's refund (a redelivered Paid webhook completes only the
+    /// payment-time record), so running one instance keeps each such record to a single caller.
     /// </remarks>
     public async Task ResumeRefundsAsync(CancellationToken ct)
     {

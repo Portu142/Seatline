@@ -10,6 +10,7 @@ using Seatline.Api.Payments;
 using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Tests;
 
@@ -247,6 +248,38 @@ public sealed class RefundRecordTests(SeatlineApiFactory factory)
         var done = await OrderAsync(orderId);
         Assert.Equal(OrderStatus.Refunded, done.Status);
         Assert.NotNull(done.ClosedAt);
+        Assert.Equal(2, RefundsOf(gateway, orderId).Count);
+    }
+
+    [Fact]
+    public async Task A_repeated_Paid_event_completes_only_the_payment_time_record()
+    {
+        var screening = await NewScreeningAsync();
+        var (host, gateway) = NewHost();
+        var (orderId, _) = await BuyAsync(host, screening.Id, "B1", "B2", "B3");
+        var order = await OrderAsync(orderId);
+        var half = order.Amount / 2;
+        var records = await MakeRefundingAsync(
+            orderId, (half, $"refund-{Guid.NewGuid()}"), (order.Amount - half, $"refund-{Guid.NewGuid()}"));
+        var cancelRecord = records[0];
+        var paymentTimeRecord = records[1];
+        // The first record is a cancel's: a ticket of the order points at it.
+        await factory.WithDbAsync(db => db.Tickets
+            .Where(t => t.OrderId == orderId && t.Row == "B" && t.Number == 1)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(t => t.Status, TicketStatus.Cancelled).SetProperty(t => t.RefundId, cancelRecord.Id), Ct));
+
+        Assert.Equal(OrderStatus.Refunding, await PaidAsync(host, orderId));
+
+        var sent = Assert.Single(RefundsOf(gateway, orderId));
+        Assert.Equal(paymentTimeRecord.IdempotencyKey, sent.IdempotencyKey);
+        var after = await factory.RefundsOfAsync(orderId);
+        Assert.Equal(RefundStatus.Pending, after.Single(r => r.Id == cancelRecord.Id).Status);
+        Assert.Equal(RefundStatus.Refunded, after.Single(r => r.Id == paymentTimeRecord.Id).Status);
+        Assert.Equal(OrderStatus.Refunding, (await OrderAsync(orderId)).Status);
+
+        // The sweeper's path still completes the cancel's record.
+        Assert.Equal(OrderStatus.Refunded, await CompleteAsync(host, cancelRecord.Id));
         Assert.Equal(2, RefundsOf(gateway, orderId).Count);
     }
 

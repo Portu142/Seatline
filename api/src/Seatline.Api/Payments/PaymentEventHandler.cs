@@ -38,7 +38,7 @@ namespace Seatline.Api.Payments;
 /// Refunds are two-phase and run through a <see cref="Refund"/> record: commit Refunding together with a Pending record
 /// (its amount and idempotency key stored), call the gateway with that stored amount and key outside the lock, then
 /// commit the record Refunded and, when no record of the order is Pending any more, the order Refunded. A failure in
-/// between leaves the record Pending, which the next Paid delivery or <see cref="ResumeRefundAsync"/> completes; the
+/// between leaves the record Pending, which the next Paid delivery (a payment-time record only) or <see cref="ResumeRefundAsync"/> completes; the
 /// stored key makes the repeat safe.
 /// </para>
 /// <para>
@@ -87,7 +87,9 @@ public sealed class PaymentEventHandler(
     public async Task<OrderStatus> HandlePaidAsync(Guid orderId, string paymentId, CancellationToken ct)
     {
         var status = await DecidePaidAsync(orderId, paymentId, ct);
-        return status == OrderStatus.Refunding ? await CompletePendingAsync(orderId, ct) : status;
+        // A redelivery may only finish the payment-time record (no ticket points at it); a cancel's record past
+        // Stripe's 24 h key window is the sweeper's alone, so the two cannot race on it.
+        return status == OrderStatus.Refunding ? await CompletePendingAsync(orderId, paymentTimeOnly: true, ct) : status;
     }
 
     /// <summary>The payment page closed without a payment: Pending becomes Expired. The hold is left alone.</summary>
@@ -113,7 +115,8 @@ public sealed class PaymentEventHandler(
     }
 
     /// <summary>Completes every Pending refund record of the order, oldest first; an order without one is left as is.</summary>
-    public async Task ResumeRefundAsync(Guid orderId, CancellationToken ct) => await CompletePendingAsync(orderId, ct);
+    public async Task ResumeRefundAsync(Guid orderId, CancellationToken ct) =>
+        await CompletePendingAsync(orderId, paymentTimeOnly: false, ct);
 
     /// <summary>
     /// "No email, no charge": the order's confirmation email could not be delivered, so a Paid order is cancelled and
@@ -814,12 +817,14 @@ public sealed class PaymentEventHandler(
 
     /// <summary>
     /// Completes every Pending record of the order, oldest first, and answers the order's status afterwards (an unknown
-    /// order answers <see cref="OrderStatus.Expired"/>).
+    /// order answers <see cref="OrderStatus.Expired"/>). With <paramref name="paymentTimeOnly"/> only the records made
+    /// at payment time (no ticket points at them) are completed; the others are left to the sweeper.
     /// </summary>
-    private async Task<OrderStatus> CompletePendingAsync(Guid orderId, CancellationToken ct)
+    private async Task<OrderStatus> CompletePendingAsync(Guid orderId, bool paymentTimeOnly, CancellationToken ct)
     {
         var refundIds = await db.Refunds.AsNoTracking()
-            .Where(r => r.OrderId == orderId && r.Status == RefundStatus.Pending)
+            .Where(r => r.OrderId == orderId && r.Status == RefundStatus.Pending
+                && (!paymentTimeOnly || !db.Tickets.Any(t => t.RefundId == r.Id)))
             .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id)
             .Select(r => r.Id)
             .ToListAsync(ct);
