@@ -61,8 +61,8 @@ of the same code says "Already used".
 
 **Cancel a purchase, get your money back.** A customer can cancel a whole purchase, or just some of its seats, from
 its order page until 2 hours before the screening and is refunded for the seats cancelled; the seats go back on sale
-and a cancellation email confirms it. If the
-box office cancels a screening that has sales, every buyer is refunded automatically.
+and a cancellation email confirms it. If the box office cancels a screening that has sales, every buyer is refunded
+automatically.
 See [Cancellations and refunds](#cancellations-and-refunds).
 
 **Run the box office.** Films, screenings (overlaps are refused by the database), live occupancy per screening and a
@@ -241,18 +241,23 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
   with a 409.
 - **Refusals.** `POST /api/orders/{id}/cancel` answers 409 with a `reason`: `not_paid` (already cancelled or never
   sold), `confirming` (the confirmation email is still being sent), `too_late` (inside the window),
-  `already_cancelled` (a chosen seat was cancelled meanwhile), `ticket_used` and `screening_cancelled`. Someone else's order is a 404. The web translates the code.
+  `already_cancelled` (a chosen seat was cancelled meanwhile), `ticket_used` and `screening_cancelled`. Someone
+  else's order is a 404. The web translates the code.
 - **Used tickets are never refunded by a customer.** If a chosen seat was already scanned at the door, the cancel
-  rolls back and answers `ticket_used`; seats already used that were not chosen do not matter. A cancel racing a door scan has exactly one winner.
-- **The box office cancels a single order.** The **Purchases** tab of `/admin` finds a customer by their full email
-  (trimmed, case-insensitive) and lists their Paid, Refunding and Refunded orders, newest first (at most 50), each
-  with a **Cancel** button on those that can still be cancelled (the others say why). The order can be cancelled until its screening starts (no 2-hour window), never when a
-  ticket was already used at the door, and not while its confirmation email is still going out. The full amount is
-  refunded, the seats go back on sale, the coupon use is freed once the refund completes and the cancellation email
-  goes out. Like a customer cancel, it is left out of sales (only Paid orders count); its refund reason is
-  `box_office_cancelled`. Refusals are 409 with a
-  `reason` (`not_paid`, `screening_started`, `screening_cancelled`, `confirming`, `ticket_used`); an unknown order is
-  a 404.
+  rolls back and answers `ticket_used`; seats already used that were not chosen do not matter. A cancel racing a
+  door scan has exactly one winner.
+- **The box office cancels a single order, or some of its seats.** The **Purchases** tab of `/admin` finds a customer
+  by their full email (trimmed, case-insensitive) and lists their Paid, Refunding and Refunded orders, newest first
+  (at most 50). Each order that can still be cancelled shows a checkbox per `Valid` seat (all ticked) and a **Cancel**
+  button; the others say why. `POST /api/admin/orders/{id}/cancel` takes the same optional `{ "ticketIds": [...] }`
+  body as the customer endpoint: the box office cancels the seats it chooses, or every remaining `Valid` seat without
+  a body. The order can be cancelled until its screening starts (no 2-hour window), never when a chosen seat was
+  already used at the door, and not while its confirmation email is still going out. The refund covers the seats
+  cancelled, and the cancel that leaves no seat standing refunds the remainder. The seats go back on sale, the coupon
+  use is freed once the order is closed and refunded, and a cancellation email goes out for each refund. Like a
+  customer cancel, it is left out of sales (only Paid orders count); its refund reason is `box_office_cancelled`.
+  Refusals are 409 with a `reason` (`not_paid`, `screening_started`, `screening_cancelled`, `confirming`,
+  `already_cancelled`, `ticket_used`); a ticket that is not in the order is a 400 and an unknown order a 404.
 - **The box office cancels a screening with sales,** any time before it starts (after that: 409 `screening_started`).
   The screening stops selling at once, every Paid order is cancelled with reason `screening_cancelled` and refunded in
   the background, so the request returns promptly. Here the money returns even if a ticket was already used (the
@@ -371,9 +376,10 @@ demo from a clean state, start from a fresh volume: `docker compose down -v && d
 
 ### End-to-end tests
 
-Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, a customer cancels one of two seats and keeps the other, and no
-page overflows at 375 px. The `e2e` job in CI runs them on every pull request. Locally, start a throwaway stack (its own
-project name and database volume, no demo catalogue) and point the specs at it:
+Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, a
+customer cancels one of two seats and keeps the other, and no page overflows at 375 px. The `e2e` job in CI runs them
+on every pull request. Locally, start a throwaway stack (its own project name and database volume, no demo catalogue)
+and point the specs at it:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
