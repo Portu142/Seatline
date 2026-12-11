@@ -232,11 +232,19 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
   `ticket_used` and `screening_cancelled`. Someone else's order is a 404. The web translates the code.
 - **Used tickets are never refunded by a customer.** If any ticket was already scanned at the door, the cancel rolls
   back and answers `ticket_used`. A cancel racing a door scan has exactly one winner.
+- **The box office cancels a single order.** The **Purchases** tab of `/admin` finds a customer by their full email
+  (trimmed, case-insensitive) and lists their Paid, Refunding and Refunded orders, newest first (at most 50), each
+  with a **Cancel** button. The order can be cancelled until its screening starts (no 2-hour window), never when a
+  ticket was already used at the door, and not while its confirmation email is still going out. The full amount is
+  refunded, the seats go back on sale, the coupon use is freed once the refund completes and the cancellation email
+  goes out. The order's refund reason is `box_office_cancelled`, so it is left out of sales. Refusals are 409 with a
+  `reason` (`not_paid`, `screening_started`, `screening_cancelled`, `confirming`, `ticket_used`); an unknown order is
+  a 404.
 - **The box office cancels a screening with sales,** any time before it starts (after that: 409 `screening_started`).
   The screening stops selling at once, every Paid order is cancelled with reason `screening_cancelled` and refunded in
   the background, so the request returns promptly. Here the money returns even if a ticket was already used (the
   screening will not take place), and the seats are not put back on sale.
-- **Cancellation email.** Both paths queue an email (outbox `Kind=Cancellation`, in the order's language) saying the
+- **Cancellation email.** Every path queues an email (outbox `Kind=Cancellation`, in the order's language) saying the
   purchase was cancelled and the amount refunded. A confirmation that was never sent is withdrawn so it cannot go out
   after the cancel, and a failing cancellation email never triggers "no email, no charge".
 - **Sweeper backstop.** The background sweeper finishes anything a crash left half done: orders stuck in `Refunding`,
@@ -425,15 +433,17 @@ docker compose up -d --no-build
 | Tickets and email | `GET /api/tickets`, `GET /api/tickets/{id}/qr.svg`, `GET /api/orders/{id}/tickets.pdf`, `GET /api/orders/{id}/email` (signed in, owner only, 404 otherwise) |
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
 | Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
-| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=` |
+| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/orders?email=` (a customer's orders), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order) |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
-`/admin` has four tabs: **Movies** (list, create, edit, delete), **Screenings** (list by day, create with computed
+`/admin` has seven tabs: **Movies** (list, create, edit, delete), **Screenings** (list by day, create with computed
 end time and inline overlap errors, cancel with confirmation, refunding any buyers), **Occupancy** (live sold /
-inside / held per screening) and **Sales** (tickets, revenue and occupancy per day and per screening, updated live). Door staff use `/door`.
+inside / held per screening), **Sales** (tickets, revenue and occupancy per day and per screening, updated live),
+**Purchases** (find a customer's orders by email and cancel one with a full refund), **Tariffs** and **Coupons**.
+Door staff use `/door`.
 
 ## Deploy your own
 
