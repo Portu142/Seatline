@@ -2023,6 +2023,13 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<string>("HtmlBody")
                         .HasColumnType("text");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("Confirmation");
+
                     b.Property<string>("Language")
                         .IsRequired()
                         .HasMaxLength(2)
@@ -2039,6 +2046,9 @@ namespace Seatline.Api.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("RefundId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset?>("SentAt")
@@ -2066,8 +2076,12 @@ namespace Seatline.Api.Data.Migrations
                     b.HasIndex("NextAttemptAt")
                         .HasFilter("\"Status\" = 'Pending'");
 
-                    b.HasIndex("OrderId")
+                    b.HasIndex("RefundId");
+
+                    b.HasIndex("OrderId", "Kind", "RefundId")
                         .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("OrderId", "Kind", "RefundId"), false);
 
                     b.ToTable("OutgoingEmails", (string)null);
                 });
@@ -2185,6 +2199,55 @@ namespace Seatline.Api.Data.Migrations
                     b.HasIndex("TicketTypeId");
 
                     b.ToTable("OrderSeats", (string)null);
+                });
+
+            modelBuilder.Entity("Seatline.Api.Payments.Refund", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(8,2)");
+
+                    b.Property<bool>("ClosesOrder")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("Status")
+                        .HasFilter("\"Status\" = 'Pending'");
+
+                    b.ToTable("Refunds", (string)null);
                 });
 
             modelBuilder.Entity("Seatline.Api.Pricing.Coupon", b =>
@@ -2354,6 +2417,9 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<decimal>("PaidPrice")
                         .HasColumnType("numeric(10,2)");
 
+                    b.Property<Guid?>("RefundId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Row")
                         .IsRequired()
                         .HasMaxLength(1)
@@ -2382,6 +2448,8 @@ namespace Seatline.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("OrderId");
+
+                    b.HasIndex("RefundId");
 
                     b.HasIndex("TicketTypeId");
 
@@ -2487,6 +2555,11 @@ namespace Seatline.Api.Data.Migrations
                         .HasForeignKey("OrderId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("Seatline.Api.Payments.Refund", null)
+                        .WithMany()
+                        .HasForeignKey("RefundId")
+                        .OnDelete(DeleteBehavior.NoAction);
                 });
 
             modelBuilder.Entity("Seatline.Api.Payments.Order", b =>
@@ -2524,6 +2597,15 @@ namespace Seatline.Api.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Seatline.Api.Payments.Refund", b =>
+                {
+                    b.HasOne("Seatline.Api.Payments.Order", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Seatline.Api.Reservations.SeatReservation", b =>
                 {
                     b.HasOne("Seatline.Api.Catalog.Screening", null)
@@ -2554,6 +2636,11 @@ namespace Seatline.Api.Data.Migrations
                         .HasForeignKey("OrderId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("Seatline.Api.Payments.Refund", null)
+                        .WithMany()
+                        .HasForeignKey("RefundId")
+                        .OnDelete(DeleteBehavior.NoAction);
 
                     b.HasOne("Seatline.Api.Pricing.TicketType", null)
                         .WithMany()

@@ -362,13 +362,21 @@ public sealed class DoorValidationTests(SeatlineApiFactory factory)
         var unknown = await PostAsync(door, Guid.NewGuid(), CodeOf(ticket.Id));
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
 
-        // Set directly: the box office refuses to cancel a screening with sold seats.
+        // Set directly (a real cancel would refund the order) and restored afterwards: a Paid order left on a
+        // Cancelled screening in the shared database would be refunded by the next sweep anywhere.
         await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
-
-        var cancelled = await PostAsync(door, screening.Id, CodeOf(ticket.Id));
-        Assert.Equal(HttpStatusCode.NotFound, cancelled.StatusCode);
-        Assert.NotEqual(TicketStatus.Used, (await TicketAsync(ticket.Id)).Status);
+        try
+        {
+            var cancelled = await PostAsync(door, screening.Id, CodeOf(ticket.Id));
+            Assert.Equal(HttpStatusCode.NotFound, cancelled.StatusCode);
+            Assert.NotEqual(TicketStatus.Used, (await TicketAsync(ticket.Id)).Status);
+        }
+        finally
+        {
+            await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Scheduled)));
+        }
     }
 
     [Fact]

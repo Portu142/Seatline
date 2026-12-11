@@ -60,6 +60,34 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
     }
 
     /// <summary>
+    /// The order's document with only the tickets of one refund record (<c>RefundId == refundId</c>), or null for an
+    /// unknown refund.
+    /// </summary>
+    public async Task<TicketDocument?> LoadRefundAsync(Guid refundId, CancellationToken ct)
+    {
+        var orderId = await db.Refunds.AsNoTracking()
+            .Where(r => r.Id == refundId)
+            .Select(r => (Guid?)r.OrderId)
+            .FirstOrDefaultAsync(ct);
+        if (orderId is null)
+        {
+            return null;
+        }
+
+        var doc = await LoadAsync(orderId.Value, ct);
+        if (doc is null)
+        {
+            return null;
+        }
+
+        var ids = await db.Tickets.AsNoTracking()
+            .Where(t => t.OrderId == orderId && t.RefundId == refundId)
+            .Select(t => t.Id)
+            .ToListAsync(ct);
+        return doc with { Tickets = [.. doc.Tickets.Where(t => ids.Contains(t.Id))] };
+    }
+
+    /// <summary>
     /// The document of an order whose tickets were just issued and are not saved yet (the Paid transaction): the
     /// order and its tickets come from memory, only the customer and screening details are read.
     /// </summary>

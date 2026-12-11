@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { locale, t } from '../i18n'
 import { displayStatus, type Ticket } from '../lib/tickets'
 
@@ -8,10 +9,12 @@ interface TicketRowProps {
   /** The instant the status is judged at. */
   now: Date
   onShowQr: (ticket: Ticket) => void
+  /** False on the purchase's own page, where the link would point back at itself. */
+  showPurchaseLink?: boolean
 }
 
 /** One seat of a ticket list: seat, status, type and price and, unless cancelled, the button that opens its QR. */
-export function TicketRow({ ticket, now, onShowQr }: TicketRowProps) {
+export function TicketRow({ ticket, now, onShowQr, showPurchaseLink = true }: TicketRowProps) {
   const seat = t.tickets.seat(ticket.row, ticket.number)
   const cancelled = ticket.status === 'Cancelled'
   const status = displayStatus(ticket, now)
@@ -34,16 +37,23 @@ export function TicketRow({ ticket, now, onShowQr }: TicketRowProps) {
           </span>
         )}
       </div>
-      {!cancelled && (
-        <button
-          type="button"
-          className={`shrink-0 ${status === 'Valid' ? 'btn-primary' : 'btn-secondary'}`}
-          aria-label={t.tickets.showQrFor(seat)}
-          onClick={() => onShowQr(ticket)}
-        >
-          {t.tickets.showQr}
-        </button>
-      )}
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        {showPurchaseLink && (
+          <Link to={`/orders/${ticket.orderId}`} className="btn-secondary">
+            {t.tickets.viewPurchase}
+          </Link>
+        )}
+        {!cancelled && (
+          <button
+            type="button"
+            className={`${status === 'Valid' ? 'btn-primary' : 'btn-secondary'}`}
+            aria-label={t.tickets.showQrFor(seat)}
+            onClick={() => onShowQr(ticket)}
+          >
+            {t.tickets.showQr}
+          </button>
+        )}
+      </div>
     </li>
   )
 }

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
@@ -15,7 +16,9 @@ namespace Seatline.Api.Controllers;
 [ApiController]
 [Route("api/payments/simulated")]
 [Authorize]
-public sealed class SimulatedPaymentsController(PaymentEventHandler payments, AppDbContext db) : ControllerBase
+public sealed class SimulatedPaymentsController(
+    PaymentEventHandler payments, AppDbContext db, TimeProvider clock, IOptions<CancellationOptions> cancellation)
+    : ControllerBase
 {
     /// <summary>Pays the order: raises the same Paid event the Stripe webhook raises, then returns the order.</summary>
     [HttpPost("{orderId:guid}/pay")]
@@ -30,7 +33,10 @@ public sealed class SimulatedPaymentsController(PaymentEventHandler payments, Ap
         }
 
         await payments.HandlePaidAsync(orderId, $"sim_pay_{orderId:N}", ct);
-        return await OrderQueries.GetDtoAsync(db, orderId, userId, RequestLanguage.IsSpanish(Request), ct) is { } order ? order : NotFoundProblem();
+        return await OrderQueries.GetDtoAsync(
+            db, orderId, userId, RequestLanguage.IsSpanish(Request), clock, cancellation.Value.Window, ct) is { } order
+            ? order
+            : NotFoundProblem();
     }
 
     /// <summary>Leaves the payment page like Stripe's cancel link: the order stays Pending, so paying again reuses it.</summary>

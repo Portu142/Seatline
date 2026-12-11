@@ -55,6 +55,32 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
         Assert.Equal(expected, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("admin@seatline.dev", HttpStatusCode.NotFound)]
+    [InlineData("customer@seatline.dev", HttpStatusCode.Forbidden)]
+    [InlineData("validator@seatline.dev", HttpStatusCode.Forbidden)]
+    public async Task Box_office_order_cancel_is_only_for_admins(string email, HttpStatusCode expected)
+    {
+        using var client = await factory.CreateClientAsAsync(email);
+
+        var response = await client.PostAsync($"/api/admin/orders/{Guid.NewGuid()}/cancel", null, Ct);
+
+        Assert.Equal(expected, response.StatusCode); // an admin gets past authorization: no such order
+    }
+
+    [Theory]
+    [InlineData("admin@seatline.dev", HttpStatusCode.OK)]
+    [InlineData("customer@seatline.dev", HttpStatusCode.Forbidden)]
+    [InlineData("validator@seatline.dev", HttpStatusCode.Forbidden)]
+    public async Task Box_office_order_search_is_only_for_admins(string email, HttpStatusCode expected)
+    {
+        using var client = await factory.CreateClientAsAsync(email);
+
+        var response = await client.GetAsync("/api/admin/orders?email=nobody@test.seatline.dev", Ct);
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
     [Fact]
     public async Task Protected_areas_require_a_token()
     {
@@ -62,6 +88,10 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(AdminArea, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await PostDoorAsync(client)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/orders?email=a@b.c", Ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await client.PostAsync($"/api/admin/orders/{Guid.NewGuid()}/cancel", null, Ct)).StatusCode);
     }
 
     [Fact]

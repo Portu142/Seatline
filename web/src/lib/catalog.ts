@@ -59,6 +59,8 @@ export interface AdminScreening extends Screening {
   movieTitle: string
   heldSeats: number
   soldSeats: number
+  /** Paid orders on this screening; cancelling it refunds each one. */
+  paidOrders: number
 }
 
 export interface CreateScreeningInput {

@@ -271,7 +271,7 @@ public sealed class PaymentEventTests(SeatlineApiFactory factory)
         Assert.NotNull(order.ClosedAt);
         Assert.Null(order.PaidAt);
         var refund = Assert.Single(gateway.Refunds);
-        Assert.Equal($"refund-{orderId}", refund.IdempotencyKey);
+        Assert.Equal(Assert.Single(await factory.RefundsOfAsync(orderId)).IdempotencyKey, refund.IdempotencyKey);
         Assert.Equal($"pi_{orderId:N}", refund.PaymentId);
 
         // All or nothing: C1 was free but is not sold either; the other customer keeps their hold.
@@ -398,7 +398,7 @@ public sealed class PaymentEventTests(SeatlineApiFactory factory)
         Assert.Equal(OrderStatus.Refunded, first);
         Assert.Equal(RefundReasons.DuplicatePayment, (await OrderAsync(firstOrder)).RefundReason);
         var refund = Assert.Single(gateway.Refunds);
-        Assert.Equal($"refund-{firstOrder}", refund.IdempotencyKey);
+        Assert.Equal(Assert.Single(await factory.RefundsOfAsync(firstOrder)).IdempotencyKey, refund.IdempotencyKey);
         Assert.Equal(OrderStatus.Paid, await PaidAsync(host, secondOrder));
         Assert.Single(gateway.Refunds);
     }
@@ -432,7 +432,8 @@ public sealed class PaymentEventTests(SeatlineApiFactory factory)
         Assert.Equal(RefundReasons.SeatsTaken, refunded.RefundReason);
         Assert.NotNull(refunded.ClosedAt);
         Assert.Equal(2, gateway.Refunds.Count);
-        Assert.All(gateway.Refunds, r => Assert.Equal($"refund-{orderId}", r.IdempotencyKey));
+        var key = Assert.Single(await factory.RefundsOfAsync(orderId)).IdempotencyKey;
+        Assert.All(gateway.Refunds, r => Assert.Equal(key, r.IdempotencyKey));
 
         await ResumeRefundAsync(host, orderId); // nothing left to resume
         Assert.Equal(OrderStatus.Refunded, await PaidAsync(host, orderId));
@@ -458,7 +459,8 @@ public sealed class PaymentEventTests(SeatlineApiFactory factory)
 
         Assert.Equal(OrderStatus.Refunded, status);
         Assert.Equal(2, gateway.Refunds.Count);
-        Assert.All(gateway.Refunds, r => Assert.Equal($"refund-{orderId}", r.IdempotencyKey));
+        var key = Assert.Single(await factory.RefundsOfAsync(orderId)).IdempotencyKey;
+        Assert.All(gateway.Refunds, r => Assert.Equal(key, r.IdempotencyKey));
     }
 
     [Fact]

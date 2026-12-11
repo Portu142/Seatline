@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { CancelOrderDialog } from '../components/CancelOrderDialog'
 import { EmailViewerDialog } from '../components/EmailViewerDialog'
 import { OrderLines } from '../components/OrderLines'
 import { PdfDownloadButton } from '../components/PdfDownloadButton'
 import { QrDialog } from '../components/QrDialog'
+import { RefundList } from '../components/RefundList'
 import { TicketRow } from '../components/TicketRow'
 import { locale, t } from '../i18n'
 import { LoadError } from '../components/LoadError'
@@ -18,6 +20,8 @@ const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' 
 
 const POLL_MS = 2000
 const POLL_LIMIT_MS = 60_000
+/** Cancellations close this long before the screening. */
+const CANCEL_WINDOW_MS = 2 * 60 * 60 * 1000
 
 const settling = (status: Order['status'] | undefined) => status === 'Pending' || status === 'Refunding'
 /** Paid, or on its way to Refunded: a refund that outlives the first minute's polling still shows up. */
@@ -33,14 +37,28 @@ export function OrderPage() {
 }
 
 function OrderView({ id }: { id: string }) {
-  const [startedAt] = useState(() => Date.now())
+  // The polling window opens on mount and again when a cancel succeeds (its refund settles within seconds).
+  const [startedAt, setStartedAt] = useState(() => Date.now())
   const [gaveUp, setGaveUp] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
 
   const order = useQuery({
     queryKey: queryKeys.order(id),
     queryFn: () => purchaseApi.order(id),
-    refetchInterval: (query) =>
-      settling(query.state.data?.status) && Date.now() - startedAt < POLL_LIMIT_MS ? POLL_MS : false,
+    // Pending and Refunding settle within seconds; a Paid order whose confirmation email is not out yet cannot be
+    // cancelled (cancellableUntil is null), so it is polled the same way until the button can appear.
+    refetchInterval: (query) => {
+      const data = query.state.data
+      // The button can only appear while the cancellation window is still open.
+      const canStillOpen =
+        data?.status === 'Paid' &&
+        !data.cancellableUntil &&
+        Date.now() < Date.parse(data.screening.startsAt) - CANCEL_WINDOW_MS
+      // A refund still on its way (a partial cancel leaves the order Paid) is watched until it lands.
+      const refundPending = data?.refunds?.some((refund) => refund.status === 'Pending') ?? false
+      const waiting = settling(data?.status) || canStillOpen || refundPending
+      return waiting && Date.now() - startedAt < POLL_LIMIT_MS ? POLL_MS : false
+    },
   })
 
   // The payment page came back here, not to the screening: its "hold ran out" marker is no longer needed.
@@ -48,6 +66,11 @@ function OrderView({ id }: { id: string }) {
   useEffect(() => {
     if (screeningId) clearPayingHold(screeningId)
   }, [screeningId])
+
+  const restartPolling = () => {
+    setStartedAt(Date.now())
+    setGaveUp(false)
+  }
 
   const status = order.data?.status
   useEffect(() => {
@@ -104,7 +127,7 @@ function OrderView({ id }: { id: string }) {
       {settling(data.status) &&
         (gaveUp ? (
           <p role="status" className="alert">
-            {t.order.stillConfirming}
+            {data.status === 'Refunding' ? t.order.stillRefunding : t.order.stillConfirming}
           </p>
         ) : (
           <p role="status" className="font-display text-3xl">
@@ -137,17 +160,37 @@ function OrderView({ id }: { id: string }) {
               <dd className="font-medium">{euro.format(data.amount)}</dd>
             </dl>
           </div>
+          {data.cancellableUntil && (
+            <div className="mt-6">
+              <p className="text-ink-soft">
+                {t.order.cancelUntil(formatDay(localDate(data.cancellableUntil)), formatTime(data.cancellableUntil))}
+              </p>
+              <button type="button" className="btn-secondary mt-3" onClick={() => setCancelling(true)}>
+                {t.order.cancel}
+              </button>
+            </div>
+          )}
           <OrderTickets orderId={data.id} />
+          <RefundList refunds={data.refunds ?? []} />
           <Link to="/" className="btn-secondary mt-8 inline-block">
             {t.order.billboard}
           </Link>
         </>
       )}
 
+      {/* Outside the cancellable block: a refusal refetches the order, which may stop being cancellable. */}
+      <CancelOrderDialog
+        order={data}
+        open={cancelling}
+        onClose={() => setCancelling(false)}
+        onCancelled={restartPolling}
+      />
+
       {data.status === 'Refunded' && (
         <>
           <h1 className="font-display text-[clamp(2.25rem,5vw,3.5rem)]">{t.order.refunded}</h1>
           {data.refundReason && <p className="mt-2 text-ink-soft">{t.order.refundReasons[data.refundReason]}</p>}
+          <RefundList refunds={data.refunds ?? []} />
           <Link to="/" className="btn-secondary mt-8 inline-block">
             {t.order.billboard}
           </Link>
@@ -205,7 +248,7 @@ function OrderTickets({ orderId }: { orderId: string }) {
         mine.length > 0 && (
           <ul className="mt-3 divide-y divide-rule border-y border-rule">
             {mine.map((ticket) => (
-              <TicketRow key={ticket.id} ticket={ticket} now={now} onShowQr={setQrTicket} />
+              <TicketRow key={ticket.id} ticket={ticket} now={now} onShowQr={setQrTicket} showPurchaseLink={false} />
             ))}
           </ul>
         )

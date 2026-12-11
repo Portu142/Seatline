@@ -19,5 +19,10 @@ public interface IPaymentGateway
 
     Task<ExpireOutcome> ExpireAsync(string sessionId, CancellationToken ct);
 
-    Task RefundAsync(string paymentId, string idempotencyKey, CancellationToken ct);
+    /// <summary>
+    /// Refunds <paramref name="amount"/> (euros) of the payment; repeating the same key must not refund twice. The key is
+    /// the stored <see cref="Refund.IdempotencyKey"/> and identifies the refund record, so a gateway may use it to
+    /// recognise a refund it already made even after the provider has forgotten the key.
+    /// </summary>
+    Task RefundAsync(string paymentId, decimal amount, string idempotencyKey, CancellationToken ct);
 }

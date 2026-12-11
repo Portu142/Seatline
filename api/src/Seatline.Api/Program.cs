@@ -125,6 +125,11 @@ services.AddOptions<PricingOptions>()
     .BindConfiguration(PricingOptions.SectionName)
     .ValidateOnStart();
 
+services.AddOptions<CancellationOptions>()
+    .BindConfiguration(CancellationOptions.SectionName)
+    .Validate(o => o.Window >= TimeSpan.Zero, "Cancellations:Window must not be negative.")
+    .ValidateOnStart();
+
 // --- Payments ---------------------------------------------------------------------------------
 services.AddPayments();
 services.AddScoped<CheckoutService>();
@@ -157,6 +162,7 @@ services.AddOptions<EmailOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 services.AddSingleton<ITicketEmailRenderer, TicketEmailRenderer>();
+services.AddSingleton<ICancellationEmailRenderer, CancellationEmailRenderer>();
 services.AddSingleton<TicketEmailComposer>();
 services.AddSingleton<IValidateOptions<SmtpOptions>, SmtpOptionsValidator>();
 services.AddOptions<SmtpOptions>()

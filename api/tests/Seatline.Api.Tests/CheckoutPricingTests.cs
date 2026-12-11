@@ -460,8 +460,8 @@ public sealed class CheckoutPricingTests(SeatlineApiFactory factory)
         Assert.Equal(OrderStatus.Refunded, await PaidAsync(host, current.OrderId));
         var refunded = await OrderAsync(current.OrderId);
         Assert.Equal(RefundReasons.DuplicatePayment, refunded.RefundReason);
-        Assert.Single(gateway.Refunds, r => r.IdempotencyKey == $"refund-{current.OrderId}");
-        Assert.DoesNotContain(gateway.Refunds, r => r.IdempotencyKey == $"refund-{replaced.OrderId}");
+        Assert.Single(gateway.Refunds, r => r.PaymentId == $"pi_{current.OrderId:N}");
+        Assert.DoesNotContain(gateway.Refunds, r => r.PaymentId == $"pi_{replaced.OrderId:N}");
         var tickets = await factory.WithDbAsync(db => db.Tickets.AsNoTracking()
             .Where(t => t.OrderId == replaced.OrderId || t.OrderId == current.OrderId).ToListAsync(Ct));
         Assert.Equal(2, tickets.Count);

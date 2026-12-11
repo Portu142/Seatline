@@ -64,7 +64,8 @@ public sealed record AdminScreeningDto(
     decimal Price,
     string Status,
     int HeldSeats,
-    int SoldSeats);
+    int SoldSeats,
+    int PaidOrders = 0);
 
 public sealed record CreateScreeningRequest(
     Guid MovieId,

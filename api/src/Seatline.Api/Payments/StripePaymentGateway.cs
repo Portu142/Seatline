@@ -59,26 +59,71 @@ public sealed class StripePaymentGateway(
         }
     }
 
-    public async Task RefundAsync(string paymentId, string idempotencyKey, CancellationToken ct)
+    public async Task RefundAsync(string paymentId, decimal amount, string idempotencyKey, CancellationToken ct)
     {
+        var service = new RefundService(client);
         try
         {
-            await new RefundService(client).CreateAsync(
-                new RefundCreateOptions { PaymentIntent = paymentId },
+            // Stripe forgets idempotency keys after 24 h, so a late retry would create a second refund. The refund's
+            // metadata outlives the key: look for it before creating one.
+            await foreach (var existing in service.ListAutoPagingAsync(
+                new RefundListOptions { PaymentIntent = paymentId, Limit = 100 }, cancellationToken: ct))
+            {
+                if (IsRefundOf(existing, idempotencyKey))
+                {
+                    logger.LogInformation(
+                        "Payment {PaymentId} already has refund {StripeRefundId} for {RefundKey}.",
+                        paymentId, existing.Id, idempotencyKey);
+                    return;
+                }
+            }
+
+            await service.CreateAsync(
+                BuildRefundOptions(paymentId, amount, idempotencyKey),
                 new RequestOptions { IdempotencyKey = idempotencyKey },
                 ct);
         }
         catch (StripeException e) when (IsAlreadyRefunded(e))
         {
             // The idempotency key expires after 24 h; a refund retried later finds the charge already refunded.
+            // Treating that as success is safe because only a backfilled record (key refund-{orderId}, always the full
+            // amount) can collide with an old Stripe refund: a new record's id is in the refund metadata, which the
+            // listing above checks first.
             logger.LogInformation("Payment {PaymentId} was already refunded (key {IdempotencyKey}).", paymentId, idempotencyKey);
         }
-        catch (StripeException e) when (IsConcurrentRequest(e))
+        catch (StripeException e) when (IsConcurrentRequest(e) || IsIdempotencyError(e))
         {
+            // A request in progress, or a key replayed with other parameters (an order already Refunding when refund
+            // records were introduced replays its old key within 24 h): the record stays Pending and is retried.
             throw new TransientPaymentException(
-                $"Another request with idempotency key {idempotencyKey} is in progress; retry later.", e);
+                $"Idempotency key {idempotencyKey} cannot be used right now; retry later.", e);
         }
     }
+
+    /// <summary>The metadata key that ties a Stripe refund to its <see cref="Refund"/> record.</summary>
+    public const string RefundMetadataKey = "seatline_refund_id";
+
+    /// <summary>The refund to create: the amount in cents.</summary>
+    public static RefundCreateOptions BuildRefundOptions(string paymentId, decimal amount) =>
+        new() { PaymentIntent = paymentId, Amount = ToCents(amount) };
+
+    /// <summary>
+    /// The refund with the record's stored idempotency key as metadata (A1): the key identifies the refund record, so
+    /// it is what a later retry looks for once Stripe has forgotten the key itself.
+    /// </summary>
+    public static RefundCreateOptions BuildRefundOptions(string paymentId, decimal amount, string idempotencyKey)
+    {
+        var options = BuildRefundOptions(paymentId, amount);
+        options.Metadata = new Dictionary<string, string> { [RefundMetadataKey] = idempotencyKey };
+        return options;
+    }
+
+    /// <summary>A refund of this record that went through or is on its way (a failed or cancelled one may be retried).</summary>
+    public static bool IsRefundOf(Stripe.Refund refund, string idempotencyKey) =>
+        refund.Metadata is { } metadata
+        && metadata.TryGetValue(RefundMetadataKey, out var value)
+        && value == idempotencyKey
+        && refund.Status is not ("failed" or "canceled");
 
     /// <summary>The Checkout Session of an order (Global Constraints "Stripe Checkout session").</summary>
     public static SessionCreateOptions BuildSessionOptions(Order order, string description, string baseUrl)
@@ -131,4 +176,7 @@ public sealed class StripePaymentGateway(
 
     /// <summary>409: a concurrent request with the same idempotency key (or a lock timeout) — worth retrying later.</summary>
     public static bool IsConcurrentRequest(StripeException e) => e.HttpStatusCode == HttpStatusCode.Conflict;
+
+    /// <summary>The key was already used with different parameters (HTTP 400, type <c>idempotency_error</c>).</summary>
+    public static bool IsIdempotencyError(StripeException e) => e.StripeError?.Type == "idempotency_error";
 }

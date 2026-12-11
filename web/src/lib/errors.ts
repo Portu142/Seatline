@@ -32,6 +32,7 @@ export function isClientError(error: unknown): error is ApiError {
  */
 export function clientErrorMessage(error: ApiError): string {
   const title = typeof error.body?.title === 'string' ? error.body.title : error.message
+  if (error.body?.reason === 'screening_started') return t.errors.screeningStarted
   if (title === 'Coupon not accepted.') return couponRejectionMessage(error.body?.reason)
   const known = KNOWN_TITLES[title] ?? KNOWN_TITLES[error.message]
   if (known) return known

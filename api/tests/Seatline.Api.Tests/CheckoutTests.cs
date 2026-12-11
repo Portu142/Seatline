@@ -504,8 +504,8 @@ public sealed class CheckoutTests(SeatlineApiFactory factory)
         public Task<ExpireOutcome> ExpireAsync(string sessionId, CancellationToken ct) =>
             inner.ExpireAsync(sessionId, ct);
 
-        public Task RefundAsync(string paymentId, string idempotencyKey, CancellationToken ct) =>
-            inner.RefundAsync(paymentId, idempotencyKey, ct);
+        public Task RefundAsync(string paymentId, decimal amount, string idempotencyKey, CancellationToken ct) =>
+            inner.RefundAsync(paymentId, amount, idempotencyKey, ct);
     }
 
     private sealed class ThrowingGateway : IPaymentGateway
@@ -518,7 +518,7 @@ public sealed class CheckoutTests(SeatlineApiFactory factory)
         public Task<ExpireOutcome> ExpireAsync(string sessionId, CancellationToken ct) =>
             throw new NotSupportedException();
 
-        public Task RefundAsync(string paymentId, string idempotencyKey, CancellationToken ct) =>
+        public Task RefundAsync(string paymentId, decimal amount, string idempotencyKey, CancellationToken ct) =>
             throw new NotSupportedException();
     }
 }

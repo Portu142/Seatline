@@ -69,6 +69,10 @@ public sealed class SeatlineApiFactory : WebApplicationFactory<Program>, IAsyncL
         builder.UseSetting("RateLimiting:HoldRequestsPerMinute", "10000");
         builder.UseSetting("RateLimiting:DoorRequestsPerMinute", "10000");
 
+        // Many tests boot their own derived host and never dispose it; each host would keep a config file watcher
+        // (inotify instance) alive, and the per-user limit (128 in WSL) runs out.
+        builder.UseSetting("hostBuilder:reloadConfigOnChange", "false");
+
         // Test screenings start years ahead (NextSlot); the door admits them now. DoorOpeningTests uses the real window.
         builder.UseSetting("Screenings:DoorOpensMinutesBefore", "100000000");
 

@@ -24,6 +24,7 @@ const OccupancyPage = lazy(() =>
   import('./pages/admin/OccupancyPage').then((module) => ({ default: module.OccupancyPage })),
 )
 const SalesPage = lazy(() => import('./pages/admin/SalesPage').then((module) => ({ default: module.SalesPage })))
+const OrdersPage = lazy(() => import('./pages/admin/OrdersPage').then((module) => ({ default: module.OrdersPage })))
 const TariffsPage = lazy(() => import('./pages/admin/TariffsPage').then((module) => ({ default: module.TariffsPage })))
 const CouponsPage = lazy(() => import('./pages/admin/CouponsPage').then((module) => ({ default: module.CouponsPage })))
 const TicketsPage = lazy(() => import('./pages/TicketsPage').then((module) => ({ default: module.TicketsPage })))
@@ -119,6 +120,14 @@ export function App() {
             element={
               <Suspense fallback={null}>
                 <SalesPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="orders"
+            element={
+              <Suspense fallback={null}>
+                <OrdersPage />
               </Suspense>
             }
           />

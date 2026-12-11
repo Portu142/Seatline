@@ -9,7 +9,10 @@ public sealed class HoldOptions
     /// <summary>Rate-limit policy for creating holds, partitioned per signed-in user.</summary>
     public const string RateLimitPolicy = "holds";
 
-    [Range(1, 20)]
+    /// <summary>The ceiling <see cref="MaxSeats"/> can be configured to: no order has more seats than this.</summary>
+    public const int MaxSeatsLimit = 20;
+
+    [Range(1, MaxSeatsLimit)]
     public int MaxSeats { get; init; } = 8;
 
     [Range(1, 120)]

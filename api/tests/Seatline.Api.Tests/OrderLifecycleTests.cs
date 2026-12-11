@@ -231,11 +231,11 @@ public sealed class OrderLifecycleTests(SeatlineApiFactory factory)
         var order = await OrderAsync(orderId);
         Assert.Equal(OrderStatus.Refunded, order.Status);
         Assert.Equal(RefundReasons.SeatsTaken, order.RefundReason);
-        var refunds = gateway.Refunds.Where(r => r.IdempotencyKey == $"refund-{orderId}").ToList();
+        var refunds = gateway.Refunds.Where(r => r.PaymentId == $"pi_{orderId:N}").ToList();
         Assert.Equal(2, refunds.Count);
 
         await SweepAsync(host); // nothing left to resume
-        Assert.Equal(2, gateway.Refunds.Count(r => r.IdempotencyKey == $"refund-{orderId}"));
+        Assert.Equal(2, gateway.Refunds.Count(r => r.PaymentId == $"pi_{orderId:N}"));
     }
 
     [Fact]
@@ -261,7 +261,7 @@ public sealed class OrderLifecycleTests(SeatlineApiFactory factory)
         Assert.Equal(OrderStatus.Expired, order.Status);
         Assert.Contains(order.ProviderSessionId, gateway.Expired);
         Assert.Equal(OrderStatus.Paid, (await OrderAsync(paidOrder)).Status);
-        Assert.DoesNotContain(gateway.Refunds, r => r.IdempotencyKey == $"refund-{paidOrder}");
+        Assert.DoesNotContain(gateway.Refunds, r => r.PaymentId == $"pi_{paidOrder:N}");
     }
 
     [Fact]
@@ -287,7 +287,7 @@ public sealed class OrderLifecycleTests(SeatlineApiFactory factory)
         Assert.Equal(OrderStatus.Pending, order.Status);
         Assert.DoesNotContain(order.ProviderSessionId, gateway.Expired);
         Assert.Equal(OrderStatus.Paid, await PaidAsync(host, orderId));
-        Assert.DoesNotContain(gateway.Refunds, r => r.IdempotencyKey == $"refund-{orderId}");
+        Assert.DoesNotContain(gateway.Refunds, r => r.PaymentId == $"pi_{orderId:N}");
     }
 
     [Fact]

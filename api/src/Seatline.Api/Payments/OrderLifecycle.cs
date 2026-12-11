@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Emails;
 using Seatline.Api.Reservations;
@@ -8,7 +9,8 @@ namespace Seatline.Api.Payments;
 
 /// <summary>
 /// Closes payment pages whose seats are no longer held (hold released, replaced, expired, swept or converted by a
-/// late payment; screening cancelled), cancels Paid orders whose email failed and finishes refunds left half-done.
+/// late payment; screening cancelled), cancels Paid orders whose email failed or whose screening was cancelled,
+/// releases the seats of cancelled orders and finishes refunds left half-done.
 /// Best effort: no method throws (except on cancellation); every failure is logged and the sweeper retries on its next
 /// tick, because a Pending order with no live hold, a Paid order with a Failed email, or a Refunding order, is found
 /// again there.
@@ -102,16 +104,26 @@ public sealed class OrderLifecycle(
             ct);
     }
 
-    /// <summary>Completes the refund of every order left in <see cref="OrderStatus.Refunding"/>.</summary>
+    /// <summary>
+    /// Completes every Pending refund record, oldest first, one scope each; then closes every Refunding order left with
+    /// no Pending record (<see cref="PaymentEventHandler.CloseRefundedOrderAsync"/>, which logs an error for one that
+    /// cannot be closed), so none stays Refunding unseen. Failures are logged and skipped.
+    /// </summary>
+    /// <remarks>
+    /// Resuming must stay single-instance: at Stripe, listing the payment's refunds and then creating one is not
+    /// atomic, and past the 24 h idempotency-key window two sweepers racing on one record could both create it. The
+    /// sweeper is the only path that resumes a cancel's refund (a redelivered Paid webhook completes only the
+    /// payment-time record), so running one instance keeps each such record to a single caller.
+    /// </remarks>
     public async Task ResumeRefundsAsync(CancellationToken ct)
     {
-        List<Guid> orderIds;
+        List<Guid> refundIds;
         try
         {
-            orderIds = await db.Orders.AsNoTracking()
-                .Where(o => o.Status == OrderStatus.Refunding)
-                .OrderBy(o => o.CreatedAt)
-                .Select(o => o.Id)
+            refundIds = await db.Refunds.AsNoTracking()
+                .Where(r => r.Status == RefundStatus.Pending)
+                .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id)
+                .Select(r => r.Id)
                 .ToListAsync(ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
@@ -120,16 +132,55 @@ public sealed class OrderLifecycle(
             return;
         }
 
+        foreach (var refundId in refundIds)
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>().CompleteRefundAsync(refundId, ct);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                logger.LogError(e, "Resuming refund {RefundId} failed; retrying on the next sweep.", refundId);
+            }
+        }
+
+        await CloseRefundingWithoutPendingAsync(ct);
+    }
+
+    /// <summary>
+    /// Closes every Refunding order with no Pending refund record (none should exist: the last record's completion
+    /// closes its order). The handler re-checks under the order row lock.
+    /// </summary>
+    private async Task CloseRefundingWithoutPendingAsync(CancellationToken ct)
+    {
+        List<Guid> orderIds;
+        try
+        {
+            orderIds = await db.Orders.AsNoTracking()
+                .Where(o => o.Status == OrderStatus.Refunding
+                    && !db.Refunds.Any(r => r.OrderId == o.Id && r.Status == RefundStatus.Pending))
+                .OrderBy(o => o.CreatedAt)
+                .Select(o => o.Id)
+                .ToListAsync(ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(e, "Finding the refunding orders to close failed; retrying on the next sweep.");
+            return;
+        }
+
         foreach (var orderId in orderIds)
         {
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>().ResumeRefundAsync(orderId, ct);
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                    .CloseRefundedOrderAsync(orderId, ct);
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
-                logger.LogError(e, "Resuming the refund of order {OrderId} failed; retrying on the next sweep.", orderId);
+                logger.LogError(e, "Closing refunding order {OrderId} failed; retrying on the next sweep.", orderId);
             }
         }
     }
@@ -148,7 +199,8 @@ public sealed class OrderLifecycle(
         {
             orderIds = await db.Orders.AsNoTracking()
                 .Where(o => o.Status == OrderStatus.Paid
-                    && db.OutgoingEmails.Any(e => e.OrderId == o.Id && e.Status == OutgoingEmailStatus.Failed)
+                    && db.OutgoingEmails.Any(e => e.OrderId == o.Id && e.Kind == OutgoingEmailKind.Confirmation
+                        && e.Status == OutgoingEmailStatus.Failed)
                     && !db.Tickets.Any(t => t.OrderId == o.Id && t.Status == TicketStatus.Used))
                 .OrderBy(o => o.CreatedAt)
                 .Select(o => o.Id)
@@ -177,29 +229,92 @@ public sealed class OrderLifecycle(
     }
 
     /// <summary>
-    /// Releases the seats of orders cancelled by "no email, no charge" that are still sold: the release right after
-    /// the cancellation failed or the process died before it. Skips holds another order of which is Paid and
-    /// screenings that have started (those seats stay sold for good, so they are not looked at again).
+    /// Cancels and refunds every Paid order of a cancelled screening (reason
+    /// <see cref="RefundReasons.ScreeningCancelled"/>), oldest first, one at a time, each on its own scope: the box
+    /// office's cancel starts this after its commit, not tied to the request. A failure is logged and skipped (the
+    /// next order still runs); <see cref="CancelPaidOrdersOfCancelledScreeningsAsync"/> retries it on the next sweep.
     /// </summary>
-    public async Task ReleaseUndeliverableSeatsAsync(CancellationToken ct)
+    /// <remarks>
+    /// Call only after the screening's Cancelled status has committed:
+    /// <see cref="PaymentEventHandler.CancelForScreeningAsync"/> re-reads it and does nothing for a screening that is not Cancelled. No lock is held across orders.
+    /// </remarks>
+    public async Task CancelPaidOrdersOfScreeningAsync(Guid screeningId, CancellationToken ct) =>
+        await CancelForScreeningAsync(
+            db.Orders.AsNoTracking().Where(o => o.ScreeningId == screeningId && o.Status == OrderStatus.Paid), ct);
+
+    /// <summary>
+    /// Sweeper backstop of <see cref="CancelPaidOrdersOfScreeningAsync"/>: cancels and refunds every Paid order of
+    /// every Cancelled screening, which a crash or a failure left behind after the cancel committed. Racing the
+    /// cancel's own run is harmless: the handler locks each order and only the call that moves it out of Paid refunds.
+    /// </summary>
+    public async Task CancelPaidOrdersOfCancelledScreeningsAsync(CancellationToken ct) =>
+        await CancelForScreeningAsync(
+            db.Orders.AsNoTracking().Where(o => o.Status == OrderStatus.Paid
+                && db.Screenings.Any(s => s.Id == o.ScreeningId && s.Status == ScreeningStatus.Cancelled)),
+            ct);
+
+    /// <summary>
+    /// Releases the seats of refund records of "no email, no charge", a customer cancel or a box office cancel that
+    /// are still sold: the release right after the cancel failed or the process died before it. Picks each record
+    /// with a Cancelled ticket whose seat still has a Sold row in the order's hold and no live ticket (a sibling order
+    /// of the hold may have adopted it), on a screening that has not started (after that the seats stay sold for good,
+    /// so they are not looked at again); one release per record. Records of a cancelled screening keep their seats
+    /// sold and are not looked at.
+    /// </summary>
+    public async Task ReleaseCancelledSeatsAsync(CancellationToken ct)
     {
-        List<Guid> orderIds;
+        List<Guid> refundIds;
         try
         {
             var now = clock.GetUtcNow();
-            orderIds = await db.Orders.AsNoTracking()
-                .Where(o => o.RefundReason == RefundReasons.EmailUndeliverable
-                    && (o.Status == OrderStatus.Refunding || o.Status == OrderStatus.Refunded)
-                    && db.SeatReservations.Any(r => r.HoldId == o.HoldId && r.Status == ReservationStatus.Sold)
-                    && !db.Orders.Any(p => p.HoldId == o.HoldId && p.Status == OrderStatus.Paid)
-                    && db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt > now))
-                .OrderBy(o => o.CreatedAt)
-                .Select(o => o.Id)
+            refundIds = await db.Refunds.AsNoTracking()
+                .Where(r => (r.Reason == RefundReasons.EmailUndeliverable
+                        || r.Reason == RefundReasons.CustomerCancelled
+                        || r.Reason == RefundReasons.BoxOfficeCancelled)
+                    && db.Orders.Any(o => o.Id == r.OrderId
+                        && db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt > now)
+                        && db.Tickets.Any(t => t.RefundId == r.Id && t.Status == TicketStatus.Cancelled
+                            && db.SeatReservations.Any(sr => sr.HoldId == o.HoldId && sr.ScreeningId == t.ScreeningId
+                                && sr.SeatId == t.SeatId && sr.Status == ReservationStatus.Sold)
+                            && !db.Tickets.Any(live => live.ScreeningId == t.ScreeningId && live.SeatId == t.SeatId
+                                && live.Status != TicketStatus.Cancelled))))
+                .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id)
+                .Select(r => r.Id)
                 .ToListAsync(ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            logger.LogError(e, "Finding the seats of cancelled orders to release did not work; retrying on the next sweep.");
+            logger.LogError(
+                e, "Finding the seats of cancelled tickets to release did not work; retrying on the next sweep.");
+            return;
+        }
+
+        foreach (var refundId in refundIds)
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                    .ReleaseRefundSeatsAsync(refundId, ct);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                logger.LogError(
+                    e, "Releasing the seats of refund {RefundId} failed; retrying on the next sweep.", refundId);
+            }
+        }
+    }
+
+    private async Task CancelForScreeningAsync(IQueryable<Order> candidates, CancellationToken ct)
+    {
+        List<Guid> orderIds;
+        try
+        {
+            orderIds = await candidates.OrderBy(o => o.CreatedAt).Select(o => o.Id).ToListAsync(ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(e, "Finding the paid orders of cancelled screenings failed; retrying on the next sweep.");
             return;
         }
 
@@ -209,12 +324,12 @@ public sealed class OrderLifecycle(
             {
                 await using var scope = scopes.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
-                    .ReleaseUndeliverableSeatsAsync(orderId, ct);
+                    .CancelForScreeningAsync(orderId, ct);
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
                 logger.LogError(
-                    e, "Releasing the seats of cancelled order {OrderId} failed; retrying on the next sweep.", orderId);
+                    e, "Cancelling order {OrderId} (screening cancelled) failed; retrying on the next sweep.", orderId);
             }
         }
     }

@@ -7,7 +7,10 @@ namespace Seatline.Api.Emails;
 /// transaction, so a render failure leaves the body empty with the error in <see cref="OutgoingEmail.LastError"/>,
 /// and the sender renders again on each attempt ("no email, no charge").
 /// </summary>
-public sealed partial class TicketEmailComposer(ITicketEmailRenderer renderer, ILogger<TicketEmailComposer> logger)
+public sealed partial class TicketEmailComposer(
+    ITicketEmailRenderer renderer,
+    ICancellationEmailRenderer cancellationRenderer,
+    ILogger<TicketEmailComposer> logger)
 {
     private const int MaxErrorLength = 2000;
 
@@ -42,9 +45,51 @@ public sealed partial class TicketEmailComposer(ITicketEmailRenderer renderer, I
         return email;
     }
 
+    /// <summary>
+    /// The outbox row of an order's cancellation notice; same Pending / NotSent rule and render-failure handling as
+    /// <see cref="Compose"/>. <paramref name="doc"/> holds only the seats of the refund record
+    /// <paramref name="refundId"/>, which the row is linked to.
+    /// </summary>
+    public OutgoingEmail ComposeCancellation(
+        TicketDocument doc, Guid refundId, CancellationNotice notice, bool sendingEnabled, DateTimeOffset now)
+    {
+        var email = new OutgoingEmail
+        {
+            Id = Guid.CreateVersion7(now),
+            OrderId = doc.OrderId,
+            Kind = OutgoingEmailKind.Cancellation,
+            RefundId = refundId,
+            To = doc.CustomerEmail,
+            Language = doc.Language,
+            Status = sendingEnabled ? OutgoingEmailStatus.Pending : OutgoingEmailStatus.NotSent,
+            Attempts = 0,
+            NextAttemptAt = now,
+            CreatedAt = now,
+        };
+
+        try
+        {
+            var rendered = cancellationRenderer.Render(doc, notice);
+            email.Subject = rendered.Subject;
+            email.HtmlBody = rendered.HtmlBody;
+            email.TextBody = rendered.TextBody;
+        }
+        catch (Exception e)
+        {
+            LogCancellationRenderFailed(logger, doc.OrderId, e);
+            email.LastError = Truncate($"Rendering failed: {e.GetType().Name}: {e.Message}");
+        }
+
+        return email;
+    }
+
     internal static string Truncate(string error) => error.Length <= MaxErrorLength ? error : error[..MaxErrorLength];
 
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Rendering the confirmation email of order {OrderId} failed; stored without a body to retry later")]
     private static partial void LogRenderFailed(ILogger logger, Guid orderId, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error,
+        Message = "Rendering the cancellation email of order {OrderId} failed; stored without a body to retry later")]
+    private static partial void LogCancellationRenderFailed(ILogger logger, Guid orderId, Exception exception);
 }

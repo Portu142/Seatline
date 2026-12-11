@@ -174,7 +174,7 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
     /// Encodes the five characters that matter in HTML text and quoted attributes. Unlike WebUtility.HtmlEncode it
     /// keeps accented letters readable in the stored HTML (the document is UTF-8).
     /// </summary>
-    private static string E(string value) => value
+    internal static string E(string value) => value
         .Replace("&", "&amp;", StringComparison.Ordinal) // first, so the entities below are not encoded twice
         .Replace("<", "&lt;", StringComparison.Ordinal)
         .Replace(">", "&gt;", StringComparison.Ordinal)

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -6,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Seatline.Api.Catalog;
 using Seatline.Api.Door;
+using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
@@ -39,7 +41,11 @@ public sealed class SalesTests(SeatlineApiFactory factory)
         return await CatalogApi.CreateScreeningAsync(admin, movie.Id, startsAt);
     }
 
-    private async Task<Guid> BuyAsync(WebApplicationFactory<Program> host, Guid screeningId, params string[] labels)
+    private async Task<Guid> BuyAsync(WebApplicationFactory<Program> host, Guid screeningId, params string[] labels) =>
+        (await BuyForAsync(host, screeningId, labels)).OrderId;
+
+    private async Task<(Guid OrderId, string Token)> BuyForAsync(
+        WebApplicationFactory<Program> host, Guid screeningId, params string[] labels)
     {
         var users = await TestUsers.CreateCustomersAsync(factory, 1);
         using var client = host.CreateClient();
@@ -59,7 +65,7 @@ public sealed class SalesTests(SeatlineApiFactory factory)
             OrderStatus.Paid,
             await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
                 .HandlePaidAsync(orderId, $"pi_{orderId:N}", Ct));
-        return orderId;
+        return (orderId, client.DefaultRequestHeaders.Authorization!.Parameter!);
     }
 
     private async Task<DaySalesDto> SalesAsync(string date)
@@ -121,6 +127,61 @@ public sealed class SalesTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task A_cancelled_order_leaves_the_revenue()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAtAsync(new DateTimeOffset(2046, 12, 10, 10, 0, 0, TimeSpan.Zero));
+        await BuyAsync(host, screening.Id, "A1");
+        var (orderId, token) = await BuyForAsync(host, screening.Id, "B1", "B2");
+        var before = await SalesAsync("2046-12-10");
+        Assert.Equal(3, before.TicketsSold);
+        Assert.Equal(25.50m, before.Revenue);
+
+        // The confirmation is out, so the customer may cancel (the screening is far away).
+        await factory.WithDbAsync(db => db.OutgoingEmails
+            .Where(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Sent), Ct));
+        using var customer = host.CreateClient();
+        customer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var cancel = await customer.PostAsync($"/api/orders/{orderId}/cancel", null, Ct);
+        Assert.Equal(HttpStatusCode.OK, cancel.StatusCode);
+
+        var day = await SalesAsync("2046-12-10");
+
+        var row = Assert.Single(day.Screenings);
+        Assert.Equal(1, row.TicketsSold);
+        Assert.Equal(8.50m, row.Revenue);
+        Assert.Equal(before.TicketsSold - 2, day.TicketsSold);
+        Assert.Equal(before.Revenue - 17.00m, day.Revenue);
+    }
+
+    [Fact]
+    public async Task A_partial_cancel_lowers_sales_by_the_cancelled_seats()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAtAsync(new DateTimeOffset(2046, 10, 10, 10, 0, 0, TimeSpan.Zero));
+        var orderId = await BuyAsync(host, screening.Id, "B1", "B2");
+        await factory.WithDbAsync(db => db.OutgoingEmails
+            .Where(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Sent), Ct));
+        var before = await SalesAsync("2046-10-10");
+        var cancelled = await factory.WithDbAsync(db => db.Tickets.AsNoTracking()
+            .Where(t => t.OrderId == orderId).OrderByDescending(t => t.Number).FirstAsync(Ct));
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Null(await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                .CancelByBoxOfficeAsync(orderId, [cancelled.Id], Ct));
+        }
+
+        var day = await SalesAsync("2046-10-10");
+        Assert.Equal(before.TicketsSold - 1, day.TicketsSold);
+        Assert.Equal(before.Revenue - cancelled.PaidPrice, day.Revenue);
+        var row = Assert.Single(day.Screenings);
+        Assert.Equal(1, row.TicketsSold);
+    }
+
+    [Fact]
     public async Task Used_tickets_count_cancelled_do_not()
     {
         using var host = NewHost();
@@ -157,14 +218,24 @@ public sealed class SalesTests(SeatlineApiFactory factory)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct);
         });
 
-        var day = await SalesAsync("2046-09-10");
+        try
+        {
+            var day = await SalesAsync("2046-09-10");
 
-        var row = Assert.Single(day.Screenings);
-        Assert.Equal(kept.Id, row.ScreeningId);
-        Assert.DoesNotContain(day.Screenings, s => s.ScreeningId == cancelled.Id);
-        Assert.Equal(1, day.TicketsSold);
-        Assert.Equal(8.50m, day.Revenue);
-        Assert.Equal(200, day.Capacity);
+            var row = Assert.Single(day.Screenings);
+            Assert.Equal(kept.Id, row.ScreeningId);
+            Assert.DoesNotContain(day.Screenings, s => s.ScreeningId == cancelled.Id);
+            Assert.Equal(1, day.TicketsSold);
+            Assert.Equal(8.50m, day.Revenue);
+            Assert.Equal(200, day.Capacity);
+        }
+        finally
+        {
+            // Never leave Paid orders on a Cancelled screening in the shared database: the next sweep anywhere would
+            // refund them.
+            await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == cancelled.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Scheduled)));
+        }
     }
 
     [Fact]

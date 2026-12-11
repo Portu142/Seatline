@@ -39,6 +39,9 @@ public sealed class Ticket
 
     public Guid? UsedByUserId { get; set; }
 
+    /// <summary>The refund record this ticket belongs to once it is cancelled (or covered by a refund); null otherwise.</summary>
+    public Guid? RefundId { get; set; }
+
     /// <summary>One <see cref="TicketStatus.Valid"/> ticket per seat of the order (its <see cref="Order.Seats"/> must be loaded).</summary>
     public static IReadOnlyList<Ticket> IssueFor(Order order, DateTimeOffset now) =>
         [.. order.Seats

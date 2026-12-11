@@ -31,16 +31,17 @@ export function ScreeningsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.adminScreenings(date) }),
     onError: (error) =>
       setCancelError(
-        error instanceof ApiError
-          ? error.status === 409
-            ? t.screenings.hasSoldSeats
-            : clientErrorMessage(error)
-          : t.screenings.cancelFailed,
+        error instanceof ApiError ? clientErrorMessage(error) : t.screenings.cancelFailed,
       ),
   })
 
   const onCancel = (screening: AdminScreening) => {
-    if (!window.confirm(t.screenings.confirmCancel(screening.movieTitle, formatTime(screening.startsAt)))) return
+    const time = formatTime(screening.startsAt)
+    const question =
+      screening.paidOrders > 0
+        ? t.screenings.confirmCancelWithSales(screening.movieTitle, time, screening.paidOrders, screening.soldSeats)
+        : t.screenings.confirmCancel(screening.movieTitle, time)
+    if (!window.confirm(question)) return
     setCancelError(null)
     cancel.mutate(screening.id)
   }
@@ -50,17 +51,23 @@ export function ScreeningsPage() {
     setCancelError(null)
   }
 
-  const cancelButton = (s: AdminScreening) => (
-    <button
-      type="button"
-      onClick={() => onCancel(s)}
-      disabled={cancel.isPending}
-      aria-label={t.screenings.cancelLabel(s.movieTitle, formatTime(s.startsAt))}
-      className="btn-secondary py-1.5"
-    >
-      {t.admin.cancel}
-    </button>
-  )
+  const cancelButton = (s: AdminScreening) => {
+    const hasStarted = new Date(s.startsAt).getTime() <= screenings.dataUpdatedAt
+    return (
+      <div className="flex flex-col items-end gap-1">
+        <button
+          type="button"
+          onClick={() => onCancel(s)}
+          disabled={cancel.isPending || hasStarted}
+          aria-label={t.screenings.cancelLabel(s.movieTitle, formatTime(s.startsAt))}
+          className="btn-secondary py-1.5"
+        >
+          {t.admin.cancel}
+        </button>
+        {hasStarted && <span className="text-xs text-ink-soft">{t.screenings.alreadyStarted}</span>}
+      </div>
+    )
+  }
 
   return (
     <section aria-labelledby="screenings-heading">

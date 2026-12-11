@@ -23,7 +23,7 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
     [GeneratedRegex(@"/Type\s*/Page(?![s\w])")]
     private static partial Regex PageObject();
 
-    private static int PageCount(byte[] pdf) => PageObject().Matches(Encoding.Latin1.GetString(pdf)).Count;
+    internal static int PageCount(byte[] pdf) => PageObject().Matches(Encoding.Latin1.GetString(pdf)).Count;
 
     /// <summary>The text drawn on every page, whitespace collapsed to single spaces.</summary>
     private static string PdfText(byte[] pdf)

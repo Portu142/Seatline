@@ -17,9 +17,10 @@ public sealed class SimulatedPaymentGateway(IOptions<WebOptions> web, ILogger<Si
     public Task<ExpireOutcome> ExpireAsync(string sessionId, CancellationToken ct) =>
         Task.FromResult(ExpireOutcome.Expired);
 
-    public Task RefundAsync(string paymentId, string idempotencyKey, CancellationToken ct)
+    public Task RefundAsync(string paymentId, decimal amount, string idempotencyKey, CancellationToken ct)
     {
-        logger.LogInformation("Simulated refund of payment {PaymentId} (key {IdempotencyKey})", paymentId, idempotencyKey);
+        logger.LogInformation(
+            "Simulated refund of {Amount} of payment {PaymentId} (key {IdempotencyKey})", amount, paymentId, idempotencyKey);
         return Task.CompletedTask;
     }
 }

@@ -98,7 +98,7 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
             .Where(r => r.ScreeningId == screeningId).ToListAsync(Ct));
 
     private static int RefundsOf(Host host, Guid orderId) =>
-        host.Gateway.Refunds.Count(r => r.IdempotencyKey == $"refund-{orderId}" && r.PaymentId == $"pi_{orderId:N}");
+        host.Gateway.Refunds.Count(r => r.PaymentId == $"pi_{orderId:N}");
 
     /// <summary>
     /// Makes every delete of this hold's reservation rows fail (a real database error inside the release) until the
@@ -489,6 +489,43 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
         var verdict = await scope.ServiceProvider.GetRequiredService<DoorValidation>()
             .ValidateAsync(screeningId, code, staffId, Ct);
         return verdict ?? throw new InvalidOperationException("The screening was not found.");
+    }
+
+    [Fact]
+    public async Task Undeliverable_on_a_cancelled_screening_takes_the_screening_cancel_path()
+    {
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var orderId = await BuyAsync(host, screening.Id, pay: true, "J1", "J2");
+        await factory.WithDbAsync(db => db.OutgoingEmails.Where(e => e.OrderId == orderId)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Failed), Ct));
+        await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
+        try
+        {
+            await UndeliverableAsync(host, orderId);
+
+            var order = await OrderAsync(orderId);
+            Assert.Equal(OrderStatus.Refunded, order.Status);
+            Assert.Equal(RefundReasons.ScreeningCancelled, order.RefundReason);
+            Assert.Equal(1, RefundsOf(host, orderId));
+            Assert.All(await TicketsAsync(orderId), t => Assert.Equal(TicketStatus.Cancelled, t.Status));
+
+            // The seats stay sold: nothing can be bought for a cancelled screening.
+            Assert.Equal(2, (await RowsAsync(screening.Id)).Count(r => r.Status == ReservationStatus.Sold));
+
+            var emails = await factory.WithDbAsync(db =>
+                db.OutgoingEmails.AsNoTracking().Where(e => e.OrderId == orderId).ToListAsync(Ct));
+            Assert.Contains(emails, e => e.Kind == OutgoingEmailKind.Cancellation);
+            Assert.Equal(
+                OutgoingEmailStatus.Withdrawn, emails.Single(e => e.Kind == OutgoingEmailKind.Confirmation).Status);
+        }
+        finally
+        {
+            // Never leave a Paid order on a Cancelled screening in the shared database.
+            await factory.WithDbAsync(db => db.Orders.Where(o => o.Id == orderId && o.Status == OrderStatus.Paid)
+                .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OrderStatus.Refunded), Ct));
+        }
     }
 
     [Fact]

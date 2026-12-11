@@ -13,13 +13,10 @@ public sealed class TicketEmailMessageBuilder(IOptions<EmailOptions> options, Qr
 {
     public MimeMessage Build(OutgoingEmail email, TicketDocument doc, byte[] pdf)
     {
-        if (email.Subject is null || email.HtmlBody is null || email.TextBody is null)
-        {
-            throw new InvalidOperationException($"The email of order {email.OrderId} has not been rendered.");
-        }
+        EnsureRendered(email);
 
         var body = new BodyBuilder { TextBody = email.TextBody };
-        var html = email.HtmlBody;
+        var html = email.HtmlBody!;
         foreach (var ticket in doc.Tickets)
         {
             var image = body.LinkedResources.Add(
@@ -31,10 +28,29 @@ public sealed class TicketEmailMessageBuilder(IOptions<EmailOptions> options, Qr
 
         body.HtmlBody = html;
         body.Attachments.Add(TicketPdf.FileName(doc.OrderId), pdf, new ContentType("application", "pdf"));
+        return Message(email, body);
+    }
 
+    /// <summary>A cancellation notice: plain text and HTML only, no QR images and no PDF (the tickets are void).</summary>
+    public MimeMessage BuildCancellation(OutgoingEmail email)
+    {
+        EnsureRendered(email);
+        return Message(email, new BodyBuilder { TextBody = email.TextBody, HtmlBody = email.HtmlBody });
+    }
+
+    private static void EnsureRendered(OutgoingEmail email)
+    {
+        if (email.Subject is null || email.HtmlBody is null || email.TextBody is null)
+        {
+            throw new InvalidOperationException($"The email of order {email.OrderId} has not been rendered.");
+        }
+    }
+
+    private MimeMessage Message(OutgoingEmail email, BodyBuilder body)
+    {
         var message = new MimeMessage
         {
-            Subject = email.Subject,
+            Subject = email.Subject!, // checked by EnsureRendered
             Body = body.ToMessageBody(),
         };
         message.From.Add(new MailboxAddress(options.Value.FromName, options.Value.From));
