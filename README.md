@@ -234,10 +234,11 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
   back and answers `ticket_used`. A cancel racing a door scan has exactly one winner.
 - **The box office cancels a single order.** The **Purchases** tab of `/admin` finds a customer by their full email
   (trimmed, case-insensitive) and lists their Paid, Refunding and Refunded orders, newest first (at most 50), each
-  with a **Cancel** button. The order can be cancelled until its screening starts (no 2-hour window), never when a
+  with a **Cancel** button on those that can still be cancelled (the others say why). The order can be cancelled until its screening starts (no 2-hour window), never when a
   ticket was already used at the door, and not while its confirmation email is still going out. The full amount is
   refunded, the seats go back on sale, the coupon use is freed once the refund completes and the cancellation email
-  goes out. The order's refund reason is `box_office_cancelled`, so it is left out of sales. Refusals are 409 with a
+  goes out. Like a customer cancel, it is left out of sales (only Paid orders count); its refund reason is
+  `box_office_cancelled`. Refusals are 409 with a
   `reason` (`not_paid`, `screening_started`, `screening_cancelled`, `confirming`, `ticket_used`); an unknown order is
   a 404.
 - **The box office cancels a screening with sales,** any time before it starts (after that: 409 `screening_started`).
@@ -248,7 +249,7 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
   purchase was cancelled and the amount refunded. A confirmation that was never sent is withdrawn so it cannot go out
   after the cancel, and a failing cancellation email never triggers "no email, no charge".
 - **Sweeper backstop.** The background sweeper finishes anything a crash left half done: orders stuck in `Refunding`,
-  seats still sold after a customer cancel, and Paid orders of a cancelled screening that were never cancelled (that
+  seats still sold after a customer cancel or a box office cancel, and Paid orders of a cancelled screening that were never cancelled (that
   step runs before the undeliverable-email step).
 - **My tickets** links each row to its order (**View purchase**), where a cancelled order shows as refunded.
 - **Demo data.** The seeder includes three customer-cancelled orders in upcoming screenings (Refunded, tickets
@@ -269,8 +270,9 @@ names that screening).
 - **Door opening time.** Tickets of a screening can be scanned from 45 minutes before it starts
   (`Screenings:DoorOpensMinutesBefore`); an earlier scan answers "too early" with the opening time and changes nothing.
 - **Used tickets are never refunded**, except when the box office cancels the screening. An order with a `Used` ticket
-  is never cancelled or refunded by a customer cancel or by "no email, no charge": the cancel only touches `Valid` tickets inside the order lock and rolls back if any ticket is `Used`, and the
-  sweep skips such orders.
+  is never cancelled or refunded by a customer cancel, a box office single-order cancel or "no email, no charge": the
+  cancel only touches `Valid` tickets inside the order lock and rolls back if any ticket is `Used`, and the sweep skips
+  such orders.
 - **Live occupancy, staff only.** `/admin` has an **Occupancy** tab: per screening, sold (valid + used), inside (used),
   held (live holds) and a seat map showing who is inside. It updates without reloading through the existing SignalR hub:
   staff call `WatchOccupancy` / `UnwatchOccupancy` (policy `Door`), join group `occupancy:{id}` and receive
