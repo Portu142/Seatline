@@ -52,7 +52,7 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
             .Select(o => o.Id)
             .Take(MaxOrders)
             .ToListAsync(ct);
-        var orders = await ReadAsync(ids, ct);
+        var orders = await ReadAsync(ids, RequestLanguage.IsSpanish(Request), ct);
         return new AdminOrderSearchDto(new AdminCustomerDto(user.DisplayName, user.Email ?? ""), orders);
     }
 
@@ -81,13 +81,13 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
             return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
         }
 
-        return (await ReadAsync([id], ct)).FirstOrDefault() is { } order
+        return (await ReadAsync([id], RequestLanguage.IsSpanish(Request), ct)).FirstOrDefault() is { } order
             ? order
             : Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
     }
 
-    /// <summary>The rows for these orders, in the order of <paramref name="ids"/>.</summary>
-    private async Task<List<AdminOrderDto>> ReadAsync(List<Guid> ids, CancellationToken ct)
+    /// <summary>The rows for these orders, in the order of <paramref name="ids"/>, the film title in Spanish when <paramref name="spanish"/>.</summary>
+    private async Task<List<AdminOrderDto>> ReadAsync(List<Guid> ids, bool spanish, CancellationToken ct)
     {
         if (ids.Count == 0)
         {
@@ -108,7 +108,7 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
                 Screening = db.Screenings.Where(s => s.Id == o.ScreeningId)
                     .Select(s => new
                     {
-                        s.Movie.Title,
+                        Title = spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
                         s.StartsAt,
                         s.Status,
                         Auditorium = db.Auditoriums.Where(a => a.Id == s.AuditoriumId).Select(a => a.Name).First(),

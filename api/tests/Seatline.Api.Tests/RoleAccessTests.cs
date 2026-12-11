@@ -88,6 +88,10 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(AdminArea, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await PostDoorAsync(client)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/orders?email=a@b.c", Ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await client.PostAsync($"/api/admin/orders/{Guid.NewGuid()}/cancel", null, Ct)).StatusCode);
     }
 
     [Fact]

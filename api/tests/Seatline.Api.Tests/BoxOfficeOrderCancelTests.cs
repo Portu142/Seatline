@@ -159,7 +159,7 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
         await factory.WithDbAsync(db => db.Users.AsNoTracking().Where(u => u.Id == userId)
             .Select(u => u.Email!).SingleAsync(Ct));
 
-    /// <summary>Moves the screening far into the past (its own slot, 20 years back), so it "has started".</summary>
+    /// <summary>Moves the screening far into the past (its own slot, 20 years back), so it "has started". Its Paid order is left there on purpose: a Paid order on a started screening is inert and never swept (precedent: PaymentEventTests).</summary>
     private Task StartScreeningAsync(Guid screeningId, DateTimeOffset startsAt) =>
         factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screeningId).ExecuteUpdateAsync(
             s => s.SetProperty(x => x.StartsAt, startsAt.AddYears(-20))
@@ -432,6 +432,34 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
         {
             await SetConfirmationAsync(third.OrderId, OutgoingEmailStatus.Sent); // leave no Pending row for sweeps
         }
+    }
+
+    [Fact]
+    public async Task Search_and_cancel_show_the_film_title_in_the_request_language()
+    {
+        var host = NewHost();
+        using var setup = await factory.CreateClientAsAsync("admin@seatline.dev");
+        var response = await setup.PostAsJsonAsync(
+            "/api/admin/movies",
+            new MovieRequest($"Title {Guid.NewGuid():N}", "A synopsis.", 100, "12", null, "Titulo en espanol"),
+            Ct);
+        response.EnsureSuccessStatusCode();
+        var movie = (await response.Content.ReadFromJsonAsync<MovieDto>(Ct))!;
+        var screening = await CatalogApi.CreateScreeningAsync(setup, movie.Id, factory.NextSlot());
+        var first = await BuyAsync(host, screening, "H1");
+        var second = await BuyAsync(host, screening, OutgoingEmailStatus.Sent, first.UserId, "H2");
+        var email = await EmailOfAsync(first.UserId);
+        using var admin = host.App.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = await AdminAuthAsync();
+
+        var english = await JsonAsync(await SearchAsync(admin, email));
+        admin.DefaultRequestHeaders.AcceptLanguage.ParseAdd("es");
+        var spanish = await JsonAsync(await SearchAsync(admin, email));
+        var cancelled = await JsonAsync(await CancelAsync(admin, second.OrderId));
+
+        Assert.All(english.GetProperty("orders").EnumerateArray(), o => Assert.Equal(movie.Title, o.GetProperty("movieTitle").GetString()));
+        Assert.All(spanish.GetProperty("orders").EnumerateArray(), o => Assert.Equal("Titulo en espanol", o.GetProperty("movieTitle").GetString()));
+        Assert.Equal("Titulo en espanol", cancelled.GetProperty("movieTitle").GetString());
     }
 
     [Fact]

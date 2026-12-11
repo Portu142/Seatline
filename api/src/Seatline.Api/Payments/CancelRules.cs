@@ -4,9 +4,10 @@ using Seatline.Api.Emails;
 namespace Seatline.Api.Payments;
 
 /// <summary>
-/// The pieces of "may the customer cancel this order" shared by the cancel itself
-/// (<see cref="PaymentEventHandler.CancelByCustomerAsync"/>) and <see cref="OrderDto.CancellableUntil"/>, so the
-/// button is never shown for a cancel that would be refused.
+/// The pieces of "may this order be cancelled" shared by the cancels themselves
+/// (<see cref="PaymentEventHandler.CancelByCustomerAsync"/>, <see cref="PaymentEventHandler.CancelByBoxOfficeAsync"/>)
+/// and what they show: <see cref="OrderDto.CancellableUntil"/> for the customer and the admin search's
+/// <c>cancellable</c> for the box office, so a button is never shown for a cancel that would be refused.
 /// </summary>
 public static class CancelRules
 {
