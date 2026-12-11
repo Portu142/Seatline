@@ -285,8 +285,10 @@ public static class DemoSalesSeeder
         }
 
         var cancellation = await documents.ForIssuedAsync(order, tickets, ct);
-        db.OutgoingEmails.Add(composer.ComposeCancellation(
-            cancellation, RefundReasons.CustomerCancelled, sendingEnabled: false, order.ClosedAt!.Value));
+        var email = composer.ComposeCancellation(
+            cancellation, RefundReasons.CustomerCancelled, sendingEnabled: false, order.ClosedAt!.Value);
+        email.RefundId = tickets[0].RefundId; // the record SalePlan.Add made for the cancelled order
+        db.OutgoingEmails.Add(email);
     }
 
     private static async Task<IReadOnlyList<Guid>> EnsureAudienceAsync(
@@ -609,6 +611,28 @@ public static class DemoSalesSeeder
                 if (forceUsed || !(rolledNoShow && NoShowAllowed(tickets.Count)))
                 {
                     MarkArrived(tickets, arrivals, screening.StartsAt, now, validatorId);
+                }
+            }
+
+            if (cancelled)
+            {
+                // The customer's cancel refunded the whole order: one Refunded record, which its tickets link to.
+                var refund = new Refund
+                {
+                    Id = Guid.CreateVersion7(order.ClosedAt!.Value),
+                    OrderId = orderId,
+                    Amount = order.Amount,
+                    Reason = RefundReasons.CustomerCancelled,
+                    Status = RefundStatus.Refunded,
+                    ClosesOrder = true,
+                    CreatedAt = order.ClosedAt.Value,
+                    CompletedAt = order.ClosedAt.Value,
+                };
+                refund.IdempotencyKey = Refund.KeyFor(refund.Id);
+                db.Refunds.Add(refund);
+                foreach (var ticket in tickets)
+                {
+                    ticket.RefundId = refund.Id;
                 }
             }
 

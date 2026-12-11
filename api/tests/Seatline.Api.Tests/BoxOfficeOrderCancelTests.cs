@@ -143,8 +143,7 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
             .Where(r => r.ScreeningId == screeningId).ToListAsync(Ct));
 
     private static int RefundsOf(Host host, Guid orderId) =>
-        host.Gateway.Refunds.Count(r => r.IdempotencyKey == PaymentEventHandler.RefundKey(orderId)
-            && r.PaymentId == $"pi_{orderId:N}");
+        host.Gateway.Refunds.Count(r => r.PaymentId == $"pi_{orderId:N}");
 
     private async Task<TicketVerdictDto> ScanAsync(Host host, Guid screeningId, Guid ticketId, Guid staffId)
     {

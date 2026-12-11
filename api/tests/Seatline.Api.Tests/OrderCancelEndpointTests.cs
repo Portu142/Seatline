@@ -159,7 +159,7 @@ public sealed class OrderCancelEndpointTests(SeatlineApiFactory factory)
             Assert.Equal("not_paid", (await JsonAsync(r)).GetProperty("reason").GetString());
         }
 
-        Assert.Equal(1, host.Gateway.Refunds.Count(r => r.IdempotencyKey == PaymentEventHandler.RefundKey(purchase.OrderId)));
+        Assert.Equal(1, host.Gateway.Refunds.Count(r => r.PaymentId == $"pi_{purchase.OrderId:N}"));
         var emails = await factory.WithDbAsync(db => db.OutgoingEmails.AsNoTracking()
             .Where(e => e.OrderId == purchase.OrderId && e.Kind == OutgoingEmailKind.Cancellation).CountAsync(Ct));
         Assert.Equal(1, emails);

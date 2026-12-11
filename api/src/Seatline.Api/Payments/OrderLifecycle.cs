@@ -104,16 +104,22 @@ public sealed class OrderLifecycle(
             ct);
     }
 
-    /// <summary>Completes the refund of every order left in <see cref="OrderStatus.Refunding"/>.</summary>
+    /// <summary>
+    /// Completes every Pending refund record, oldest first, one scope each. Failures are logged and skipped.
+    /// </summary>
+    /// <remarks>
+    /// Resuming must stay single-instance: at Stripe, listing the payment's refunds and then creating one is not
+    /// atomic, and past the 24 h idempotency-key window two sweepers racing on one record could both create it.
+    /// </remarks>
     public async Task ResumeRefundsAsync(CancellationToken ct)
     {
-        List<Guid> orderIds;
+        List<Guid> refundIds;
         try
         {
-            orderIds = await db.Orders.AsNoTracking()
-                .Where(o => o.Status == OrderStatus.Refunding)
-                .OrderBy(o => o.CreatedAt)
-                .Select(o => o.Id)
+            refundIds = await db.Refunds.AsNoTracking()
+                .Where(r => r.Status == RefundStatus.Pending)
+                .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id)
+                .Select(r => r.Id)
                 .ToListAsync(ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
@@ -122,16 +128,16 @@ public sealed class OrderLifecycle(
             return;
         }
 
-        foreach (var orderId in orderIds)
+        foreach (var refundId in refundIds)
         {
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>().ResumeRefundAsync(orderId, ct);
+                await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>().CompleteRefundAsync(refundId, ct);
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
-                logger.LogError(e, "Resuming the refund of order {OrderId} failed; retrying on the next sweep.", orderId);
+                logger.LogError(e, "Resuming refund {RefundId} failed; retrying on the next sweep.", refundId);
             }
         }
     }

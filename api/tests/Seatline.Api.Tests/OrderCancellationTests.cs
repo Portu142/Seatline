@@ -140,8 +140,7 @@ public sealed class OrderCancellationTests(SeatlineApiFactory factory)
             .Where(r => r.ScreeningId == screeningId).ToListAsync(Ct));
 
     private static int RefundsOf(Host host, Guid orderId) =>
-        host.Gateway.Refunds.Count(r => r.IdempotencyKey == PaymentEventHandler.RefundKey(orderId)
-            && r.PaymentId == $"pi_{orderId:N}");
+        host.Gateway.Refunds.Count(r => r.PaymentId == $"pi_{orderId:N}");
 
     private async Task<TicketVerdictDto> ScanAsync(Host host, Guid screeningId, Guid ticketId, Guid staffId)
     {
@@ -232,7 +231,8 @@ public sealed class OrderCancellationTests(SeatlineApiFactory factory)
         Assert.Equal(2, tickets.Count);
         Assert.All(tickets, t => Assert.Equal(TicketStatus.Cancelled, t.Status));
         var refund = Assert.Single(host.Gateway.Refunds, r => r.PaymentId == $"pi_{purchase.OrderId:N}");
-        Assert.Equal(PaymentEventHandler.RefundKey(purchase.OrderId), refund.IdempotencyKey);
+        var record = Assert.Single(await factory.RefundsOfAsync(purchase.OrderId));
+        Assert.Equal(record.IdempotencyKey, refund.IdempotencyKey);
         Assert.Equal(order.Amount, refund.Amount);
 
         Assert.Empty(await RowsAsync(screening.Id));

@@ -98,7 +98,7 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
             .Where(r => r.ScreeningId == screeningId).ToListAsync(Ct));
 
     private static int RefundsOf(Host host, Guid orderId) =>
-        host.Gateway.Refunds.Count(r => r.IdempotencyKey == $"refund-{orderId}" && r.PaymentId == $"pi_{orderId:N}");
+        host.Gateway.Refunds.Count(r => r.PaymentId == $"pi_{orderId:N}");
 
     /// <summary>
     /// Makes every delete of this hold's reservation rows fail (a real database error inside the release) until the

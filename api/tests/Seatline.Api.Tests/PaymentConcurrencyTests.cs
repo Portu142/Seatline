@@ -78,9 +78,10 @@ public sealed class PaymentConcurrencyTests(SeatlineApiFactory factory)
         });
 
         Assert.Equal(19, gateway.Refunds.Count);
-        Assert.Equal(
-            losers.Select(o => $"refund-{o.Id}").Order(),
-            gateway.Refunds.Select(r => r.IdempotencyKey).Order());
+        var loserIds = losers.Select(o => o.Id).ToList();
+        var keys = await factory.WithDbAsync(db => db.Refunds.AsNoTracking()
+            .Where(r => loserIds.Contains(r.OrderId)).Select(r => r.IdempotencyKey).ToListAsync(Ct));
+        Assert.Equal(keys.Order(), gateway.Refunds.Select(r => r.IdempotencyKey).Order());
 
         var rows = await factory.WithDbAsync(db => db.SeatReservations.AsNoTracking()
             .Where(r => r.ScreeningId == screening.Id).ToListAsync(Ct));

@@ -101,8 +101,7 @@ public sealed class ScreeningCancelRefundTests(SeatlineApiFactory factory)
         factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screeningId).Select(s => s.Status).SingleAsync(Ct));
 
     private static int RefundsOf(Host host, Guid orderId) =>
-        host.Gateway.Refunds.Count(r => r.IdempotencyKey == PaymentEventHandler.RefundKey(orderId)
-            && r.PaymentId == $"pi_{orderId:N}");
+        host.Gateway.Refunds.Count(r => r.PaymentId == $"pi_{orderId:N}");
 
     /// <summary>Polls the orders of the screening (up to 10 s) until <paramref name="done"/> holds; returns them.</summary>
     private async Task<List<Order>> UntilAsync(Guid screeningId, Func<List<Order>, bool> done)

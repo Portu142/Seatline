@@ -264,7 +264,8 @@ public sealed class StripeWebhookTests(SeatlineApiFactory factory)
         Assert.Equal(OrderStatus.Refunded, order.Status);
         Assert.Equal(RefundReasons.SeatsTaken, order.RefundReason);
         Assert.Equal(2, gateway.Refunds.Count);
-        Assert.All(gateway.Refunds, r => Assert.Equal($"refund-{orderId}", r.IdempotencyKey));
+        var key = Assert.Single(await factory.RefundsOfAsync(orderId)).IdempotencyKey;
+        Assert.All(gateway.Refunds, r => Assert.Equal(key, r.IdempotencyKey));
         Assert.All(gateway.Refunds, r => Assert.Equal($"pi_test_{orderId:N}", r.PaymentId));
     }
 

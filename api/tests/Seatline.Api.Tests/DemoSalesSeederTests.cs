@@ -346,12 +346,22 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
             Assert.All(tickets, t => Assert.Equal(TicketStatus.Cancelled, t.Status));
             Assert.Equal(0, await _db.SeatReservations.CountAsync(r => r.HoldId == order.HoldId, Ct));
 
+            var record = Assert.Single(await _db.Refunds.AsNoTracking().Where(r => r.OrderId == order.Id).ToListAsync(Ct));
+            Assert.Equal(order.Amount, record.Amount);
+            Assert.Equal(RefundReasons.CustomerCancelled, record.Reason);
+            Assert.Equal(RefundStatus.Refunded, record.Status);
+            Assert.Equal(order.ClosedAt, record.CompletedAt);
+            Assert.True(record.ClosesOrder);
+            Assert.Equal(Refund.KeyFor(record.Id), record.IdempotencyKey);
+            Assert.All(tickets, t => Assert.Equal(record.Id, t.RefundId));
+
             var emails = await _db.OutgoingEmails.AsNoTracking().Where(e => e.OrderId == order.Id).ToListAsync(Ct);
             Assert.Equal(2, emails.Count);
             Assert.Equal(OutgoingEmailStatus.NotSent, Assert.Single(emails, e => e.Kind == OutgoingEmailKind.Confirmation).Status);
             var cancellation = Assert.Single(emails, e => e.Kind == OutgoingEmailKind.Cancellation);
             Assert.Equal(OutgoingEmailStatus.NotSent, cancellation.Status);
             Assert.False(string.IsNullOrEmpty(cancellation.Subject));
+            Assert.Equal(record.Id, cancellation.RefundId);
         }
 
         // Their seats are free again, and reseeding adds nothing.
