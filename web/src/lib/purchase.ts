@@ -1,6 +1,7 @@
 import type { Language } from '../i18n'
 import { ApiError, apiFetch } from './api'
 import type { SeatTypeChoice } from './pricing'
+import type { TicketStatus } from './tickets'
 
 export type SeatState = 'available' | 'held' | 'sold'
 
@@ -55,6 +56,26 @@ export type RefundReason =
   | 'customer_cancelled'
   | 'box_office_cancelled'
 
+export interface OrderTicket {
+  id: string
+  seatId: string
+  row: string
+  number: number
+  status: TicketStatus
+  /** Paid after the coupon's share: what cancelling this seat refunds. */
+  price: number
+}
+
+export interface OrderRefund {
+  id: string
+  createdAt: string
+  amount: number
+  status: 'Pending' | 'Refunded'
+  reason: RefundReason
+  /** Empty for a refund made at payment time (no seat of the order was cancelled). */
+  seats: { row: string; number: number }[]
+}
+
 export interface Order {
   id: string
   status: OrderStatus
@@ -70,9 +91,20 @@ export interface Order {
   couponCode?: string | null
   /** One line per seat in seat order, with the type name in the request language; null on orders from before ticket types. */
   lines?: OrderLine[] | null
+  /** Every ticket of the order, in seat order; absent from an older API. */
+  tickets?: OrderTicket[]
+  /** Every refund of the order, oldest first; absent from an older API. */
+  refunds?: OrderRefund[]
 }
 
-export const CANCEL_REFUSALS = ['not_paid', 'confirming', 'too_late', 'ticket_used', 'screening_cancelled'] as const
+export const CANCEL_REFUSALS = [
+  'not_paid',
+  'confirming',
+  'too_late',
+  'ticket_used',
+  'already_cancelled',
+  'screening_cancelled',
+] as const
 
 export type CancelRefusal = (typeof CANCEL_REFUSALS)[number]
 
@@ -134,13 +166,22 @@ export const purchaseApi = {
   myHold: async (screeningId: string): Promise<MyHold | null> =>
     (await apiFetch<MyHold | undefined>(`/api/screenings/${screeningId}/my-hold`)) ?? null,
   /** The language goes on the order: the confirmation email and the PDF are written in it. */
-  checkout: (holdId: string, language: Language, selection: { seats?: SeatTypeChoice[]; couponCode?: string | null } = {}) =>
+  checkout: (
+    holdId: string,
+    language: Language,
+    selection: { seats?: SeatTypeChoice[]; couponCode?: string | null } = {},
+  ) =>
     apiFetch<Checkout>(`/api/holds/${holdId}/checkout`, {
       method: 'POST',
       body: JSON.stringify({ language, seats: selection.seats, couponCode: selection.couponCode ?? undefined }),
     }),
   order: (id: string) => apiFetch<Order>(`/api/orders/${id}`),
-  cancelOrder: (id: string) => apiFetch<Order>(`/api/orders/${id}/cancel`, { method: 'POST' }),
+  /** Without `ticketIds` every remaining seat is cancelled. Never pass an empty list: the API reads it as "all". */
+  cancelOrder: (id: string, ticketIds?: string[]) =>
+    apiFetch<Order>(
+      `/api/orders/${id}/cancel`,
+      ticketIds ? { method: 'POST', body: JSON.stringify({ ticketIds }) } : { method: 'POST' },
+    ),
   simulatedPay: (orderId: string) => apiFetch<Order>(`/api/payments/simulated/${orderId}/pay`, { method: 'POST' }),
   simulatedCancel: (orderId: string) => apiFetch<void>(`/api/payments/simulated/${orderId}/cancel`, { method: 'POST' }),
 }

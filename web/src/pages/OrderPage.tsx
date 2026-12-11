@@ -6,6 +6,7 @@ import { EmailViewerDialog } from '../components/EmailViewerDialog'
 import { OrderLines } from '../components/OrderLines'
 import { PdfDownloadButton } from '../components/PdfDownloadButton'
 import { QrDialog } from '../components/QrDialog'
+import { RefundList } from '../components/RefundList'
 import { TicketRow } from '../components/TicketRow'
 import { locale, t } from '../i18n'
 import { LoadError } from '../components/LoadError'
@@ -53,7 +54,9 @@ function OrderView({ id }: { id: string }) {
         data?.status === 'Paid' &&
         !data.cancellableUntil &&
         Date.now() < Date.parse(data.screening.startsAt) - CANCEL_WINDOW_MS
-      const waiting = settling(data?.status) || canStillOpen
+      // A refund still on its way (a partial cancel leaves the order Paid) is watched until it lands.
+      const refundPending = data?.refunds?.some((refund) => refund.status === 'Pending') ?? false
+      const waiting = settling(data?.status) || canStillOpen || refundPending
       return waiting && Date.now() - startedAt < POLL_LIMIT_MS ? POLL_MS : false
     },
   })
@@ -168,6 +171,7 @@ function OrderView({ id }: { id: string }) {
             </div>
           )}
           <OrderTickets orderId={data.id} />
+          <RefundList refunds={data.refunds ?? []} />
           <Link to="/" className="btn-secondary mt-8 inline-block">
             {t.order.billboard}
           </Link>
@@ -177,7 +181,6 @@ function OrderView({ id }: { id: string }) {
       {/* Outside the cancellable block: a refusal refetches the order, which may stop being cancellable. */}
       <CancelOrderDialog
         order={data}
-        seats={seats}
         open={cancelling}
         onClose={() => setCancelling(false)}
         onCancelled={restartPolling}
@@ -187,6 +190,7 @@ function OrderView({ id }: { id: string }) {
         <>
           <h1 className="font-display text-[clamp(2.25rem,5vw,3.5rem)]">{t.order.refunded}</h1>
           {data.refundReason && <p className="mt-2 text-ink-soft">{t.order.refundReasons[data.refundReason]}</p>}
+          <RefundList refunds={data.refunds ?? []} />
           <Link to="/" className="btn-secondary mt-8 inline-block">
             {t.order.billboard}
           </Link>

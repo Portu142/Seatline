@@ -51,3 +51,55 @@ test('the order page explains a box office cancel', () => {
     'La taquilla ha anulado esta compra. Te hemos devuelto el dinero.',
   )
 })
+
+test('the customer chooses the seats to cancel in English', () => {
+  expect(en.order.cancelDialog.legend).toBe('Seats to cancel')
+  expect(en.order.cancelDialog.seatOption('G8', '€7.88')).toBe('G8 · €7.88')
+  expect(en.order.cancelRefusals.ticket_used).toBe('One of the seats you chose has already been used at the door.')
+  expect(en.order.cancelRefusals.already_cancelled).toBe(
+    'Some of those seats were already cancelled. Check your purchase and try again.',
+  )
+})
+
+test('the customer chooses the seats to cancel in Spanish', () => {
+  expect(es.order.cancelDialog.legend).toBe('Butacas que cancelas')
+  expect(es.order.cancelDialog.seatOption('G8', '7,88 €')).toBe('G8 · 7,88 €')
+  expect(es.order.cancelRefusals.ticket_used).toBe('Una de las butacas que elegiste ya se ha usado en la puerta.')
+  expect(es.order.cancelRefusals.already_cancelled).toBe(
+    'Alguna de esas butacas ya estaba cancelada. Revisa tu compra y vuelve a intentarlo.',
+  )
+})
+
+test('the refunds list reads naturally in English', () => {
+  expect(en.order.refunds.heading).toBe('Refunds')
+  expect(en.order.refunds.row('2 Dec, 10:00', 'G8, G9', '€15.75')).toBe('2 Dec, 10:00 · G8, G9 · €15.75')
+  expect(en.order.refunds.row('2 Dec, 10:00', null, '€15.75')).toBe('2 Dec, 10:00 · €15.75')
+  expect(en.order.refunds.pending).toBe('refunding…')
+  expect(en.order.refunds.done).toBe('Refunded')
+  expect(en.order.refunds.reasons).toEqual({
+    customer_cancelled: 'Cancelled by you',
+    box_office_cancelled: 'Cancelled by the box office',
+    screening_cancelled: 'Screening cancelled',
+    email_undeliverable: 'We couldn’t send your tickets',
+    seats_taken: 'Seats taken before your payment arrived',
+    screening_started: 'The screening had started',
+    duplicate_payment: 'Duplicate payment',
+  })
+})
+
+test('the refunds list reads naturally in Spanish', () => {
+  expect(es.order.refunds.heading).toBe('Devoluciones')
+  expect(es.order.refunds.row('2 dic, 10:00', 'G8, G9', '15,75 €')).toBe('2 dic, 10:00 · G8, G9 · 15,75 €')
+  expect(es.order.refunds.row('2 dic, 10:00', null, '15,75 €')).toBe('2 dic, 10:00 · 15,75 €')
+  expect(es.order.refunds.pending).toBe('devolviendo…')
+  expect(es.order.refunds.done).toBe('Devuelto')
+  expect(es.order.refunds.reasons).toEqual({
+    customer_cancelled: 'Cancelada por ti',
+    box_office_cancelled: 'Anulada por la taquilla',
+    screening_cancelled: 'Sesión cancelada',
+    email_undeliverable: 'No pudimos enviarte las entradas',
+    seats_taken: 'Butacas ocupadas antes de que llegara tu pago',
+    screening_started: 'La sesión ya había empezado',
+    duplicate_payment: 'Pago duplicado',
+  })
+})

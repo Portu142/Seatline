@@ -53,9 +53,29 @@ test('cancelOrder posts to the order cancel endpoint', async () => {
   expect(call[1].method).toBe('POST')
 })
 
+test('cancelOrder posts the chosen tickets', async () => {
+  const fetchMock = stubFetch()
+  await purchaseApi.cancelOrder('o1', ['t1'])
+  expect(sentBody(fetchMock)).toEqual({ ticketIds: ['t1'] })
+})
+
+test('cancelOrder without tickets posts no body', async () => {
+  const fetchMock = stubFetch()
+  await purchaseApi.cancelOrder('o1')
+  const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+  expect(call[1].body).toBeUndefined()
+})
+
 test('cancelRefusal reads the reason of a cancel conflict and nothing else', () => {
   const problem = (reason: unknown) => new ApiError(409, 'Order cannot be cancelled.', { reason })
-  for (const reason of ['not_paid', 'confirming', 'too_late', 'ticket_used', 'screening_cancelled']) {
+  for (const reason of [
+    'not_paid',
+    'confirming',
+    'too_late',
+    'ticket_used',
+    'already_cancelled',
+    'screening_cancelled',
+  ]) {
     expect(cancelRefusal(problem(reason))).toBe(reason)
   }
   expect(cancelRefusal(problem('something_new'))).toBeNull()

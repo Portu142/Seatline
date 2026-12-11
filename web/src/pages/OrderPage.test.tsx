@@ -4,11 +4,11 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 import { es } from '../i18n/es'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
-import { formatDay, formatTime, localDate } from '../lib/dates'
+import { formatDay, formatShortDate, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type Order } from '../lib/purchase'
 import type { Ticket } from '../lib/tickets'
 import { OrderPage } from './OrderPage'
@@ -138,7 +138,7 @@ describe('cancelling a purchase', () => {
     expect(container.textContent).toContain(t.order.refunded)
   })
 
-  test.each(['not_paid', 'confirming', 'too_late', 'ticket_used', 'screening_cancelled'] as const)(
+  test.each(['not_paid', 'confirming', 'too_late', 'ticket_used', 'already_cancelled', 'screening_cancelled'] as const)(
     'a %s refusal is explained inside the dialog',
     async (reason) => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -268,5 +268,185 @@ describe('cancelling a purchase', () => {
     expect(es.order.cancelRefusals.too_late).toContain('2 horas antes de la sesión')
     expect(es.order.cancelRefusals.confirming).toContain('Inténtalo de nuevo')
     expect(es.order.refundReasons.customer_cancelled).toBe('Has cancelado esta compra. Te hemos devuelto el dinero.')
+  })
+})
+
+const partlyRefunded: Order = {
+  ...paid,
+  amount: 23.63,
+  tickets: [
+    { id: 'tg8', seatId: 'a', row: 'G', number: 8, status: 'Valid', price: 7.88 },
+    { id: 'tg9', seatId: 'b', row: 'G', number: 9, status: 'Valid', price: 7.87 },
+    { id: 'tg10', seatId: 'c', row: 'G', number: 10, status: 'Cancelled', price: 7.88 },
+  ],
+  refunds: [
+    {
+      id: 'r1',
+      createdAt: '2026-12-02T10:30:00Z',
+      amount: 7.88,
+      status: 'Refunded',
+      reason: 'customer_cancelled',
+      seats: [{ row: 'G', number: 10 }],
+    },
+  ],
+}
+
+const eur = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
+const money = (amount: number) => eur.format(amount)
+
+const checkboxes = () => [...document.querySelectorAll<HTMLInputElement>('dialog input[type="checkbox"]')]
+const labelOf = (box: HTMLInputElement) => box.closest('label')?.textContent
+const box = (seat: string) => checkboxes().find((b) => labelOf(b)?.startsWith(seat))!
+const dialogText = () => document.querySelector('dialog')!.textContent ?? ''
+
+describe('choosing the seats to cancel', () => {
+  test('the dialog lists the valid seats ticked and the refund follows the selection', async () => {
+    renderOrder(partlyRefunded)
+    await click(button(t.order.cancel))
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.querySelector('fieldset legend')?.textContent).toBe(t.order.cancelDialog.legend)
+    expect(checkboxes()).toHaveLength(2)
+    expect(labelOf(box('G8'))).toBe(t.order.cancelDialog.seatOption('G8', money(7.88)))
+    expect(labelOf(box('G9'))).toBe(t.order.cancelDialog.seatOption('G9', money(7.87)))
+    expect(checkboxes().every((b) => b.checked)).toBe(true)
+    expect(dialogText()).toContain(t.order.cancelDialog.refund(money(15.75)))
+
+    await click(box('G9'))
+    expect(dialogText()).toContain(t.order.cancelDialog.refund(money(7.88)))
+
+    await click(box('G8'))
+    expect(button(t.order.cancelDialog.confirm)?.disabled).toBe(true)
+  })
+
+  test('with no seat ticked the confirm button does nothing and no empty list is ever sent', async () => {
+    const cancel = vi.spyOn(purchaseApi, 'cancelOrder').mockResolvedValue(partlyRefunded)
+    renderOrder(partlyRefunded)
+    await click(button(t.order.cancel))
+    await click(box('G8'))
+    await click(box('G9'))
+    await click(button(t.order.cancelDialog.confirm))
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  test('confirming sends the ticked seats', async () => {
+    const cancel = vi.spyOn(purchaseApi, 'cancelOrder').mockResolvedValue(partlyRefunded)
+    renderOrder(partlyRefunded)
+    await click(button(t.order.cancel))
+    await click(box('G9'))
+    await click(button(t.order.cancelDialog.confirm))
+    expect(cancel).toHaveBeenCalledWith('o1', ['tg8'])
+  })
+
+  test('already_cancelled reads naturally and reloads the order', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(purchaseApi, 'cancelOrder').mockRejectedValue(
+      new ApiError(409, 'Order cannot be cancelled.', { reason: 'already_cancelled' }),
+    )
+    const reload = vi.spyOn(purchaseApi, 'order').mockResolvedValue(partlyRefunded)
+    renderOrder(partlyRefunded)
+    await click(button(t.order.cancel))
+    await click(button(t.order.cancelDialog.confirm))
+    expect(document.querySelector('dialog [role="alert"]')?.textContent).toBe(t.order.cancelRefusals.already_cancelled)
+    await act(async () => {
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled())
+    })
+  })
+
+  test('reopening after a partial cancel lists only the remaining seats', async () => {
+    const afterCancel: Order = {
+      ...partlyRefunded,
+      tickets: partlyRefunded.tickets!.map((ticket) =>
+        ticket.id === 'tg8' ? { ...ticket, status: 'Cancelled' } : ticket,
+      ),
+      refunds: [
+        ...partlyRefunded.refunds!,
+        {
+          id: 'r2',
+          createdAt: '2026-12-02T11:00:00Z',
+          amount: 7.88,
+          status: 'Refunded',
+          reason: 'customer_cancelled',
+          seats: [{ row: 'G', number: 8 }],
+        },
+      ],
+    }
+    vi.spyOn(purchaseApi, 'cancelOrder').mockResolvedValue(afterCancel)
+    renderOrder(partlyRefunded)
+    await click(button(t.order.cancel))
+    await click(box('G9'))
+    await click(button(t.order.cancelDialog.confirm))
+    expect(document.querySelector('dialog')).toBeNull()
+
+    await click(button(t.order.cancel))
+    expect(checkboxes()).toHaveLength(1)
+    expect(labelOf(checkboxes()[0])).toBe(t.order.cancelDialog.seatOption('G9', money(7.87)))
+    expect(checkboxes()[0].checked).toBe(true)
+    expect(dialogText()).toContain(t.order.cancelDialog.refund(money(7.87)))
+  })
+})
+
+describe('the refunds list', () => {
+  const date = (iso: string) => `${formatShortDate(iso)}, ${formatTime(iso)}`
+
+  test('a partly refunded order lists its refunds', () => {
+    renderOrder(partlyRefunded)
+    expect(container.querySelector('#order-refunds-heading')?.textContent).toBe(t.order.refunds.heading)
+    const row = container.querySelector('#order-refunds-heading + ul li')!
+    expect(row.textContent).toContain(t.order.refunds.row(date('2026-12-02T10:30:00Z'), 'G10', money(7.88)))
+    expect(row.textContent).toContain(t.order.refunds.done)
+    expect(row.textContent).toContain(t.order.refunds.reasons.customer_cancelled)
+  })
+
+  test('a pending refund says it is on its way; a refund with no seats leaves them out', () => {
+    renderOrder({
+      ...partlyRefunded,
+      refunds: [
+        {
+          id: 'r3',
+          createdAt: '2026-12-02T10:30:00Z',
+          amount: 5,
+          status: 'Pending',
+          reason: 'duplicate_payment',
+          seats: [],
+        },
+      ],
+    })
+    const row = container.querySelector('#order-refunds-heading + ul li')!
+    expect(row.textContent).toContain(t.order.refunds.row(date('2026-12-02T10:30:00Z'), null, money(5)))
+    expect(row.textContent).toContain(t.order.refunds.pending)
+    expect(row.textContent).toContain(t.order.refunds.reasons.duplicate_payment)
+  })
+
+  test('a Refunded order shows the list too', () => {
+    renderOrder({ ...partlyRefunded, status: 'Refunded', refundReason: 'customer_cancelled', cancellableUntil: null })
+    expect(container.textContent).toContain(t.order.refunds.heading)
+    expect(container.textContent).toContain(t.order.refunds.row(date('2026-12-02T10:30:00Z'), 'G10', money(7.88)))
+  })
+
+  test('no refunds, no heading', () => {
+    renderOrder(paid)
+    expect(container.textContent).not.toContain(t.order.refunds.heading)
+  })
+
+  describe('while a refund is pending', () => {
+    beforeEach(() =>
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }),
+    )
+    afterEach(() => vi.useRealTimers())
+
+    test('a pending refund keeps the order refreshing', async () => {
+      const pending: Order = {
+        ...partlyRefunded,
+        refunds: [{ ...partlyRefunded.refunds![0], status: 'Pending' }],
+      }
+      const poll = vi.spyOn(purchaseApi, 'order').mockResolvedValue({ ...pending, refunds: partlyRefunded.refunds })
+      renderOrder(pending)
+      expect(poll).not.toHaveBeenCalled()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100)
+      })
+      expect(poll).toHaveBeenCalled()
+      expect(container.textContent).toContain(t.order.refunds.done)
+    })
   })
 })
