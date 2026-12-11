@@ -153,6 +153,20 @@ public sealed class OrderCancelEndpointTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task More_ticket_ids_than_an_order_can_have_is_400_and_nothing_is_cancelled()
+    {
+        var host = NewHost();
+        var purchase = await BuyAsync(host, await NewScreeningAsync(), "F8", OutgoingEmailStatus.Sent);
+        using var client = host.ClientFor(purchase.Token);
+        var tooMany = Enumerable.Range(0, HoldOptions.MaxSeatsLimit + 1).Select(_ => Guid.NewGuid()).ToArray();
+
+        var response = await CancelTicketsAsync(client, purchase.OrderId, tooMany);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(OrderStatus.Paid, (await OrderAsync(purchase.OrderId)).Status);
+    }
+
+    [Fact]
     public async Task Refusals_are_409_with_a_reason_and_unknown_or_foreign_is_404_and_anonymous_401()
     {
         var host = NewHost();

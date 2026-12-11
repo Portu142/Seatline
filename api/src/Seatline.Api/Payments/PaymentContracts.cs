@@ -17,9 +17,10 @@ public sealed record CheckoutRequest(
 
 /// <summary>
 /// Optional body of the cancel endpoints: the tickets to cancel. No body, no <see cref="TicketIds"/> or an empty list
-/// cancels every remaining Valid ticket; duplicates count once.
+/// cancels every remaining Valid ticket; duplicates count once. At most <see cref="HoldOptions.MaxSeatsLimit"/>, the
+/// most seats an order can have.
 /// </summary>
-public sealed record CancelOrderRequest(IReadOnlyList<Guid>? TicketIds);
+public sealed record CancelOrderRequest([MaxLength(HoldOptions.MaxSeatsLimit)] IReadOnlyList<Guid>? TicketIds);
 
 public sealed record CheckoutDto(Guid OrderId, string PaymentUrl);
 
