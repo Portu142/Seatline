@@ -203,7 +203,7 @@ export const es: Messages = {
       heading: 'Devoluciones',
       row: (date: string, seats: string | null, amount: string) =>
         seats ? `${date} · ${seats} · ${amount}` : `${date} · ${amount}`,
-      pending: 'devolviendo…',
+      pending: 'Devolución en curso',
       done: 'Devuelto',
       reasons: {
         customer_cancelled: 'Cancelada por ti',

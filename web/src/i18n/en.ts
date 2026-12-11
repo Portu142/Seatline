@@ -200,7 +200,7 @@ export const en = {
       heading: 'Refunds',
       row: (date: string, seats: string | null, amount: string) =>
         seats ? `${date} · ${seats} · ${amount}` : `${date} · ${amount}`,
-      pending: 'refunding…',
+      pending: 'Refund in progress',
       done: 'Refunded',
       reasons: {
         customer_cancelled: 'Cancelled by you',

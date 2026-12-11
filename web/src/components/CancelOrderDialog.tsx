@@ -41,15 +41,16 @@ function OpenCancelDialog({ order, onClose, onCancelled }: Omit<CancelOrderDialo
   const refund = tickets
     ? refundPreview({ amount: order.amount, refunded: refundedTotal(order.refunds), tickets }, selected)
     : order.amount
-  // An empty list means "every seat" to the API: with nothing ticked there is nothing to send.
-  const nothingChosen = tickets !== undefined && selected.size === 0
+  // The ticked seats that are still Valid: a refetch may have cancelled some while the dialog was open.
+  const chosen = valid.filter((ticket) => selected.has(ticket.id))
+  // An empty list means "every seat" to the API: with nothing chosen there is nothing to send.
+  const nothingChosen = tickets !== undefined && chosen.length === 0
 
   const cancel = useMutation({
-    mutationFn: () =>
-      purchaseApi.cancelOrder(
-        order.id,
-        tickets ? valid.filter((ticket) => selected.has(ticket.id)).map((ticket) => ticket.id) : undefined,
-      ),
+    mutationFn: async () => {
+      if (nothingChosen) throw new Error('No seat chosen')
+      return purchaseApi.cancelOrder(order.id, tickets ? chosen.map((ticket) => ticket.id) : undefined)
+    },
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.order(order.id), updated)
       void queryClient.invalidateQueries({ queryKey: queryKeys.tickets })

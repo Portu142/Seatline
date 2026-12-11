@@ -328,6 +328,27 @@ describe('choosing the seats to cancel', () => {
     expect(cancel).not.toHaveBeenCalled()
   })
 
+  test('a seat cancelled elsewhere while the dialog is open never leaves an empty selection', async () => {
+    const cancel = vi.spyOn(purchaseApi, 'cancelOrder').mockResolvedValue(partlyRefunded)
+    const client = renderOrder(partlyRefunded)
+    await click(button(t.order.cancel))
+    await click(box('G9'))
+    // The refetch arrives: G8, the only ticked seat, is already cancelled.
+    await act(async () => {
+      client.setQueryData(queryKeys.order('o1'), {
+        ...partlyRefunded,
+        tickets: partlyRefunded.tickets!.map((ticket) =>
+          ticket.id === 'tg8' ? { ...ticket, status: 'Cancelled' } : ticket,
+        ),
+      })
+    })
+    await act(async () => {
+      await vi.waitFor(() => expect(button(t.order.cancelDialog.confirm)?.disabled).toBe(true))
+    })
+    await click(button(t.order.cancelDialog.confirm))
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
   test('confirming sends the ticked seats', async () => {
     const cancel = vi.spyOn(purchaseApi, 'cancelOrder').mockResolvedValue(partlyRefunded)
     renderOrder(partlyRefunded)

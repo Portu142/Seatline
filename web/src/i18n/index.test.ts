@@ -74,7 +74,7 @@ test('the refunds list reads naturally in English', () => {
   expect(en.order.refunds.heading).toBe('Refunds')
   expect(en.order.refunds.row('2 Dec, 10:00', 'G8, G9', '€15.75')).toBe('2 Dec, 10:00 · G8, G9 · €15.75')
   expect(en.order.refunds.row('2 Dec, 10:00', null, '€15.75')).toBe('2 Dec, 10:00 · €15.75')
-  expect(en.order.refunds.pending).toBe('refunding…')
+  expect(en.order.refunds.pending).toBe('Refund in progress')
   expect(en.order.refunds.done).toBe('Refunded')
   expect(en.order.refunds.reasons).toEqual({
     customer_cancelled: 'Cancelled by you',
@@ -91,7 +91,7 @@ test('the refunds list reads naturally in Spanish', () => {
   expect(es.order.refunds.heading).toBe('Devoluciones')
   expect(es.order.refunds.row('2 dic, 10:00', 'G8, G9', '15,75 €')).toBe('2 dic, 10:00 · G8, G9 · 15,75 €')
   expect(es.order.refunds.row('2 dic, 10:00', null, '15,75 €')).toBe('2 dic, 10:00 · 15,75 €')
-  expect(es.order.refunds.pending).toBe('devolviendo…')
+  expect(es.order.refunds.pending).toBe('Devolución en curso')
   expect(es.order.refunds.done).toBe('Devuelto')
   expect(es.order.refunds.reasons).toEqual({
     customer_cancelled: 'Cancelada por ti',
