@@ -16,11 +16,16 @@ import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
 import { refundPreview } from '../../lib/refunds'
 import { formatEuro } from '../../lib/sales'
 
-const seatNames = (order: AdminOrder) =>
-  order.seats.map((seat) => t.screening.seatName(seat.row, seat.number)).join(', ')
-
 const seatOrder = (a: { row: string; number: number }, b: { row: string; number: number }) =>
   a.row.length - b.row.length || a.row.localeCompare(b.row) || a.number - b.number
+
+/** The seats a cancel could still take: the Valid ones (cancelled and used seats are not named on the button). */
+const validSeatNames = (order: AdminOrder) =>
+  order.tickets
+    .filter((ticket) => ticket.status === 'Valid')
+    .sort(seatOrder)
+    .map((ticket) => t.screening.seatName(ticket.row, ticket.number))
+    .join(', ')
 
 const cents = (amount: number) => Math.round(amount * 100)
 
@@ -264,7 +269,7 @@ export function OrdersPage() {
                     setCancelled(null)
                     setTargetId(order.id)
                   }}
-                  aria-label={t.adminOrders.cancelLabel(order.movieTitle, seatNames(order))}
+                  aria-label={t.adminOrders.cancelLabel(order.movieTitle, validSeatNames(order))}
                   className="rounded-md px-2 py-1 text-sm font-medium text-alert hover:text-ink"
                 >
                   {t.adminOrders.cancelAction}

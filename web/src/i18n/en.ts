@@ -468,7 +468,7 @@ export const en = {
     seatOption: (seat: string, price: string) => `${seat} · ${price}`,
     seatState: (seat: string, status: string) => `${seat} (${status})`,
     confirm: (email: string, amount: string, seats: string) =>
-      `Cancel ${email}'s purchase? They will be refunded ${amount} (${seats}).`,
+      `Cancel ${email}'s purchase? They will be refunded ${amount}${seats ? ` (${seats})` : ''}.`,
     warning: 'Seats go back on sale. This cannot be undone.',
     keep: 'Keep purchase',
     confirmAction: 'Cancel and refund',

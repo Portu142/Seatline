@@ -473,7 +473,7 @@ export const es: Messages = {
     seatOption: (seat: string, price: string) => `${seat} · ${price}`,
     seatState: (seat: string, status: string) => `${seat} (${status})`,
     confirm: (email: string, amount: string, seats: string) =>
-      `¿Anular la compra de ${email}? Se le devolverán ${amount} (${seats}).`,
+      `¿Anular la compra de ${email}? Se le devolverán ${amount}${seats ? ` (${seats})` : ''}.`,
     warning: 'Las butacas vuelven a ponerse a la venta. No se puede deshacer.',
     keep: 'Mantener compra',
     confirmAction: 'Anular y reembolsar',

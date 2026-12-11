@@ -227,7 +227,7 @@ describe('OrdersPage', () => {
     )
     kit.render(<OrdersPage />)
     await searchFor('ana@seatline.dev')
-    await click(button(kit.container, 'Cancel Dune, J14, J15'))
+    await click(button(kit.container, 'Cancel Dune, J15'))
     expect(boxes()).toHaveLength(1)
     expect(boxFor('J15').checked).toBe(true)
   })
@@ -270,7 +270,7 @@ describe('OrdersPage', () => {
     })
     kit.render(<OrdersPage />)
     await searchFor('ana@seatline.dev')
-    await click(button(kit.container, 'Cancel Dune, J14, J15'))
+    await click(button(kit.container, 'Cancel Dune, J15'))
     expect(seatsDialog().textContent).toContain(t.adminOrders.confirm('ana@seatline.dev', '€8.50', 'J15'))
     await click(confirmButton())
     expect(cancel).toHaveBeenCalledExactlyOnceWith('o1', ['t2'])
@@ -290,7 +290,7 @@ describe('OrdersPage', () => {
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(boxFor('J15'))
     await click(button(seatsDialog(), t.adminOrders.keep))
-    await click(button(kit.container, 'Cancel Heat, J14, J15'))
+    await click(button(kit.container, 'Cancel Heat, B2'))
     expect(boxes().map((box) => box.checked)).toEqual([true])
     await click(button(seatsDialog(), t.adminOrders.keep))
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
@@ -322,6 +322,31 @@ describe('OrdersPage', () => {
     expect(boxes()).toHaveLength(1)
     await click(confirmButton())
     expect(cancel).not.toHaveBeenCalled()
+  })
+
+  test('the Cancel button names only the Valid seats of a partly cancelled order', async () => {
+    const partly: AdminOrder = {
+      ...order,
+      tickets: [{ ...order.tickets[0], status: 'Cancelled' }, order.tickets[1]],
+      refundedAmount: 8.5,
+    }
+    vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(partly))
+    kit.render(<OrdersPage />)
+    await searchFor('ana@seatline.dev')
+    expect(button(kit.container, 'Cancel Dune, J15')).toBeDefined()
+    expect(kit.container.querySelector('button[aria-label="Cancel Dune, J14, J15"]')).toBeNull()
+  })
+
+  test('with no seat ticked the confirm line has no empty parentheses', async () => {
+    vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(order))
+    kit.render(<OrdersPage />)
+    await searchFor('ana@seatline.dev')
+    await click(button(kit.container, 'Cancel Dune, J14, J15'))
+    await click(boxFor('J14'))
+    await click(boxFor('J15'))
+    const text = seatsDialog().textContent ?? ''
+    expect(text).toContain("Cancel ana@seatline.dev's purchase? They will be refunded €0.00.")
+    expect(text).not.toContain('()')
   })
 
   test('the already_cancelled refusal says so and loads the real state again', async () => {

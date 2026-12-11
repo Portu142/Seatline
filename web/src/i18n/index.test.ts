@@ -43,6 +43,15 @@ test('the box office confirms a cancel in Spanish', () => {
   expect(es.adminOrders.cancelAction).toBe('Anular')
 })
 
+test('the box office confirm line drops the seats when none is ticked', () => {
+  expect(en.adminOrders.confirm('ana@seatline.dev', '€0.00', '')).toBe(
+    "Cancel ana@seatline.dev's purchase? They will be refunded €0.00.",
+  )
+  expect(es.adminOrders.confirm('ana@seatline.dev', '0,00 €', '')).toBe(
+    '¿Anular la compra de ana@seatline.dev? Se le devolverán 0,00 €.',
+  )
+})
+
 test('the order page explains a box office cancel', () => {
   expect(en.order.refundReasons.box_office_cancelled).toBe(
     'The box office cancelled this purchase. We refunded your money.',
