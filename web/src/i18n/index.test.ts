@@ -110,7 +110,7 @@ test('the box office chooses the seats to cancel, in both languages', () => {
   expect(en.adminOrders.seatsCancelled('€8.50')).toBe('Seats cancelled. €8.50 refunded.')
   expect(en.adminOrders.refusals.ticket_used).toBe('One of those seats has already been used at the door.')
   expect(en.adminOrders.refusals.already_cancelled).toBe('Some of those seats were already cancelled.')
-  expect(es.adminOrders.legend).toBe('Butacas que anulas')
+  expect(es.adminOrders.legend).toBe('Butacas que se anulan')
   expect(es.adminOrders.seatsCancelled('8,50 €')).toBe('Butacas anuladas. Se han devuelto 8,50 €.')
   expect(es.adminOrders.refusals.ticket_used).toBe('Una de esas butacas ya se ha usado en la puerta.')
   expect(es.adminOrders.refusals.already_cancelled).toBe('Alguna de esas butacas ya estaba anulada.')

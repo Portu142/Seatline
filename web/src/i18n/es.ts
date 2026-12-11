@@ -469,7 +469,7 @@ export const es: Messages = {
     cancelLabel: (movie: string, seats: string) => `Anular ${movie}, ${seats}`,
     status: { Paid: 'Pagada', Refunding: 'En devolución', Refunded: 'Devuelta' } as Record<string, string>,
     dialogTitle: '¿Anular esta compra?',
-    legend: 'Butacas que anulas',
+    legend: 'Butacas que se anulan',
     seatOption: (seat: string, price: string) => `${seat} · ${price}`,
     seatState: (seat: string, status: string) => `${seat} (${status})`,
     confirm: (email: string, amount: string, seats: string) =>

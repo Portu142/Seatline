@@ -91,7 +91,7 @@ test('in Spanish a used seat is named, the dialog lists the seats and a partial 
 
   await click(button(kit.container, 'Anular Dune, J14, J15'))
   const dialog = document.querySelector('dialog')!
-  expect(dialog.querySelector('legend')?.textContent).toBe('Butacas que anulas')
+  expect(dialog.querySelector('legend')?.textContent).toBe('Butacas que se anulan')
   const boxes = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
   expect(boxes).toHaveLength(2)
   await click(boxes[1])
