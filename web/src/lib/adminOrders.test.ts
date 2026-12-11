@@ -5,9 +5,11 @@ import { adminCancelRefusal, adminOrdersApi } from './adminOrders'
 afterEach(() => vi.unstubAllGlobals())
 
 function stubFetch(body: unknown) {
-  const fetchMock = vi.fn().mockResolvedValue(
-    new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }),
-  )
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValue(
+      new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    )
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
@@ -27,11 +29,21 @@ describe('adminOrdersApi', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe(`${API_URL}/api/admin/orders/o1/cancel`)
     expect(init.method).toBe('POST')
+    expect(init.body).toBeUndefined()
+  })
+
+  test('cancel with seats posts their ids', async () => {
+    const fetchMock = stubFetch({ id: 'o1' })
+    await adminOrdersApi.cancel('o1', ['t1'])
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe(`${API_URL}/api/admin/orders/o1/cancel`)
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe('{"ticketIds":["t1"]}')
   })
 })
 
 describe('adminCancelRefusal', () => {
-  test.each(['not_paid', 'confirming', 'ticket_used', 'screening_cancelled', 'screening_started'])(
+  test.each(['not_paid', 'confirming', 'ticket_used', 'screening_cancelled', 'screening_started', 'already_cancelled'])(
     'accepts %s',
     (reason) => {
       expect(adminCancelRefusal(new ApiError(409, 'Order cannot be cancelled.', { reason }))).toBe(reason)

@@ -469,6 +469,9 @@ export const es: Messages = {
     cancelLabel: (movie: string, seats: string) => `Anular ${movie}, ${seats}`,
     status: { Paid: 'Pagada', Refunding: 'En devolución', Refunded: 'Devuelta' } as Record<string, string>,
     dialogTitle: '¿Anular esta compra?',
+    legend: 'Butacas que anulas',
+    seatOption: (seat: string, price: string) => `${seat} · ${price}`,
+    seatState: (seat: string, status: string) => `${seat} (${status})`,
     confirm: (email: string, amount: string, seats: string) =>
       `¿Anular la compra de ${email}? Se le devolverán ${amount} (${seats}).`,
     warning: 'Las butacas vuelven a ponerse a la venta. No se puede deshacer.',
@@ -476,12 +479,14 @@ export const es: Messages = {
     confirmAction: 'Anular y reembolsar',
     working: 'Anulando…',
     cancelled: (amount: string) => `Compra anulada. Se han devuelto ${amount}.`,
+    seatsCancelled: (amount: string) => `Butacas anuladas. Se han devuelto ${amount}.`,
     refusals: {
       not_paid: 'Ya está anulada o devuelta.',
       confirming: 'El correo de confirmación aún se está enviando. Inténtalo de nuevo en un minuto.',
-      ticket_used: 'Ya se ha usado una entrada de esta compra.',
+      ticket_used: 'Una de esas butacas ya se ha usado en la puerta.',
       screening_cancelled: 'La sesión está cancelada, así que esta compra se devuelve automáticamente.',
       screening_started: 'La sesión ya ha empezado.',
+      already_cancelled: 'Alguna de esas butacas ya estaba anulada.',
     },
   },
   coupons: {

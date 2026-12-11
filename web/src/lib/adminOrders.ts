@@ -1,9 +1,19 @@
 import { ApiError, apiFetch } from './api'
 import type { OrderStatus, RefundReason } from './purchase'
+import type { TicketStatus } from './tickets'
 
 export interface AdminOrderSeat {
   row: string
   number: number
+}
+
+/** One seat of an order with its state and what was paid for it. */
+export interface AdminOrderTicket {
+  id: string
+  row: string
+  number: number
+  status: TicketStatus
+  paidPrice: number
 }
 
 export const ADMIN_CANCEL_REFUSALS = [
@@ -12,6 +22,7 @@ export const ADMIN_CANCEL_REFUSALS = [
   'ticket_used',
   'screening_cancelled',
   'screening_started',
+  'already_cancelled',
 ] as const
 
 export type AdminCancelRefusal = (typeof ADMIN_CANCEL_REFUSALS)[number]
@@ -24,7 +35,10 @@ export interface AdminOrder {
   startsAt: string
   auditorium: string
   seats: AdminOrderSeat[]
+  tickets: AdminOrderTicket[]
   total: number
+  /** Sum of every refund record of the order, Pending ones included: not necessarily money already returned. */
+  refundedAmount: number
   status: OrderStatus
   refundReason: RefundReason | null
   cancellable: boolean
@@ -49,7 +63,12 @@ export const adminOrderQueryKeys = {
 
 export const adminOrdersApi = {
   search: (email: string) => apiFetch<AdminOrderSearch>(`/api/admin/orders?email=${encodeURIComponent(email)}`),
-  cancel: (id: string) => apiFetch<AdminOrder>(`/api/admin/orders/${id}/cancel`, { method: 'POST' }),
+  /** Cancels the given seats (an empty list would mean every seat to the API: callers never send one) or, without ids, the whole purchase. */
+  cancel: (id: string, ticketIds?: string[]) =>
+    apiFetch<AdminOrder>(`/api/admin/orders/${id}/cancel`, {
+      method: 'POST',
+      ...(ticketIds && { body: JSON.stringify({ ticketIds }) }),
+    }),
 }
 
 /** Why the API refused the cancel (409 `reason`), or null for any other failure or an unknown code. */

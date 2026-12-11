@@ -9,21 +9,121 @@ import {
   adminOrdersApi,
   type AdminOrder,
   type AdminOrderSearch,
+  type AdminOrderTicket,
 } from '../../lib/adminOrders'
 import { formatShortDate, formatTime } from '../../lib/dates'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
+import { refundPreview } from '../../lib/refunds'
 import { formatEuro } from '../../lib/sales'
 
-const seatNames = (order: AdminOrder) => order.seats.map((seat) => t.screening.seatName(seat.row, seat.number)).join(', ')
+const seatNames = (order: AdminOrder) =>
+  order.seats.map((seat) => t.screening.seatName(seat.row, seat.number)).join(', ')
+
+const seatOrder = (a: { row: string; number: number }, b: { row: string; number: number }) =>
+  a.row.length - b.row.length || a.row.localeCompare(b.row) || a.number - b.number
+
+const cents = (amount: number) => Math.round(amount * 100)
+
+/** The order's seats with their state: a used one says so, a cancelled one is struck through. */
+function SeatLine({ tickets }: { tickets: AdminOrderTicket[] }) {
+  return tickets.map((ticket, index) => {
+    const seat = t.screening.seatName(ticket.row, ticket.number)
+    return (
+      <span key={ticket.id}>
+        {index > 0 && ', '}
+        {ticket.status === 'Valid' ? (
+          seat
+        ) : (
+          <span className={ticket.status === 'Cancelled' ? 'line-through' : undefined}>
+            {t.adminOrders.seatState(seat, t.tickets.status[ticket.status])}
+          </span>
+        )}
+      </span>
+    )
+  })
+}
+
+interface CancelSeatsProps {
+  order: AdminOrder
+  email: string
+  pending: boolean
+  onConfirm: (ticketIds: string[]) => void
+  onClose: () => void
+}
+
+/** The dialog's content: the order's Valid seats, all ticked, and what cancelling the ticked ones refunds. */
+function CancelSeats({ order, email, pending, onConfirm, onClose }: CancelSeatsProps) {
+  const valid = order.tickets.filter((ticket) => ticket.status === 'Valid').sort(seatOrder)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(valid.map((ticket) => ticket.id)))
+  // The ticked seats that are still Valid: a refetch may have cancelled some while the dialog was open.
+  const chosen = valid.filter((ticket) => selected.has(ticket.id))
+  const refund = refundPreview(
+    {
+      amount: order.total,
+      refunded: order.refundedAmount,
+      tickets: order.tickets.map((ticket) => ({ ...ticket, price: ticket.paidPrice })),
+    },
+    selected,
+  )
+  const toggle = (id: string) =>
+    setSelected((current) => {
+      const next = new Set(current)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+
+  return (
+    <>
+      <fieldset className="border-0 p-0" disabled={pending}>
+        <legend className="font-medium">{t.adminOrders.legend}</legend>
+        <ul className="mt-2 space-y-1">
+          {valid.map((ticket) => (
+            <li key={ticket.id}>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={selected.has(ticket.id)} onChange={() => toggle(ticket.id)} />
+                {t.adminOrders.seatOption(
+                  t.screening.seatName(ticket.row, ticket.number),
+                  formatEuro(ticket.paidPrice),
+                )}
+              </label>
+            </li>
+          ))}
+        </ul>
+      </fieldset>
+      <p className="mt-4 font-medium">
+        {t.adminOrders.confirm(
+          email,
+          formatEuro(refund),
+          chosen.map((ticket) => t.screening.seatName(ticket.row, ticket.number)).join(', '),
+        )}
+      </p>
+      <p className="mt-2 text-ink-soft">{t.adminOrders.warning}</p>
+      <div className="mt-6 flex justify-end gap-3">
+        <button type="button" onClick={onClose} disabled={pending} className="btn-secondary">
+          {t.adminOrders.keep}
+        </button>
+        <button
+          type="button"
+          onClick={() => onConfirm(chosen.map((ticket) => ticket.id))}
+          // An empty list means "every seat" to the API: with nothing chosen there is nothing to send.
+          disabled={pending || chosen.length === 0}
+          className="btn-primary"
+        >
+          {pending ? t.adminOrders.working : t.adminOrders.confirmAction}
+        </button>
+      </div>
+    </>
+  )
+}
 
 /** Box office lookup of a customer's purchases by email, with a full-refund cancel while the screening has not started. */
 export function OrdersPage() {
   const queryClient = useQueryClient()
   const [typed, setTyped] = useState('')
   const [email, setEmail] = useState<string | null>(null)
-  const [target, setTarget] = useState<AdminOrder | null>(null)
+  const [targetId, setTargetId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [cancelled, setCancelled] = useState<AdminOrder | null>(null)
+  const [cancelled, setCancelled] = useState<string | null>(null)
   const cancelledRef = useRef<HTMLParagraphElement>(null)
 
   const searchKey = adminOrderQueryKeys.search(email ?? '')
@@ -34,21 +134,34 @@ export function OrdersPage() {
   })
 
   const cancel = useMutation({
-    mutationFn: (order: AdminOrder) => adminOrdersApi.cancel(order.id),
-    onSuccess: (updated) => {
+    mutationFn: async ({ order, ticketIds }: { order: AdminOrder; ticketIds: string[] }) => {
+      if (ticketIds.length === 0) throw new Error('No seat chosen')
+      return adminOrdersApi.cancel(order.id, ticketIds)
+    },
+    onSuccess: (updated, { order }) => {
       // The row changes in place: no second request, and the button goes with its `cancellable`.
-      queryClient.setQueryData<AdminOrderSearch>(searchKey, (current) =>
-        current && { ...current, orders: current.orders.map((order) => (order.id === updated.id ? updated : order)) },
+      queryClient.setQueryData<AdminOrderSearch>(
+        searchKey,
+        (current) =>
+          current && { ...current, orders: current.orders.map((order) => (order.id === updated.id ? updated : order)) },
       )
-      setTarget(null)
-      setCancelled(updated)
+      setTargetId(null)
+      // What this cancel refunded; the order stays Paid while some of its seats are still valid.
+      const refunded = formatEuro((cents(updated.refundedAmount) - cents(order.refundedAmount)) / 100)
+      setCancelled(
+        updated.status === 'Paid' ? t.adminOrders.seatsCancelled(refunded) : t.adminOrders.cancelled(refunded),
+      )
     },
     onError: (failure) => {
       const refusal = adminCancelRefusal(failure)
       setActionError(
-        refusal ? t.adminOrders.refusals[refusal] : isClientError(failure) ? clientErrorMessage(failure) : humanError(failure),
+        refusal
+          ? t.adminOrders.refusals[refusal]
+          : isClientError(failure)
+            ? clientErrorMessage(failure)
+            : humanError(failure),
       )
-      setTarget(null)
+      setTargetId(null)
       setCancelled(null)
       // The order changed under the page: show its real state.
       void queryClient.invalidateQueries({ queryKey: searchKey })
@@ -71,6 +184,8 @@ export function OrdersPage() {
   }
 
   const orders = search.data?.orders ?? []
+  // The live order, so a refetch while the dialog is open shows its current seats.
+  const target = orders.find((order) => order.id === targetId) ?? null
 
   return (
     <section aria-labelledby="orders-heading">
@@ -105,7 +220,7 @@ export function OrdersPage() {
 
       {cancelled && (
         <p ref={cancelledRef} role="status" tabIndex={-1} className="mt-4 alert">
-          {t.adminOrders.cancelled(formatEuro(cancelled.total))}
+          {cancelled}
         </p>
       )}
 
@@ -119,7 +234,9 @@ export function OrdersPage() {
       )}
       {search.data && orders.length === 0 && <p className="mt-6 text-ink-soft">{t.adminOrders.empty}</p>}
       {search.data?.customer && orders.length > 0 && (
-        <p className="mt-6 text-ink-soft">{t.adminOrders.customer(search.data.customer.name, search.data.customer.email)}</p>
+        <p className="mt-6 text-ink-soft">
+          {t.adminOrders.customer(search.data.customer.name, search.data.customer.email)}
+        </p>
       )}
       {orders.length > 0 && (
         <ul className="mt-3 divide-y divide-rule border-y border-rule" aria-label={t.adminOrders.caption}>
@@ -128,10 +245,12 @@ export function OrdersPage() {
               <div className="min-w-0">
                 <p className="font-medium text-ink">{order.movieTitle}</p>
                 <p className="text-sm text-ink-soft">
-                  {formatShortDate(order.startsAt)} · {formatTime(order.startsAt)} · {t.screeningForm.hallName(order.auditorium)}
+                  {formatShortDate(order.startsAt)} · {formatTime(order.startsAt)} ·{' '}
+                  {t.screeningForm.hallName(order.auditorium)}
                 </p>
                 <p className="text-sm text-ink-soft">
-                  {seatNames(order)} · {formatEuro(order.total)} · {t.adminOrders.status[order.status] ?? order.status}
+                  <SeatLine tickets={order.tickets} /> · {formatEuro(order.total)} ·{' '}
+                  {t.adminOrders.status[order.status] ?? order.status}
                 </p>
                 {!order.cancellable && order.notCancellableReason && order.notCancellableReason !== 'not_paid' && (
                   <p className="text-sm text-ink-soft">{t.adminOrders.refusals[order.notCancellableReason]}</p>
@@ -143,7 +262,7 @@ export function OrdersPage() {
                   onClick={() => {
                     setActionError(null)
                     setCancelled(null)
-                    setTarget(order)
+                    setTargetId(order.id)
                   }}
                   aria-label={t.adminOrders.cancelLabel(order.movieTitle, seatNames(order))}
                   className="rounded-md px-2 py-1 text-sm font-medium text-alert hover:text-ink"
@@ -158,25 +277,19 @@ export function OrdersPage() {
 
       <Dialog
         open={target !== null}
-        onClose={() => setTarget(null)}
+        onClose={() => setTargetId(null)}
         title={t.adminOrders.dialogTitle}
         locked={cancel.isPending}
       >
         {target && (
-          <>
-            <p className="font-medium">
-              {t.adminOrders.confirm(search.data?.customer?.email ?? email ?? '', formatEuro(target.total), seatNames(target))}
-            </p>
-            <p className="mt-2 text-ink-soft">{t.adminOrders.warning}</p>
-            <div className="mt-6 flex justify-end gap-3">
-              <button type="button" onClick={() => setTarget(null)} disabled={cancel.isPending} className="btn-secondary">
-                {t.adminOrders.keep}
-              </button>
-              <button type="button" onClick={() => cancel.mutate(target)} disabled={cancel.isPending} className="btn-primary">
-                {cancel.isPending ? t.adminOrders.working : t.adminOrders.confirmAction}
-              </button>
-            </div>
-          </>
+          <CancelSeats
+            key={target.id}
+            order={target}
+            email={search.data?.customer?.email ?? email ?? ''}
+            pending={cancel.isPending}
+            onConfirm={(ticketIds) => cancel.mutate({ order: target, ticketIds })}
+            onClose={() => setTargetId(null)}
+          />
         )}
       </Dialog>
     </section>

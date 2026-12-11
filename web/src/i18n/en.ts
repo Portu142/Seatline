@@ -464,6 +464,9 @@ export const en = {
     cancelLabel: (movie: string, seats: string) => `Cancel ${movie}, ${seats}`,
     status: { Paid: 'Paid', Refunding: 'Refunding', Refunded: 'Refunded' } as Record<string, string>,
     dialogTitle: 'Cancel this purchase?',
+    legend: 'Seats to cancel',
+    seatOption: (seat: string, price: string) => `${seat} · ${price}`,
+    seatState: (seat: string, status: string) => `${seat} (${status})`,
     confirm: (email: string, amount: string, seats: string) =>
       `Cancel ${email}'s purchase? They will be refunded ${amount} (${seats}).`,
     warning: 'Seats go back on sale. This cannot be undone.',
@@ -471,12 +474,14 @@ export const en = {
     confirmAction: 'Cancel and refund',
     working: 'Cancelling…',
     cancelled: (amount: string) => `Purchase cancelled. ${amount} refunded.`,
+    seatsCancelled: (amount: string) => `Seats cancelled. ${amount} refunded.`,
     refusals: {
       not_paid: 'Already cancelled or refunded.',
       confirming: 'The confirmation email is still going out. Try again in a minute.',
-      ticket_used: 'A ticket from this purchase has already been used.',
+      ticket_used: 'One of those seats has already been used at the door.',
       screening_cancelled: 'The screening was cancelled, so this purchase is refunded automatically.',
       screening_started: 'The screening has already started.',
+      already_cancelled: 'Some of those seats were already cancelled.',
     },
   },
   coupons: {
