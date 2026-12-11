@@ -550,7 +550,7 @@ public sealed class PaymentEventHandler(
     {
         var order = await db.Orders.AsNoTracking()
             .Where(o => o.Id == orderId)
-            .Select(o => new { o.Status, o.ProviderPaymentId })
+            .Select(o => new { o.Status, o.ProviderPaymentId, o.Amount })
             .FirstOrDefaultAsync(ct);
         if (order is null)
         {
@@ -570,7 +570,7 @@ public sealed class PaymentEventHandler(
 
         try
         {
-            await gateway.RefundAsync(order.ProviderPaymentId, RefundKey(orderId), ct);
+            await gateway.RefundAsync(order.ProviderPaymentId, order.Amount, RefundKey(orderId), ct);
         }
         catch (TransientPaymentException e)
         {

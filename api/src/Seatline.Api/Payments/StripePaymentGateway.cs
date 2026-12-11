@@ -59,12 +59,28 @@ public sealed class StripePaymentGateway(
         }
     }
 
-    public async Task RefundAsync(string paymentId, string idempotencyKey, CancellationToken ct)
+    public async Task RefundAsync(string paymentId, decimal amount, string idempotencyKey, CancellationToken ct)
     {
+        var refundId = RefundMetadataId(idempotencyKey);
+        var service = new RefundService(client);
         try
         {
-            await new RefundService(client).CreateAsync(
-                new RefundCreateOptions { PaymentIntent = paymentId },
+            // Stripe forgets idempotency keys after 24 h, so a late retry would create a second refund. The refund's
+            // metadata outlives the key: look for it before creating one.
+            await foreach (var existing in service.ListAutoPagingAsync(
+                new RefundListOptions { PaymentIntent = paymentId, Limit = 100 }, cancellationToken: ct))
+            {
+                if (IsRefundOf(existing, refundId))
+                {
+                    logger.LogInformation(
+                        "Payment {PaymentId} already has refund {StripeRefundId} for {RefundId}.",
+                        paymentId, existing.Id, refundId);
+                    return;
+                }
+            }
+
+            await service.CreateAsync(
+                BuildRefundOptions(paymentId, amount, refundId),
                 new RequestOptions { IdempotencyKey = idempotencyKey },
                 ct);
         }
@@ -79,6 +95,32 @@ public sealed class StripePaymentGateway(
                 $"Another request with idempotency key {idempotencyKey} is in progress; retry later.", e);
         }
     }
+
+    /// <summary>The metadata key that ties a Stripe refund to its <see cref="Refund"/> record.</summary>
+    public const string RefundMetadataKey = "seatline_refund_id";
+
+    /// <summary>The refund to create: the amount in cents and, when known, the record id as metadata (A1).</summary>
+    public static RefundCreateOptions BuildRefundOptions(string paymentId, decimal amount) =>
+        new() { PaymentIntent = paymentId, Amount = ToCents(amount) };
+
+    /// <inheritdoc cref="BuildRefundOptions(string, decimal)"/>
+    public static RefundCreateOptions BuildRefundOptions(string paymentId, decimal amount, string refundId)
+    {
+        var options = BuildRefundOptions(paymentId, amount);
+        options.Metadata = new Dictionary<string, string> { [RefundMetadataKey] = refundId };
+        return options;
+    }
+
+    /// <summary>The record id inside a key built by <see cref="Refund.KeyFor"/> (or the order id of a backfilled one).</summary>
+    public static string RefundMetadataId(string idempotencyKey) =>
+        idempotencyKey.StartsWith("refund-", StringComparison.Ordinal) ? idempotencyKey["refund-".Length..] : idempotencyKey;
+
+    /// <summary>A refund of this record that went through or is on its way (a failed or cancelled one may be retried).</summary>
+    public static bool IsRefundOf(Stripe.Refund refund, string refundId) =>
+        refund.Metadata is { } metadata
+        && metadata.TryGetValue(RefundMetadataKey, out var value)
+        && value == refundId
+        && refund.Status is not ("failed" or "canceled");
 
     /// <summary>The Checkout Session of an order (Global Constraints "Stripe Checkout session").</summary>
     public static SessionCreateOptions BuildSessionOptions(Order order, string description, string baseUrl)

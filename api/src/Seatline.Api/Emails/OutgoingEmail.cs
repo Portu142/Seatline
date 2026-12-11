@@ -32,7 +32,7 @@ public enum OutgoingEmailKind
 
 /// <summary>
 /// The transactional outbox row of an order's email: the confirmation, written in the same transaction that sets the
-/// order Paid, or the cancellation notice. One per order and <see cref="Kind"/>. The HTML holds one
+/// order Paid, or the cancellation notice. One per order, <see cref="Kind"/> and <see cref="RefundId"/>. The HTML holds one
 /// <see cref="TicketEmailRenderer.QrPlaceholder"/> per ticket where its QR image goes; the sender and the viewer
 /// replace it.
 /// </summary>
@@ -43,6 +43,9 @@ public sealed class OutgoingEmail
     public Guid OrderId { get; set; }
 
     public OutgoingEmailKind Kind { get; set; } = OutgoingEmailKind.Confirmation;
+
+    /// <summary>The refund a <see cref="OutgoingEmailKind.Cancellation"/> row reports; null for a confirmation.</summary>
+    public Guid? RefundId { get; set; }
 
     public string To { get; set; } = "";
 

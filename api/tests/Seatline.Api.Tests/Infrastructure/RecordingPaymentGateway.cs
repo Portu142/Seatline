@@ -19,7 +19,7 @@ public sealed class RecordingPaymentGateway : IPaymentGateway
 
     public sealed record CreatedPage(Guid OrderId, Guid ScreeningId, decimal Amount, string Description);
 
-    public sealed record RecordedRefund(string PaymentId, string IdempotencyKey);
+    public sealed record RecordedRefund(string PaymentId, decimal Amount, string IdempotencyKey);
 
     public string Provider => PaymentProviders.Simulated;
 
@@ -55,9 +55,9 @@ public sealed class RecordingPaymentGateway : IPaymentGateway
         return Task.FromResult(ExpireReturnsAlreadyCompleted ? ExpireOutcome.AlreadyCompleted : ExpireOutcome.Expired);
     }
 
-    public Task RefundAsync(string paymentId, string idempotencyKey, CancellationToken ct)
+    public Task RefundAsync(string paymentId, decimal amount, string idempotencyKey, CancellationToken ct)
     {
-        _refunds.Enqueue(new RecordedRefund(paymentId, idempotencyKey));
+        _refunds.Enqueue(new RecordedRefund(paymentId, amount, idempotencyKey));
         if (Interlocked.Exchange(ref _failNextRefund, 0) == 1)
         {
             throw new InvalidOperationException("Refund failed (test double).");

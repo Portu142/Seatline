@@ -19,5 +19,6 @@ public interface IPaymentGateway
 
     Task<ExpireOutcome> ExpireAsync(string sessionId, CancellationToken ct);
 
-    Task RefundAsync(string paymentId, string idempotencyKey, CancellationToken ct);
+    /// <summary>Refunds <paramref name="amount"/> (euros) of the payment; repeating the same key must not refund twice.</summary>
+    Task RefundAsync(string paymentId, decimal amount, string idempotencyKey, CancellationToken ct);
 }

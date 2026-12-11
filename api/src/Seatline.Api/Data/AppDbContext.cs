@@ -37,6 +37,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<OutgoingEmail> OutgoingEmails => Set<OutgoingEmail>();
 
+    public DbSet<Refund> Refunds => Set<Refund>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -65,6 +67,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         ConfigureReservations(builder);
         ConfigurePricing(builder);
         ConfigureOrders(builder);
+        ConfigureRefunds(builder);
         ConfigureTickets(builder);
         ConfigureOutbox(builder);
     }
@@ -91,6 +94,28 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         });
     }
 
+    private static void ConfigureRefunds(ModelBuilder builder)
+    {
+        builder.Entity<Refund>(refund =>
+        {
+            refund.ToTable("Refunds");
+            refund.HasKey(r => r.Id);
+            refund.Property(r => r.Amount).HasColumnType("numeric(8,2)");
+            refund.Property(r => r.Reason).HasMaxLength(32).IsRequired();
+            refund.Property(r => r.Status).HasConversion<string>().HasMaxLength(16);
+            refund.Property(r => r.IdempotencyKey).HasMaxLength(64).IsRequired();
+            refund.HasIndex(r => r.IdempotencyKey).IsUnique();
+            refund.HasIndex(r => r.OrderId);
+
+            // The sweeper's query: records still waiting for the gateway.
+            refund.HasIndex(r => r.Status).HasFilter($"\"Status\" = '{nameof(RefundStatus.Pending)}'");
+            refund.HasOne<Order>()
+                .WithMany()
+                .HasForeignKey(r => r.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
     private static void ConfigureTickets(ModelBuilder builder)
     {
         builder.Entity<Ticket>(ticket =>
@@ -111,10 +136,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
                 .IsUnique()
                 .HasFilter($"\"Status\" <> '{nameof(TicketStatus.Cancelled)}'");
             ticket.HasIndex(t => t.OrderId);
+            ticket.HasIndex(t => t.RefundId);
             ticket.HasOne<Order>()
                 .WithMany()
                 .HasForeignKey(t => t.OrderId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            // NoAction is checked at the end of the statement, so deleting an order (which cascades to both its
+            // tickets and its refunds) still works.
+            ticket.HasOne<Refund>()
+                .WithMany()
+                .HasForeignKey(t => t.RefundId)
+                .OnDelete(DeleteBehavior.NoAction);
         });
     }
 
@@ -132,8 +165,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
                 .HasDefaultValue(OutgoingEmailKind.Confirmation);
             email.Property(e => e.LastError).HasMaxLength(2000);
 
-            // One email of each kind per order.
-            email.HasIndex(e => new { e.OrderId, e.Kind }).IsUnique();
+            // One email of each kind per order and refund; NULLS NOT DISTINCT keeps it to one confirmation (no refund).
+            email.HasIndex(e => new { e.OrderId, e.Kind, e.RefundId }).IsUnique().AreNullsDistinct(false);
+            email.HasIndex(e => e.RefundId);
 
             // The sender's claim query: due Pending rows.
             email.HasIndex(e => e.NextAttemptAt).HasFilter("\"Status\" = 'Pending'");
@@ -141,6 +175,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
                 .WithMany()
                 .HasForeignKey(e => e.OrderId)
                 .OnDelete(DeleteBehavior.Cascade);
+            email.HasOne<Refund>()
+                .WithMany()
+                .HasForeignKey(e => e.RefundId)
+                .OnDelete(DeleteBehavior.NoAction);
         });
     }
 
