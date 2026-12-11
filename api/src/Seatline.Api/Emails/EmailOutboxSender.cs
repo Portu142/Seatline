@@ -128,20 +128,21 @@ public sealed partial class EmailOutboxSender(
         return services.GetRequiredService<TicketEmailMessageBuilder>().Build(email, doc, TicketPdf.Render(doc));
     }
 
-    /// <summary>A cancellation notice carries no QR images and no PDF; it is rendered from the order's refund reason when it has no body yet.</summary>
+    /// <summary>A cancellation notice carries no QR images and no PDF; it is rendered from its refund record when it has no body yet.</summary>
     private static async Task<MimeMessage> BuildCancellationAsync(
         IServiceProvider services, OutgoingEmail email, Action<RenderedEmail> onRendered, CancellationToken ct)
     {
         if (email.Subject is null || email.HtmlBody is null || email.TextBody is null)
         {
-            var doc = await services.GetRequiredService<TicketDocuments>().LoadAsync(email.OrderId, ct)
+            var refundId = email.RefundId
+                ?? throw new InvalidOperationException($"Cancellation email {email.Id} has no refund record.");
+            var refund = await services.GetRequiredService<AppDbContext>().Refunds.AsNoTracking()
+                .FirstOrDefaultAsync(r => r.Id == refundId, ct)
+                ?? throw new InvalidOperationException($"Refund {refundId} does not exist.");
+            var doc = await services.GetRequiredService<TicketDocuments>().LoadRefundAsync(refundId, ct)
                 ?? throw new InvalidOperationException($"Order {email.OrderId} does not exist.");
-            var refundReason = await services.GetRequiredService<AppDbContext>().Orders.AsNoTracking()
-                .Where(o => o.Id == email.OrderId)
-                .Select(o => o.RefundReason)
-                .FirstOrDefaultAsync(ct)
-                ?? throw new InvalidOperationException($"Order {email.OrderId} has no refund reason.");
-            var rendered = services.GetRequiredService<ICancellationEmailRenderer>().Render(doc, refundReason);
+            var notice = new CancellationNotice(refund.Reason, refund.Amount, SeatsRemain: !refund.ClosesOrder);
+            var rendered = services.GetRequiredService<ICancellationEmailRenderer>().Render(doc, notice);
             Apply(email, rendered);
             onRendered(rendered);
         }

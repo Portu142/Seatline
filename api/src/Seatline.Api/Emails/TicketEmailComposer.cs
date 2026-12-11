@@ -47,16 +47,18 @@ public sealed partial class TicketEmailComposer(
 
     /// <summary>
     /// The outbox row of an order's cancellation notice; same Pending / NotSent rule and render-failure handling as
-    /// <see cref="Compose"/>. <paramref name="refundReason"/> is the order's <see cref="Payments.RefundReasons"/> value.
+    /// <see cref="Compose"/>. <paramref name="doc"/> holds only the seats of the refund record
+    /// <paramref name="refundId"/>, which the row is linked to.
     /// </summary>
     public OutgoingEmail ComposeCancellation(
-        TicketDocument doc, string refundReason, bool sendingEnabled, DateTimeOffset now)
+        TicketDocument doc, Guid refundId, CancellationNotice notice, bool sendingEnabled, DateTimeOffset now)
     {
         var email = new OutgoingEmail
         {
             Id = Guid.CreateVersion7(now),
             OrderId = doc.OrderId,
             Kind = OutgoingEmailKind.Cancellation,
+            RefundId = refundId,
             To = doc.CustomerEmail,
             Language = doc.Language,
             Status = sendingEnabled ? OutgoingEmailStatus.Pending : OutgoingEmailStatus.NotSent,
@@ -67,7 +69,7 @@ public sealed partial class TicketEmailComposer(
 
         try
         {
-            var rendered = cancellationRenderer.Render(doc, refundReason);
+            var rendered = cancellationRenderer.Render(doc, notice);
             email.Subject = rendered.Subject;
             email.HtmlBody = rendered.HtmlBody;
             email.TextBody = rendered.TextBody;

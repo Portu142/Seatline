@@ -415,12 +415,16 @@ public sealed class PaymentEventHandler(
                 .ConfirmationInFlight(orderId)
                 .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn), ct);
 
-            // Queued with the cancel, its reason saved alongside (the sender re-renders a body-less row from it).
+            // Queued with the cancel, linked to its refund record (the sender re-renders a body-less row from it).
             // Loaded under the lock, after the ticket update; rendering never throws.
-            var document = await documents.LoadAsync(orderId, ct)
+            var document = await documents.LoadRefundAsync(refund.Id, ct)
                 ?? throw new InvalidOperationException($"Order {orderId} has no ticket document.");
-            var email = emailComposer.ComposeCancellation(document, reason, emailOptions.Value.Enabled, now);
-            email.RefundId = refund.Id;
+            var email = emailComposer.ComposeCancellation(
+                document,
+                refund.Id,
+                new CancellationNotice(reason, refund.Amount, SeatsRemain: !refund.ClosesOrder),
+                emailOptions.Value.Enabled,
+                now);
             db.OutgoingEmails.Add(email);
         }
 

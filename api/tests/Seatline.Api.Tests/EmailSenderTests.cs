@@ -238,7 +238,7 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
 
     /// <summary>Writes a Cancellation outbox row for the order, due at <paramref name="due"/>.</summary>
     private Task AddCancellationRowAsync(
-        Guid orderId, OutgoingEmailStatus status, DateTimeOffset due, bool withBody = true) =>
+        Guid orderId, OutgoingEmailStatus status, DateTimeOffset due, bool withBody = true, Guid? refundId = null) =>
         factory.WithDbAsync(async db =>
         {
             db.OutgoingEmails.Add(new OutgoingEmail
@@ -246,6 +246,7 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
                 Id = Guid.NewGuid(),
                 OrderId = orderId,
                 Kind = OutgoingEmailKind.Cancellation,
+                RefundId = refundId,
                 To = "customer@example.com",
                 Subject = withBody ? "Cancelled" : null,
                 HtmlBody = withBody ? "<p>Cancelled</p>" : null,
@@ -321,9 +322,9 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
         using var host = sender.Host;
         var orderId = await PayAsync(host, "C1");
         Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
-        await factory.WithDbAsync(db => db.Orders.Where(o => o.Id == orderId)
-            .ExecuteUpdateAsync(set => set.SetProperty(o => o.RefundReason, RefundReasons.ScreeningCancelled), Ct));
-        await AddCancellationRowAsync(orderId, OutgoingEmailStatus.Pending, sender.Clock.GetUtcNow(), withBody: false);
+        var refundId = await AddRefundAsync(orderId, RefundReasons.ScreeningCancelled, closesOrder: true, "C1");
+        await AddCancellationRowAsync(
+            orderId, OutgoingEmailStatus.Pending, sender.Clock.GetUtcNow(), withBody: false, refundId);
 
         Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
 
@@ -335,6 +336,77 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
         var row = await CancellationRowAsync(orderId);
         Assert.Equal(OutgoingEmailStatus.Sent, row.Status);
         Assert.Equal(message.Subject, row.Subject);
+    }
+
+    /// <summary>A Pending refund record for the given seats (labels like "B1"): its tickets are cancelled and linked to it.</summary>
+    private Task<Guid> AddRefundAsync(Guid orderId, string reason, bool closesOrder, params string[] labels) =>
+        factory.WithDbAsync(async db =>
+        {
+            var tickets = (await db.Tickets.Where(t => t.OrderId == orderId).ToListAsync(Ct))
+                .Where(t => labels.Contains($"{t.Row}{t.Number}"))
+                .ToList();
+            var refund = new Refund
+            {
+                Id = Guid.CreateVersion7(),
+                OrderId = orderId,
+                Amount = tickets.Sum(t => t.PaidPrice),
+                Reason = reason,
+                Status = RefundStatus.Pending,
+                ClosesOrder = closesOrder,
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            refund.IdempotencyKey = Refund.KeyFor(refund.Id);
+            db.Refunds.Add(refund);
+            foreach (var ticket in tickets)
+            {
+                ticket.Status = TicketStatus.Cancelled;
+                ticket.RefundId = refund.Id;
+            }
+
+            await db.SaveChangesAsync(Ct);
+            return refund.Id;
+        });
+
+    [Fact]
+    public async Task Body_less_cancellation_is_rendered_from_its_refund_record()
+    {
+        var sender = NewSender();
+        using var host = sender.Host;
+        var orderId = await PayAsync(host, "D1", "D2");
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+        var refundId = await AddRefundAsync(orderId, RefundReasons.CustomerCancelled, closesOrder: false, "D1");
+        var amount = (await TicketsAsync(orderId)).Single(t => t.RefundId == refundId).PaidPrice;
+        await AddCancellationRowAsync(
+            orderId, OutgoingEmailStatus.Pending, sender.Clock.GetUtcNow(), withBody: false, refundId);
+
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+
+        var message = sender.Smtp.Sent.Last();
+        Assert.Contains("seat 1 ·", message.TextBody);
+        Assert.DoesNotContain("seat 2 ·", message.TextBody);
+        Assert.Contains("Refunded: €" + amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), message.TextBody);
+        Assert.Contains("Your other seats are still valid.", message.TextBody);
+        Assert.Contains("You cancelled these seats.", message.TextBody);
+        Assert.Equal(OutgoingEmailStatus.Sent, (await CancellationRowAsync(orderId)).Status);
+    }
+
+    [Fact]
+    public async Task Body_less_cancellation_without_a_refund_record_is_a_failed_attempt()
+    {
+        var sender = NewSender();
+        using var host = sender.Host;
+        var orderId = await PayAsync(host, "D3");
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+        var sentBefore = sender.Smtp.Sent.Count;
+        await AddCancellationRowAsync(orderId, OutgoingEmailStatus.Pending, sender.Clock.GetUtcNow(), withBody: false);
+
+        await sender.Worker.SendDueAsync(Ct);
+
+        Assert.Equal(sentBefore, sender.Smtp.Sent.Count);
+        var row = await CancellationRowAsync(orderId);
+        Assert.Equal(1, row.Attempts);
+        Assert.NotEqual(OutgoingEmailStatus.Sent, row.Status);
+        Assert.Contains("no refund record", row.LastError);
     }
 
     [Fact]

@@ -285,9 +285,13 @@ public static class DemoSalesSeeder
         }
 
         var cancellation = await documents.ForIssuedAsync(order, tickets, ct);
+        var refundId = tickets[0].RefundId!.Value; // the record SalePlan.Add made for the cancelled order
         var email = composer.ComposeCancellation(
-            cancellation, RefundReasons.CustomerCancelled, sendingEnabled: false, order.ClosedAt!.Value);
-        email.RefundId = tickets[0].RefundId; // the record SalePlan.Add made for the cancelled order
+            cancellation,
+            refundId,
+            new CancellationNotice(RefundReasons.CustomerCancelled, order.Amount, SeatsRemain: false),
+            sendingEnabled: false,
+            order.ClosedAt!.Value);
         db.OutgoingEmails.Add(email);
     }
 
