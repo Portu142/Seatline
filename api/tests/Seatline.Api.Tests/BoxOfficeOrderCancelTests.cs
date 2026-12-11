@@ -121,6 +121,14 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
         return await handler.CancelByBoxOfficeAsync(orderId, Ct);
     }
 
+    private static async Task<string?> BoxOfficeCancelAsync(
+        WebApplicationFactory<Program> host, Guid orderId, Guid[] ticketIds)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+            .CancelByBoxOfficeAsync(orderId, ticketIds, Ct);
+    }
+
     private static async Task<string?> CustomerCancelAsync(WebApplicationFactory<Program> host, Purchase purchase)
     {
         await using var scope = host.Services.CreateAsyncScope();
@@ -241,7 +249,12 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
         var tickets = await TicketsAsync(purchase.OrderId);
         Assert.Equal("Valid", (await ScanAsync(host, screening.Id, tickets[0].Id, validator.User.Id)).Result);
 
-        Assert.Equal(CancelRefusals.TicketUsed, await BoxOfficeCancelAsync(host.App, purchase.OrderId));
+        // The used ticket chosen (alone or with a valid one): refused, nothing changes.
+        Assert.Equal(
+            CancelRefusals.TicketUsed, await BoxOfficeCancelAsync(host.App, purchase.OrderId, [tickets[0].Id]));
+        Assert.Equal(
+            CancelRefusals.TicketUsed,
+            await BoxOfficeCancelAsync(host.App, purchase.OrderId, [tickets[1].Id, tickets[0].Id]));
 
         var order = await OrderAsync(purchase.OrderId);
         Assert.Equal(OrderStatus.Paid, order.Status);

@@ -110,6 +110,13 @@ public sealed class OrderCancellationTests(SeatlineApiFactory factory)
     private static Task<string?> CustomerCancelAsync(Host host, Purchase purchase) =>
         CustomerCancelAsync(host.App, purchase);
 
+    private static async Task<string?> CustomerCancelAsync(Host host, Purchase purchase, Guid[] ticketIds)
+    {
+        await using var scope = host.App.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+            .CancelByCustomerAsync(purchase.OrderId, purchase.UserId, ticketIds, Ct);
+    }
+
     private static async Task<bool> ScreeningCancelAsync(WebApplicationFactory<Program> host, Guid orderId)
     {
         await using var scope = host.Services.CreateAsyncScope();
@@ -280,15 +287,23 @@ public sealed class OrderCancellationTests(SeatlineApiFactory factory)
         var validator = await factory.LoginAsync("validator@seatline.dev");
         var tickets = await TicketsAsync(used.OrderId);
         Assert.Equal("Valid", (await ScanAsync(host, screening.Id, tickets[0].Id, validator.User.Id)).Result);
-        Assert.Equal(CancelRefusals.TicketUsed, await CustomerCancelAsync(host, used));
+
+        // A used ticket no longer blocks the cancel: the valid one is cancelled, the used one stays, the order Paid.
+        Assert.Null(await CustomerCancelAsync(host, used));
         var usedOrder = await OrderAsync(used.OrderId);
         Assert.Equal(OrderStatus.Paid, usedOrder.Status);
         Assert.Null(usedOrder.RefundReason);
         var after = await TicketsAsync(used.OrderId);
         Assert.Equal(TicketStatus.Used, after[0].Status);
-        Assert.Equal(TicketStatus.Valid, after[1].Status); // the rolled-back cancel left the other ticket live
-        Assert.Equal(2, (await RowsAsync(screening.Id)).Count(r => r.SeatId == S("D5") || r.SeatId == S("D6")));
-        Assert.DoesNotContain(await EmailsAsync(used.OrderId), e => e.Kind == OutgoingEmailKind.Cancellation);
+        Assert.Equal(TicketStatus.Cancelled, after[1].Status);
+        var rows = await RowsAsync(screening.Id);
+        Assert.Contains(rows, r => r.SeatId == S("D5") && r.Status == ReservationStatus.Sold);
+        Assert.DoesNotContain(rows, r => r.SeatId == S("D6"));
+        Assert.Single(await EmailsAsync(used.OrderId), e => e.Kind == OutgoingEmailKind.Cancellation);
+        Assert.Equal(CancelRefusals.TicketUsed, await CustomerCancelAsync(host, used, [tickets[0].Id]));
+        Assert.Equal(CancelRefusals.TicketUsed, await CustomerCancelAsync(host, used)); // nothing Valid is left
+        Assert.Single(await factory.RefundsOfAsync(used.OrderId));
+        Assert.Equal(1, RefundsOf(host, used.OrderId));
 
         // Last, on its own screening: a cancelled screening is the box office's refund. Restored afterwards: a Paid
         // order left on a Cancelled screening in the shared database would be refunded by the next sweep anywhere.
@@ -305,7 +320,7 @@ public sealed class OrderCancellationTests(SeatlineApiFactory factory)
             await RestoreScreeningAsync(cancelledScreening.Id);
         }
 
-        Assert.Empty(host.Gateway.Refunds);
+        Assert.DoesNotContain(host.Gateway.Refunds, r => r.PaymentId != $"pi_{used.OrderId:N}");
         Assert.Equal(OrderStatus.Paid, (await OrderAsync(mine.OrderId)).Status);
     }
 

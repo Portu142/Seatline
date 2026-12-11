@@ -174,6 +174,7 @@ public sealed class StripePaymentGateway(
     /// <summary>409: a concurrent request with the same idempotency key (or a lock timeout) — worth retrying later.</summary>
     public static bool IsConcurrentRequest(StripeException e) => e.HttpStatusCode == HttpStatusCode.Conflict;
 
+    // Backfilled records are always full-amount, which is why treating charge_already_refunded as success is safe.
     /// <summary>The key was already used with different parameters (HTTP 400, type <c>idempotency_error</c>).</summary>
     public static bool IsIdempotencyError(StripeException e) => e.StripeError?.Type == "idempotency_error";
 }

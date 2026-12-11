@@ -156,6 +156,32 @@ public sealed class SalesTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task A_partial_cancel_lowers_sales_by_the_cancelled_seats()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAtAsync(new DateTimeOffset(2046, 10, 10, 10, 0, 0, TimeSpan.Zero));
+        var orderId = await BuyAsync(host, screening.Id, "B1", "B2");
+        await factory.WithDbAsync(db => db.OutgoingEmails
+            .Where(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Sent), Ct));
+        var before = await SalesAsync("2046-10-10");
+        var cancelled = await factory.WithDbAsync(db => db.Tickets.AsNoTracking()
+            .Where(t => t.OrderId == orderId).OrderByDescending(t => t.Number).FirstAsync(Ct));
+
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            Assert.Null(await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
+                .CancelByBoxOfficeAsync(orderId, [cancelled.Id], Ct));
+        }
+
+        var day = await SalesAsync("2046-10-10");
+        Assert.Equal(before.TicketsSold - 1, day.TicketsSold);
+        Assert.Equal(before.Revenue - cancelled.PaidPrice, day.Revenue);
+        var row = Assert.Single(day.Screenings);
+        Assert.Equal(1, row.TicketsSold);
+    }
+
+    [Fact]
     public async Task Used_tickets_count_cancelled_do_not()
     {
         using var host = NewHost();

@@ -18,8 +18,14 @@ public static class CancelRefusals
     /// <summary>The cancellation window before the screening's start has closed.</summary>
     public const string TooLate = "too_late";
 
-    /// <summary>A ticket of the order was already used at the door.</summary>
+    /// <summary>A selected ticket was already used at the door, or no Valid ticket is left to cancel.</summary>
     public const string TicketUsed = "ticket_used";
+
+    /// <summary>A selected ticket was already cancelled by an earlier cancel.</summary>
+    public const string AlreadyCancelled = "already_cancelled";
+
+    /// <summary>A selected ticket is not one of the order's (internal: answered as 400).</summary>
+    public const string UnknownTicket = "unknown_ticket";
 
     /// <summary>The screening was cancelled: the box office refund handles the order.</summary>
     public const string ScreeningCancelled = "screening_cancelled";

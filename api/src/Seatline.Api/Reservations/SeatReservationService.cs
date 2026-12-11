@@ -501,16 +501,19 @@ public sealed class SeatReservationService(
     }
 
     /// <summary>
-    /// Puts the seats sold to a hold back on sale (its order was cancelled: "no email, no charge"). Deletes the hold's
-    /// <c>Sold</c> rows, only while the screening has not started; after that the seats stay sold. Returns true when
-    /// rows were deleted, false when the screening had started or nothing was left to release (a repeat). The freed
-    /// seats are reported as available after the commit.
+    /// Puts seats sold to a hold back on sale (their tickets were cancelled). Deletes the hold's <c>Sold</c> rows of
+    /// <paramref name="seatIds"/> only (the hold's other seats stay sold), only while the screening has not started;
+    /// after that the seats stay sold. Returns true when rows were deleted, false when the screening had started or
+    /// nothing was left to release (a repeat). The freed seats are reported as available after the commit.
     /// </summary>
-    public async Task<bool> ReleaseSoldSeatsAsync(Guid screeningId, Guid holdId, CancellationToken ct)
+    public async Task<bool> ReleaseSoldSeatsAsync(
+        Guid screeningId, Guid holdId, IReadOnlyCollection<Guid> seatIds, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
+        var wanted = seatIds.Distinct().ToList();
         var sold = await db.SeatReservations.AsNoTracking()
-            .Where(r => r.ScreeningId == screeningId && r.HoldId == holdId && r.Status == ReservationStatus.Sold)
+            .Where(r => r.ScreeningId == screeningId && r.HoldId == holdId && r.Status == ReservationStatus.Sold
+                && wanted.Contains(r.SeatId))
             .Select(r => new { r.UserId, r.SeatId })
             .ToListAsync(ct);
         if (sold.Count == 0)
@@ -523,6 +526,7 @@ public sealed class SeatReservationService(
         {
             // The block-2 lock order, as in ReleaseAsync: owner lock, seat locks ascending, the screening row FOR
             // SHARE, then the rows. Sold rows never gain seats, so the seats read above cover every row deleted below.
+            var seatArray = sold.Select(r => r.SeatId).ToArray();
             await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(sold[0].UserId, screeningId), ct);
             await LockSeatsAsync(screeningId, sold.Select(r => r.SeatId), ct);
             var screening = await LockScreeningForShareAsync(screeningId, ct);
@@ -536,7 +540,7 @@ public sealed class SeatReservationService(
                 .FromSql($"""
                     DELETE FROM "SeatReservations"
                     WHERE "ScreeningId" = {screeningId} AND "HoldId" = {holdId}
-                        AND "Status" = {nameof(ReservationStatus.Sold)}
+                        AND "Status" = {nameof(ReservationStatus.Sold)} AND "SeatId" = ANY({seatArray})
                     RETURNING *
                     """)
                 .AsNoTracking()

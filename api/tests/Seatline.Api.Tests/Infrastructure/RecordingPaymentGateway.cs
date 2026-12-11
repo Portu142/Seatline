@@ -15,6 +15,7 @@ public sealed class RecordingPaymentGateway : IPaymentGateway
     private readonly ConcurrentQueue<string> _expired = new();
     private readonly ConcurrentQueue<RecordedRefund> _refunds = new();
     private int _failNextRefund;
+    private int _failNextRefundTransiently;
     private int _expireAlreadyCompleted;
 
     public sealed record CreatedPage(Guid OrderId, Guid ScreeningId, decimal Amount, string Description);
@@ -34,6 +35,16 @@ public sealed class RecordingPaymentGateway : IPaymentGateway
     {
         get => Volatile.Read(ref _failNextRefund) == 1;
         set => Volatile.Write(ref _failNextRefund, value ? 1 : 0);
+    }
+
+    /// <summary>
+    /// When true, the next <see cref="RefundAsync"/> throws a <see cref="TransientPaymentException"/> (then the flag
+    /// resets).
+    /// </summary>
+    public bool FailNextRefundTransiently
+    {
+        get => Volatile.Read(ref _failNextRefundTransiently) == 1;
+        set => Volatile.Write(ref _failNextRefundTransiently, value ? 1 : 0);
     }
 
     /// <summary>When true, <see cref="ExpireAsync"/> answers <see cref="ExpireOutcome.AlreadyCompleted"/> (stays set).</summary>
@@ -61,6 +72,12 @@ public sealed class RecordingPaymentGateway : IPaymentGateway
         if (Interlocked.Exchange(ref _failNextRefund, 0) == 1)
         {
             throw new InvalidOperationException("Refund failed (test double).");
+        }
+
+        if (Interlocked.Exchange(ref _failNextRefundTransiently, 0) == 1)
+        {
+            throw new TransientPaymentException(
+                "Refund must wait (test double).", new InvalidOperationException("Busy (test double)."));
         }
 
         return Task.CompletedTask;
