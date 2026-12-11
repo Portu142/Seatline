@@ -10,6 +10,7 @@ import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type Order } from '../lib/purchase'
+import type { Ticket } from '../lib/tickets'
 import { OrderPage } from './OrderPage'
 
 declare global {
@@ -53,10 +54,10 @@ const paid: Order = {
   cancellableUntil: '2026-12-20T16:00:00Z',
 }
 
-function renderOrder(data: Order) {
+function renderOrder(data: Order, tickets: Ticket[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   client.setQueryData(queryKeys.order('o1'), data)
-  client.setQueryData(queryKeys.tickets, [])
+  client.setQueryData(queryKeys.tickets, tickets)
   client.setQueryData(queryKeys.orderEmail('o1'), { status: 'Sent' })
   act(() =>
     root.render(
@@ -82,6 +83,30 @@ async function click(el: HTMLElement | undefined) {
     el?.click()
   })
 }
+
+describe('the tickets of the purchase', () => {
+  test('have no link back to the purchase they are already on', () => {
+    renderOrder(paid, [
+      {
+        id: 't1',
+        orderId: 'o1',
+        orderPaidAt: '2026-12-01T10:00:00Z',
+        status: 'Valid',
+        row: 'G',
+        number: 8,
+        screening: { ...paid.screening, hallName: 'Hall 1' },
+      },
+    ])
+    expect(container.textContent).toContain(t.tickets.seat('G', 8))
+    expect(container.querySelector('a[href="/orders/o1"]')).toBeNull()
+    expect(container.textContent).not.toContain(t.tickets.viewPurchase)
+  })
+
+  test('the order page explains a box office cancel', () => {
+    renderOrder({ ...paid, status: 'Refunded', refundReason: 'box_office_cancelled', cancellableUntil: null })
+    expect(container.textContent).toContain(t.order.refundReasons.box_office_cancelled)
+  })
+})
 
 describe('cancelling a purchase', () => {
   test('no cancel button or deadline when the order cannot be cancelled', () => {

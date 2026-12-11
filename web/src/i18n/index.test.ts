@@ -26,3 +26,28 @@ test('confirmCancelWithSales agrees in number in Spanish', () => {
     '¿Cancelar «Dune» a las 20:00? Se reembolsarán íntegramente 2 compras (5 butacas).',
   )
 })
+
+test('the box office confirms a cancel in English', () => {
+  expect(en.adminOrders.confirm('ana@seatline.dev', '€17.00', 'J14, J15')).toBe(
+    "Cancel ana@seatline.dev's purchase? They will be refunded €17.00 (J14, J15).",
+  )
+  expect(en.admin.orders).toBe('Purchases')
+  expect(en.adminOrders.cancelAction).toBe('Cancel')
+})
+
+test('the box office confirms a cancel in Spanish', () => {
+  expect(es.adminOrders.confirm('ana@seatline.dev', '17,00 €', 'J14, J15')).toBe(
+    '¿Anular la compra de ana@seatline.dev? Se le devolverán 17,00 € (J14, J15).',
+  )
+  expect(es.admin.orders).toBe('Compras')
+  expect(es.adminOrders.cancelAction).toBe('Anular')
+})
+
+test('the order page explains a box office cancel', () => {
+  expect(en.order.refundReasons.box_office_cancelled).toBe(
+    'The box office cancelled this purchase. We refunded your money.',
+  )
+  expect(es.order.refundReasons.box_office_cancelled).toBe(
+    'La taquilla ha anulado esta compra. Te hemos devuelto el dinero.',
+  )
+})

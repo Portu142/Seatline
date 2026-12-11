@@ -77,3 +77,19 @@ describe('TicketRow', () => {
     expect(link?.textContent).toBe(t.tickets.viewPurchase)
   })
 })
+
+describe('TicketRow on the purchase page', () => {
+  test('can leave out the link back to the purchase', () => {
+    act(() =>
+      root.render(
+        <MemoryRouter>
+          <ul>
+            <TicketRow ticket={ticket} now={new Date('2026-12-10T10:00:00Z')} onShowQr={() => {}} showPurchaseLink={false} />
+          </ul>
+        </MemoryRouter>,
+      ),
+    )
+    expect(container.querySelector('a')).toBeNull()
+    expect(container.textContent).not.toContain(t.tickets.viewPurchase)
+  })
+})

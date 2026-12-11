@@ -244,7 +244,7 @@ function OrderTickets({ orderId }: { orderId: string }) {
         mine.length > 0 && (
           <ul className="mt-3 divide-y divide-rule border-y border-rule">
             {mine.map((ticket) => (
-              <TicketRow key={ticket.id} ticket={ticket} now={now} onShowQr={setQrTicket} />
+              <TicketRow key={ticket.id} ticket={ticket} now={now} onShowQr={setQrTicket} showPurchaseLink={false} />
             ))}
           </ul>
         )

@@ -53,6 +53,7 @@ export type RefundReason =
   | 'duplicate_payment'
   | 'email_undeliverable'
   | 'customer_cancelled'
+  | 'box_office_cancelled'
 
 export interface Order {
   id: string

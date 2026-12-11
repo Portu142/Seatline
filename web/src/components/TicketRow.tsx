@@ -9,10 +9,12 @@ interface TicketRowProps {
   /** The instant the status is judged at. */
   now: Date
   onShowQr: (ticket: Ticket) => void
+  /** False on the purchase's own page, where the link would point back at itself. */
+  showPurchaseLink?: boolean
 }
 
 /** One seat of a ticket list: seat, status, type and price and, unless cancelled, the button that opens its QR. */
-export function TicketRow({ ticket, now, onShowQr }: TicketRowProps) {
+export function TicketRow({ ticket, now, onShowQr, showPurchaseLink = true }: TicketRowProps) {
   const seat = t.tickets.seat(ticket.row, ticket.number)
   const cancelled = ticket.status === 'Cancelled'
   const status = displayStatus(ticket, now)
@@ -36,9 +38,11 @@ export function TicketRow({ ticket, now, onShowQr }: TicketRowProps) {
         )}
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-        <Link to={`/orders/${ticket.orderId}`} className="btn-secondary">
-          {t.tickets.viewPurchase}
-        </Link>
+        {showPurchaseLink && (
+          <Link to={`/orders/${ticket.orderId}`} className="btn-secondary">
+            {t.tickets.viewPurchase}
+          </Link>
+        )}
         {!cancelled && (
           <button
             type="button"

@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { t } from '../i18n'
 import { queryKeys } from '../lib/catalog'
 import type { Ticket } from '../lib/tickets'
 import { TicketsPage } from './TicketsPage'
@@ -80,6 +81,11 @@ describe('TicketsPage', () => {
     expect(past.textContent).not.toContain('Valid')
     expect(past.querySelector('button.btn-primary')).toBeNull()
     expect(past.querySelector('button.btn-secondary')).not.toBeNull()
+  })
+
+  test('each ticket keeps its link to the purchase', () => {
+    renderTickets([ticket('up-1', 'o1', DAY, '2026-12-01T17:04:00Z')])
+    expect(container.querySelector('a[href="/orders/o1"]')?.textContent).toBe(t.tickets.viewPurchase)
   })
 
   test('the past list shows three screenings until "Show older"', () => {
