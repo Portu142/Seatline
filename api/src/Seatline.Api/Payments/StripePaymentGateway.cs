@@ -86,6 +86,9 @@ public sealed class StripePaymentGateway(
         catch (StripeException e) when (IsAlreadyRefunded(e))
         {
             // The idempotency key expires after 24 h; a refund retried later finds the charge already refunded.
+            // Treating that as success is safe because only a backfilled record (key refund-{orderId}, always the full
+            // amount) can collide with an old Stripe refund: a new record's id is in the refund metadata, which the
+            // listing above checks first.
             logger.LogInformation("Payment {PaymentId} was already refunded (key {IdempotencyKey}).", paymentId, idempotencyKey);
         }
         catch (StripeException e) when (IsConcurrentRequest(e) || IsIdempotencyError(e))
@@ -174,7 +177,6 @@ public sealed class StripePaymentGateway(
     /// <summary>409: a concurrent request with the same idempotency key (or a lock timeout) — worth retrying later.</summary>
     public static bool IsConcurrentRequest(StripeException e) => e.HttpStatusCode == HttpStatusCode.Conflict;
 
-    // Backfilled records are always full-amount, which is why treating charge_already_refunded as success is safe.
     /// <summary>The key was already used with different parameters (HTTP 400, type <c>idempotency_error</c>).</summary>
     public static bool IsIdempotencyError(StripeException e) => e.StripeError?.Type == "idempotency_error";
 }

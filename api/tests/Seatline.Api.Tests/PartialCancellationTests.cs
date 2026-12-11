@@ -555,7 +555,9 @@ public sealed class PartialCancellationTests(SeatlineApiFactory factory)
             Assert.Equal(OrderStatus.Refunded, closed.Status);
             Assert.NotNull(closed.ClosedAt);
             Assert.Equal(OrderStatus.Refunding, (await OrderAsync(stuck.OrderId)).Status);
-            Assert.Contains(
+            // Reported once, not on every sweep.
+            await ResumeRefundsAsync(host);
+            Assert.Single(
                 factory.Logs.Entries,
                 e => e.Level == LogLevel.Error
                     && e.Message.Contains(stuck.OrderId.ToString(), StringComparison.Ordinal));
@@ -648,5 +650,29 @@ public sealed class PartialCancellationTests(SeatlineApiFactory factory)
         Assert.Equal(OrderStatus.Paid, (await OrderAsync(purchase.OrderId)).Status);
         Assert.Equal(TicketStatus.Valid, (await TicketAsync(purchase, "J14")).Status);
         Assert.Equal(RefundStatus.Refunded, Assert.Single(await factory.RefundsOfAsync(purchase.OrderId)).Status);
+    }
+
+    [Fact]
+    public async Task The_cap_on_the_refund_amount_is_logged_as_a_warning()
+    {
+        await using var host = NewHost();
+        var purchase = await BuyAsync(host, (await NewScreeningAsync()).Id, "H1", "H2");
+        var order = await OrderAsync(purchase.OrderId);
+        var first = await TicketAsync(purchase, "H1");
+        // A corrupt price, higher than the whole order: the record may never exceed what is left to refund.
+        await factory.WithDbAsync(db => db.Tickets.Where(t => t.Id == first.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.PaidPrice, order.Amount + 5m), Ct));
+
+        Assert.Null(await CancelAsync(host, purchase, first.Id));
+
+        var record = Assert.Single(await factory.RefundsOfAsync(purchase.OrderId));
+        Assert.Equal(order.Amount, record.Amount);
+        Assert.Contains(
+            factory.Logs.Entries,
+            e => e.Level == LogLevel.Warning
+                && e.Message.Contains(purchase.OrderId.ToString(), StringComparison.Ordinal));
+        // Close the order again (the remainder is 0).
+        Assert.Null(await CancelAsync(host, purchase));
+        Assert.Equal(OrderStatus.Refunded, (await OrderAsync(purchase.OrderId)).Status);
     }
 }

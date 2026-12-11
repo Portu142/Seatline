@@ -1,7 +1,7 @@
 namespace Seatline.Api.Payments;
 
 /// <summary>
-/// Why a Paid order could not be cancelled (<see cref="PaymentEventHandler.CancelByCustomerAsync"/>). Sent to the web
+/// Why a Paid order could not be cancelled (<see cref="PaymentEventHandler.CancelByCustomerAsync(Guid, Guid, IReadOnlyCollection{Guid}, CancellationToken)"/>). Sent to the web
 /// as the problem's <c>reason</c> extension, except <see cref="NotFound"/>, which the controller answers with 404.
 /// </summary>
 public static class CancelRefusals

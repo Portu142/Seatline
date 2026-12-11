@@ -15,6 +15,12 @@ public sealed record CheckoutRequest(
     IReadOnlyList<SeatTypeChoice>? Seats = null,
     [StringLength(PricingRequest.MaxCouponCodeLength)] string? CouponCode = null);
 
+/// <summary>
+/// Optional body of the cancel endpoints: the tickets to cancel. No body, no <see cref="TicketIds"/> or an empty list
+/// cancels every remaining Valid ticket; duplicates count once.
+/// </summary>
+public sealed record CancelOrderRequest(IReadOnlyList<Guid>? TicketIds);
+
 public sealed record CheckoutDto(Guid OrderId, string PaymentUrl);
 
 public sealed record OrderScreeningDto(Guid Id, string MovieTitle, DateTimeOffset StartsAt, DateTimeOffset EndsAt);
@@ -22,7 +28,8 @@ public sealed record OrderScreeningDto(Guid Id, string MovieTitle, DateTimeOffse
 /// <summary>
 /// <see cref="Status"/> is the <see cref="OrderStatus"/> name; <see cref="RefundReason"/> one of <see cref="RefundReasons"/>.
 /// <see cref="Discount"/> is the coupon's share (with its <see cref="CouponCode"/>); <see cref="Lines"/> list the seats
-/// in seat order, their prices adding up to <see cref="Amount"/>.
+/// in seat order, their prices adding up to <see cref="Amount"/>. <see cref="Tickets"/> are the order's tickets in seat
+/// order and <see cref="Refunds"/> its refund records by creation time.
 /// </summary>
 public sealed record OrderDto(
     Guid Id,
@@ -35,7 +42,21 @@ public sealed record OrderDto(
     decimal Discount = 0,
     string? CouponCode = null,
     IReadOnlyList<OrderLineDto>? Lines = null,
-    DateTimeOffset? CancellableUntil = null);
+    DateTimeOffset? CancellableUntil = null,
+    IReadOnlyList<OrderTicketDto>? Tickets = null,
+    IReadOnlyList<OrderRefundDto>? Refunds = null);
+
+/// <summary>One ticket of an order: <c>Status</c> is the <see cref="Tickets.TicketStatus"/> name, <c>Price</c> what the seat paid.</summary>
+public sealed record OrderTicketDto(Guid Id, Guid SeatId, string Row, int Number, string Status, decimal Price);
+
+public sealed record RefundSeatDto(string Row, int Number);
+
+/// <summary>
+/// One refund record of an order. <c>Status</c> is the <see cref="RefundStatus"/> name, <c>Reason</c> one of
+/// <see cref="RefundReasons"/>; <c>Seats</c> are the tickets it covers (none for a refund made at payment time).
+/// </summary>
+public sealed record OrderRefundDto(
+    Guid Id, DateTimeOffset CreatedAt, decimal Amount, string Status, string Reason, IReadOnlyList<RefundSeatDto> Seats);
 
 /// <summary>One seat of an order: its ticket type (named in the request language) and what it costs after the coupon.</summary>
 /// <summary>

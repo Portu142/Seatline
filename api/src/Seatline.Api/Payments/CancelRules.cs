@@ -5,7 +5,8 @@ namespace Seatline.Api.Payments;
 
 /// <summary>
 /// The pieces of "may this order be cancelled" shared by the cancels themselves
-/// (<see cref="PaymentEventHandler.CancelByCustomerAsync"/>, <see cref="PaymentEventHandler.CancelByBoxOfficeAsync"/>)
+/// (<see cref="PaymentEventHandler.CancelByCustomerAsync(Guid, Guid, IReadOnlyCollection{Guid}, CancellationToken)"/>,
+/// <see cref="PaymentEventHandler.CancelByBoxOfficeAsync(Guid, IReadOnlyCollection{Guid}, CancellationToken)"/>)
 /// and what they show: <see cref="OrderDto.CancellableUntil"/> for the customer and the admin search's
 /// <c>cancellable</c> for the box office, so a button is never shown for a cancel that would be refused.
 /// </summary>

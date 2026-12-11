@@ -125,22 +125,29 @@ public sealed class OrdersController(
             : Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
 
     /// <summary>
-    /// Cancels one of the caller's Paid orders and refunds it in full, then returns the order. Allowed until
-    /// <see cref="OrderDto.CancellableUntil"/>. An unknown or foreign order is a 404; any other refusal is a 409 whose
-    /// <c>reason</c> is one of <see cref="CancelRefusals"/>. Repeated or parallel calls refund once. Rate limited per
-    /// user like checkout.
+    /// Cancels tickets of one of the caller's Paid orders and refunds them, then returns the order. The optional body
+    /// (<see cref="CancelOrderRequest"/>) names the tickets; without a body or tickets every remaining Valid ticket is
+    /// cancelled. Allowed until <see cref="OrderDto.CancellableUntil"/>. An unknown or foreign order is a 404; a
+    /// ticket that is not in the order a 400; any other refusal is a 409 whose <c>reason</c> is one of
+    /// <see cref="CancelRefusals"/>. Repeated or parallel calls refund once. Rate limited per user like checkout.
     /// </summary>
     [HttpPost("orders/{id:guid}/cancel")]
     [EnableRateLimiting(HoldOptions.RateLimitPolicy)]
     [ProducesResponseType<OrderDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<OrderDto>> Cancel(Guid id, CancellationToken ct)
+    public async Task<ActionResult<OrderDto>> Cancel(Guid id, [FromBody] CancelOrderRequest? request, CancellationToken ct)
     {
-        var refusal = await payments.CancelByCustomerAsync(id, User.GetUserId(), ct);
+        var refusal = await payments.CancelByCustomerAsync(id, User.GetUserId(), request?.TicketIds, ct);
         if (refusal == CancelRefusals.NotFound)
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
+        }
+
+        if (refusal == CancelRefusals.UnknownTicket)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Ticket not in this order.");
         }
 
         if (refusal is not null)
@@ -160,7 +167,10 @@ public sealed class OrdersController(
         OrderQueries.GetDtoAsync(
             db, id, User.GetUserId(), RequestLanguage.IsSpanish(Request), clock, cancellation.Value.Window, ct);
 
-    /// <summary>The PDF with one page per ticket of one of the caller's Paid orders. Any other order is a 404.</summary>
+    /// <summary>
+    /// The PDF with one page per ticket of one of the caller's Paid orders, leaving out cancelled tickets (their QR is
+    /// void at the door). Any other order is a 404.
+    /// </summary>
     [HttpGet("orders/{id:guid}/tickets.pdf")]
     [Produces("application/pdf")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -173,7 +183,13 @@ public sealed class OrdersController(
         var document = owned ? await documents.LoadAsync(id, ct) : null;
         return document is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.")
-            : File(TicketPdf.Render(document), "application/pdf", TicketPdf.FileName(id));
+            : File(
+                TicketPdf.Render(document with
+                {
+                    Tickets = [.. document.Tickets.Where(t => t.Status != TicketStatus.Cancelled)],
+                }),
+                "application/pdf",
+                TicketPdf.FileName(id));
     }
 
     /// <summary>

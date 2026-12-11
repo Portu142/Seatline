@@ -43,7 +43,7 @@ namespace Seatline.Api.Payments;
 /// </para>
 /// <para>
 /// Every transition out of Paid goes through one locked step, <see cref="CancelPaidAsync"/>: "no email, no charge"
-/// (<see cref="HandleEmailUndeliverableAsync"/>), the customer's cancel (<see cref="CancelByCustomerAsync"/>) and the
+/// (<see cref="HandleEmailUndeliverableAsync"/>), the customer's cancel (<see cref="CancelByCustomerAsync(Guid, Guid, IReadOnlyCollection{Guid}, CancellationToken)"/>) and the
 /// box office's screening cancel (<see cref="CancelForScreeningAsync"/>); a cancel may take only some tickets, and the
 /// order stays Paid while any ticket is outside a refund record. It commits the selected tickets Cancelled with their
 /// refund record (and Refunding when no ticket is left outside a record, the confirmation withdrawn and the
@@ -323,6 +323,24 @@ public sealed class PaymentEventHandler(
     }
 
     /// <summary>
+    /// Orders already reported as unclosable (see <see cref="CloseRefundedOrderAsync"/>), so the sweep logs the error
+    /// once per order and process, not on every sweep. Bounded: the set starts over past <see cref="MaxReported"/>.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> ReportedUnclosable = new();
+
+    private const int MaxReported = 1000;
+
+    private static bool FirstReportOfUnclosable(Guid orderId)
+    {
+        if (ReportedUnclosable.Count >= MaxReported)
+        {
+            ReportedUnclosable.Clear();
+        }
+
+        return ReportedUnclosable.TryAdd(orderId, 0);
+    }
+
+    /// <summary>
     /// Closes a Refunding order that has no Pending refund record left (the sweeper's backstop: every path closes it
     /// itself when its last record completes). Under the order row lock: Refunded with <c>ClosedAt</c> when it has a
     /// record and no ticket outside a record; otherwise an error is logged for staff and it is left as is. True when
@@ -343,10 +361,14 @@ public sealed class PaymentEventHandler(
             || await db.Tickets.AnyAsync(t => t.OrderId == orderId && t.RefundId == null, ct))
         {
             await transaction.CommitAsync(ct);
-            logger.LogError(
-                "Order {OrderId} is Refunding with no pending refund, but it has no refund record or a ticket outside "
-                + "one; it cannot be closed. Staff should check it.",
-                orderId);
+            if (FirstReportOfUnclosable(orderId))
+            {
+                logger.LogError(
+                    "Order {OrderId} is Refunding with no pending refund, but it has no refund record or a ticket "
+                    + "outside one; it cannot be closed. Staff should check it.",
+                    orderId);
+            }
+
             return false;
         }
 
@@ -505,9 +527,15 @@ public sealed class PaymentEventHandler(
         var closes = tickets.All(t => t.RefundId != null || selected.Contains(t.Id));
         var earlier = await db.Refunds.Where(r => r.OrderId == orderId).SumAsync(r => r.Amount, ct);
         var remainder = order.Amount - earlier;
-        var amount = closes
-            ? remainder
-            : Math.Min(tickets.Where(t => selected.Contains(t.Id)).Sum(t => t.PaidPrice), remainder);
+        var selectedPrice = tickets.Where(t => selected.Contains(t.Id)).Sum(t => t.PaidPrice);
+        var amount = closes ? remainder : Math.Min(selectedPrice, remainder);
+        if (!closes && amount != selectedPrice)
+        {
+            logger.LogWarning(
+                "Order {OrderId}: the selected tickets' prices add up to {SelectedPrice}, more than the {Remainder} "
+                + "left to refund; refunding {Amount}.",
+                orderId, selectedPrice, remainder, amount);
+        }
 
         // The record of this cancel, saved before the ticket update, which links the tickets to it.
         var refund = new Refund

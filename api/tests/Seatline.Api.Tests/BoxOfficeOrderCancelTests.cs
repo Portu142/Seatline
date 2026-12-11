@@ -31,7 +31,10 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
 
     private static Guid S(string label) => HallLayout.SeatId(label[..1], int.Parse(label[1..]));
 
-    private sealed record Host(WebApplicationFactory<Program> App, RecordingPaymentGateway Gateway);
+    private sealed record Host(WebApplicationFactory<Program> App, RecordingPaymentGateway Gateway) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => App.DisposeAsync();
+    }
 
     private sealed record Purchase(Guid OrderId, Guid UserId, DateTimeOffset StartsAt);
 
@@ -388,6 +391,9 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
     private static Task<HttpResponseMessage> CancelAsync(HttpClient client, Guid orderId) =>
         client.PostAsync($"/api/admin/orders/{orderId}/cancel", null, Ct);
 
+    private static Task<HttpResponseMessage> CancelTicketsAsync(HttpClient client, Guid orderId, params Guid[] ticketIds) =>
+        client.PostAsJsonAsync($"/api/admin/orders/{orderId}/cancel", new CancelOrderRequest(ticketIds), Ct);
+
     [Fact]
     public async Task Search_matches_email_case_insensitively_and_trimmed()
     {
@@ -557,5 +563,95 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal("Order not found.", (await JsonAsync(response)).GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task Cancel_with_ticket_ids_returns_the_row_with_ticket_states()
+    {
+        var host = NewHost();
+        var purchase = await BuyAsync(host, await NewScreeningAsync(), "H1", "H2");
+        var tickets = await TicketsAsync(purchase.OrderId);
+        using var admin = host.App.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = await AdminAuthAsync();
+
+        var response = await CancelTicketsAsync(admin, purchase.OrderId, tickets[1].Id);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var order = await JsonAsync(response);
+        Assert.Equal("Paid", order.GetProperty("status").GetString());
+        Assert.True(order.GetProperty("cancellable").GetBoolean());
+        var shown = order.GetProperty("tickets").EnumerateArray().ToList();
+        Assert.Equal(tickets.Select(t => t.Id), shown.Select(t => t.GetProperty("id").GetGuid()));
+        Assert.Equal(["H", "H"], shown.Select(t => t.GetProperty("row").GetString()));
+        Assert.Equal([1, 2], shown.Select(t => t.GetProperty("number").GetInt32()));
+        Assert.Equal(["Valid", "Cancelled"], shown.Select(t => t.GetProperty("status").GetString()));
+        Assert.Equal(tickets.Select(t => t.PaidPrice), shown.Select(t => t.GetProperty("paidPrice").GetDecimal()));
+        Assert.Equal(tickets[1].PaidPrice, order.GetProperty("refundedAmount").GetDecimal());
+        Assert.Equal(1, RefundsOf(host, purchase.OrderId));
+    }
+
+    [Fact]
+    public async Task Search_marks_an_order_with_only_used_tickets_left_as_ticket_used()
+    {
+        var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var stuck = await BuyAsync(host, screening, "B1", "B2");
+        var mixed = await BuyAsync(host, screening, OutgoingEmailStatus.Sent, stuck.UserId, "B3", "B4");
+        var validator = await factory.LoginAsync("validator@seatline.dev");
+        var stuckTickets = await TicketsAsync(stuck.OrderId);
+        var mixedTickets = await TicketsAsync(mixed.OrderId);
+        Assert.Equal("Valid", (await ScanAsync(host, screening.Id, stuckTickets[0].Id, validator.User.Id)).Result);
+        Assert.Equal("Valid", (await ScanAsync(host, screening.Id, mixedTickets[0].Id, validator.User.Id)).Result);
+        Assert.Null(await BoxOfficeCancelAsync(host.App, stuck.OrderId, [stuckTickets[1].Id]));
+        var email = await EmailOfAsync(stuck.UserId);
+        using var admin = host.App.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = await AdminAuthAsync();
+
+        var body = await JsonAsync(await SearchAsync(admin, email));
+
+        var orders = body.GetProperty("orders").EnumerateArray().ToDictionary(o => o.GetProperty("id").GetGuid());
+        Assert.False(orders[stuck.OrderId].GetProperty("cancellable").GetBoolean());
+        Assert.Equal("ticket_used", orders[stuck.OrderId].GetProperty("notCancellableReason").GetString());
+        Assert.Equal(
+            ["Used", "Cancelled"],
+            orders[stuck.OrderId].GetProperty("tickets").EnumerateArray().Select(t => t.GetProperty("status").GetString()));
+        Assert.Equal(stuckTickets[1].PaidPrice, orders[stuck.OrderId].GetProperty("refundedAmount").GetDecimal());
+        // One used and one valid ticket: the rest can still be cancelled.
+        Assert.True(orders[mixed.OrderId].GetProperty("cancellable").GetBoolean());
+        Assert.Equal(0m, orders[mixed.OrderId].GetProperty("refundedAmount").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Cancel_already_cancelled_is_409_with_reason()
+    {
+        var host = NewHost();
+        var purchase = await BuyAsync(host, await NewScreeningAsync(), "C1", "C2");
+        var tickets = await TicketsAsync(purchase.OrderId);
+        using var admin = host.App.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = await AdminAuthAsync();
+        Assert.Equal(HttpStatusCode.OK, (await CancelTicketsAsync(admin, purchase.OrderId, tickets[0].Id)).StatusCode);
+
+        var response = await CancelTicketsAsync(admin, purchase.OrderId, tickets[0].Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("already_cancelled", (await JsonAsync(response)).GetProperty("reason").GetString());
+        Assert.Equal(1, RefundsOf(host, purchase.OrderId));
+    }
+
+    [Fact]
+    public async Task Cancel_unknown_ticket_is_400()
+    {
+        var host = NewHost();
+        var purchase = await BuyAsync(host, await NewScreeningAsync(), "A1", "A2");
+        using var admin = host.App.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = await AdminAuthAsync();
+
+        var response = await CancelTicketsAsync(admin, purchase.OrderId, Guid.NewGuid());
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("Ticket not in this order.", (await JsonAsync(response)).GetProperty("title").GetString());
+        Assert.Equal(OrderStatus.Paid, (await OrderAsync(purchase.OrderId)).Status);
+        Assert.All(await TicketsAsync(purchase.OrderId), t => Assert.Equal(TicketStatus.Valid, t.Status));
+        Assert.Equal(0, RefundsOf(host, purchase.OrderId));
     }
 }

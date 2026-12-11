@@ -57,20 +57,29 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
     }
 
     /// <summary>
-    /// Cancels one order and refunds it in full (until its screening starts; no 2-hour window), then returns the
-    /// updated row. An unknown order is a 404; any other refusal is a 409 whose <c>reason</c> is one of
-    /// <see cref="CancelRefusals"/>. Repeated or parallel calls refund once.
+    /// Cancels tickets of one order and refunds them (until its screening starts; no 2-hour window), then returns the
+    /// updated row. The optional body (<see cref="CancelOrderRequest"/>) names the tickets; without a body or tickets
+    /// every remaining Valid ticket is cancelled. An unknown order is a 404; a ticket that is not in the order a 400;
+    /// any other refusal is a 409 whose <c>reason</c> is one of <see cref="CancelRefusals"/>. Repeated or parallel
+    /// calls refund once.
     /// </summary>
     [HttpPost("{id:guid}/cancel")]
     [ProducesResponseType<AdminOrderDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<AdminOrderDto>> Cancel(Guid id, CancellationToken ct)
+    public async Task<ActionResult<AdminOrderDto>> Cancel(
+        Guid id, [FromBody] CancelOrderRequest? request, CancellationToken ct)
     {
-        var refusal = await payments.CancelByBoxOfficeAsync(id, ct);
+        var refusal = await payments.CancelByBoxOfficeAsync(id, request?.TicketIds, ct);
         if (refusal == CancelRefusals.NotFound)
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
+        }
+
+        if (refusal == CancelRefusals.UnknownTicket)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Ticket not in this order.");
         }
 
         if (refusal is not null)
@@ -116,11 +125,17 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
                     .First(),
             })
             .ToListAsync(ct);
-        var used = await db.Tickets.AsNoTracking()
-            .Where(t => ids.Contains(t.OrderId) && t.Status == TicketStatus.Used)
-            .Select(t => t.OrderId)
-            .Distinct()
-            .ToListAsync(ct);
+        var tickets = (await db.Tickets.AsNoTracking()
+                .Where(t => ids.Contains(t.OrderId))
+                .OrderBy(t => t.Row).ThenBy(t => t.Number)
+                .Select(t => new { t.OrderId, t.Id, t.Row, t.Number, t.Status, t.PaidPrice })
+                .ToListAsync(ct))
+            .ToLookup(t => t.OrderId);
+        var refunded = await db.Refunds.AsNoTracking()
+            .Where(r => ids.Contains(r.OrderId))
+            .GroupBy(r => r.OrderId)
+            .Select(g => new { OrderId = g.Key, Amount = g.Sum(r => r.Amount) })
+            .ToDictionaryAsync(g => g.OrderId, g => g.Amount, ct);
         var confirming = await db.OutgoingEmails.AsNoTracking()
             .Where(e => ids.Contains(e.OrderId) && e.Kind == OutgoingEmailKind.Confirmation
                 && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed))
@@ -133,14 +148,17 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
         return [.. ids.Where(byId.ContainsKey).Select(id =>
         {
             var r = byId[id];
-            // The cancel's own order of refusals: not Paid, the screening, the confirmation, a used ticket.
+            // The cancel's own order of refusals: not Paid, the screening, the confirmation, no Valid ticket left.
+            var orderTickets = tickets[id].ToList();
             var reason = r.Status != OrderStatus.Paid ? CancelRefusals.NotPaid
                 : CancelRules.BoxOfficeRefusal(r.Screening.Status, r.Screening.StartsAt, now)
                     ?? (confirming.Contains(id) ? CancelRefusals.Confirming : null)
-                    ?? (used.Contains(id) ? CancelRefusals.TicketUsed : null);
+                    ?? (orderTickets.Any(t => t.Status == TicketStatus.Valid) ? null : CancelRefusals.TicketUsed);
             return new AdminOrderDto(
                 r.Id, r.Screening.Title, r.Screening.StartsAt, r.Screening.Auditorium, r.Seats, r.Amount,
-                r.Status.ToString(), r.RefundReason, reason is null, reason, r.Language);
+                r.Status.ToString(), r.RefundReason, reason is null, reason, r.Language,
+                [.. orderTickets.Select(t => new AdminOrderTicketDto(t.Id, t.Row, t.Number, t.Status.ToString(), t.PaidPrice))],
+                refunded.GetValueOrDefault(id));
         })];
     }
 }
