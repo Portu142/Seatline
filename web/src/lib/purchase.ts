@@ -71,7 +71,8 @@ export interface OrderRefund {
   createdAt: string
   amount: number
   status: 'Pending' | 'Refunded'
-  reason: RefundReason
+  /** "unknown" for an old refund the migration backfilled without a reason: it has no copy. */
+  reason: RefundReason | 'unknown'
   /** Empty for a refund made at payment time (no seat of the order was cancelled). */
   seats: { row: string; number: number }[]
 }

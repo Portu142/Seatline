@@ -11,8 +11,8 @@ namespace Seatline.Api.Emails;
 /// </summary>
 /// <param name="Reason">
 /// <see cref="RefundReasons.CustomerCancelled"/>, <see cref="RefundReasons.BoxOfficeCancelled"/> or
-/// <see cref="RefundReasons.ScreeningCancelled"/>; any other reason makes the renderer throw
-/// <see cref="ArgumentOutOfRangeException"/> (no other reason sends a cancellation email).
+/// <see cref="RefundReasons.ScreeningCancelled"/>; any other reason (the migration's backfilled "unknown" for one)
+/// renders no reason line.
 /// </param>
 public sealed record CancellationNotice(string Reason, decimal Amount, bool SeatsRemain);
 
@@ -88,10 +88,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
             RefundReasons.CustomerCancelled => partial ? copy.PartialCustomerReason : copy.CustomerReason,
             RefundReasons.BoxOfficeCancelled => partial ? copy.PartialBoxOfficeReason : copy.BoxOfficeReason,
             RefundReasons.ScreeningCancelled => copy.ScreeningReason,
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(notice),
-                notice.Reason,
-                "Only customer, box office and screening cancellations send an email."),
+            _ => null,
         };
 
         var labels = TicketEmailRenderer.Labels(doc);
@@ -112,7 +109,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
     }
 
     private static string Html(
-        TicketDocument doc, Copy copy, string subject, string heading, string reason, string? remain, string when,
+        TicketDocument doc, Copy copy, string subject, string heading, string? reason, string? remain, string when,
         string order, List<string> seats, string refunded)
     {
         var e = TicketEmailRenderer.E;
@@ -127,7 +124,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;">
             <tr><td style="font-size:14px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;padding-bottom:16px;">Seatline</td></tr>
             <tr><td style="font-size:26px;font-weight:800;line-height:1.2;padding-bottom:8px;">{e(heading)}</td></tr>
-            <tr><td style="font-size:16px;line-height:1.5;color:{InkSoft};padding-bottom:{(remain is null ? 20 : 4)}px;">{e(reason)}</td></tr>
+            {(reason is null ? "" : $"<tr><td style=\"font-size:16px;line-height:1.5;color:{InkSoft};padding-bottom:{(remain is null ? 20 : 4)}px;\">{e(reason)}</td></tr>")}
             {(remain is null ? "" : $"<tr><td style=\"font-size:16px;line-height:1.5;color:{InkSoft};padding-bottom:20px;\">{e(remain)}</td></tr>")}
             <tr><td style="border-top:4px solid {TicketYellow};padding:16px 0;">
             <div style="font-size:22px;font-weight:800;line-height:1.25;">{e(doc.MovieTitle)}</div>
@@ -158,20 +155,27 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
     }
 
     private static string Text(
-        TicketDocument doc, Copy copy, string heading, string reason, string? remain, string when, string order,
+        TicketDocument doc, Copy copy, string heading, string? reason, string? remain, string when, string order,
         List<string> seats, string refunded)
     {
         var text = new StringBuilder();
-        text.AppendLine(heading)
-            .AppendLine()
-            .AppendLine(reason);
+        text.AppendLine(heading).AppendLine();
+        if (reason is not null)
+        {
+            text.AppendLine(reason);
+        }
+
         if (remain is not null)
         {
             text.AppendLine(remain);
         }
 
-        text.AppendLine()
-            .AppendLine(doc.MovieTitle)
+        if (reason is not null || remain is not null)
+        {
+            text.AppendLine();
+        }
+
+        text.AppendLine(doc.MovieTitle)
             .AppendLine(when)
             .AppendLine(order)
             .AppendLine();

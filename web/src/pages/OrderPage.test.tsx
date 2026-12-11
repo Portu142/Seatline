@@ -438,6 +438,16 @@ describe('the refunds list', () => {
     expect(row.textContent).toContain(t.order.refunds.reasons.duplicate_payment)
   })
 
+  test('a refund whose reason has no copy shows no dangling separator', () => {
+    renderOrder({
+      ...partlyRefunded,
+      refunds: [{ ...partlyRefunded.refunds![0], reason: 'unknown' }],
+    })
+    const detail = container.querySelector('#order-refunds-heading + ul li p:nth-of-type(2)')!
+    expect(detail.textContent).toBe(t.order.refunds.done)
+    expect(container.textContent).not.toContain('undefined')
+  })
+
   test('a Refunded order shows the list too', () => {
     renderOrder({ ...partlyRefunded, status: 'Refunded', refundReason: 'customer_cancelled', cancellableUntil: null })
     expect(container.textContent).toContain(t.order.refunds.heading)

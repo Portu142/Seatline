@@ -22,13 +22,14 @@ export function RefundList({ refunds }: { refunds: OrderRefund[] }) {
             .map((seat) => t.screening.seatName(seat.row, seat.number))
             .join(', ')
           const date = `${formatShortDate(refund.createdAt)}, ${formatTime(refund.createdAt)}`
+          // A reason key with no copy (a backfilled "unknown") leaves the reason out rather than dangling a separator.
+          const reason = (t.order.refunds.reasons as Partial<Record<string, string>>)[refund.reason]
           return (
             <li key={refund.id} className="py-2">
               <p className="font-medium">{t.order.refunds.row(date, seats || null, euro.format(refund.amount))}</p>
               <p className="text-ink-soft">
                 {refund.status === 'Pending' ? t.order.refunds.pending : t.order.refunds.done}
-                {' · '}
-                {t.order.refunds.reasons[refund.reason]}
+                {reason && ` · ${reason}`}
               </p>
             </li>
           )

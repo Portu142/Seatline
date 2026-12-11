@@ -180,11 +180,28 @@ public sealed class CancellationEmailTests
         }
     }
 
-    [Fact]
-    public void Unknown_reason_is_rejected()
+    [Theory]
+    [InlineData("en", "Your purchase has been cancelled", "Refunded: ")]
+    [InlineData("es", "Tu compra se ha cancelado", "Reembolsado: ")]
+    public void Unknown_reason_renders_without_a_reason_line(string language, string heading, string refunded)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => new CancellationEmailRenderer().Render(Document("en", false), Notice(RefundReasons.SeatsTaken, 14.88m)));
+        // The AddRefunds migration backfills "unknown" for an old refund that had no reason.
+        var doc = Document(language, false);
+
+        var email = new CancellationEmailRenderer().Render(doc, Notice("unknown", 14.88m));
+
+        foreach (var body in new[] { email.HtmlBody, email.TextBody })
+        {
+            Assert.Contains(heading, body);
+            Assert.Contains(refunded, body);
+            Assert.DoesNotContain("unknown", body);
+            Assert.DoesNotContain("You cancelled", body);
+            Assert.DoesNotContain("Has cancelado", body);
+            Assert.DoesNotContain("The cinema cancelled", body);
+            Assert.DoesNotContain("El cine ha cancelado", body);
+        }
+
+        Assert.StartsWith(heading + Environment.NewLine + Environment.NewLine + "A film", email.TextBody);
     }
 
     [Theory]
