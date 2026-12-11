@@ -1,0 +1,146 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
+using Seatline.Api.Data;
+using Seatline.Api.Emails;
+using Seatline.Api.Payments;
+using Seatline.Api.Tickets;
+
+namespace Seatline.Api.Controllers;
+
+/// <summary>Box office lookup and cancellation of a customer's orders.</summary>
+[ApiController]
+[Authorize(Policy = AuthPolicies.Admin)]
+[Route("api/admin/orders")]
+[Produces("application/json")]
+public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler payments, TimeProvider clock)
+    : ControllerBase
+{
+    private const int MaxOrders = 50;
+
+    /// <summary>
+    /// The Paid, Refunding and Refunded orders (newest first, at most 50) of the account with this email (exact match
+    /// after trimming, case-insensitive). An unknown email is an empty result with no customer; a blank one is a 400.
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType<AdminOrderSearchDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<AdminOrderSearchDto>> Search([FromQuery] string? email, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Email is required.");
+        }
+
+        var normalized = email.Trim().ToUpperInvariant();
+        var user = await db.Users.AsNoTracking()
+            .Where(u => u.NormalizedEmail == normalized)
+            .Select(u => new { u.Id, u.DisplayName, u.Email })
+            .FirstOrDefaultAsync(ct);
+        if (user is null)
+        {
+            return new AdminOrderSearchDto(null, []);
+        }
+
+        var ids = await db.Orders.AsNoTracking()
+            .Where(o => o.UserId == user.Id && (o.Status == OrderStatus.Paid || o.Status == OrderStatus.Refunding
+                || o.Status == OrderStatus.Refunded))
+            .OrderByDescending(o => o.CreatedAt)
+            .ThenByDescending(o => o.Id)
+            .Select(o => o.Id)
+            .Take(MaxOrders)
+            .ToListAsync(ct);
+        var orders = await ReadAsync(ids, ct);
+        return new AdminOrderSearchDto(new AdminCustomerDto(user.DisplayName, user.Email ?? ""), orders);
+    }
+
+    /// <summary>
+    /// Cancels one order and refunds it in full (until its screening starts; no 2-hour window), then returns the
+    /// updated row. An unknown order is a 404; any other refusal is a 409 whose <c>reason</c> is one of
+    /// <see cref="CancelRefusals"/>. Repeated or parallel calls refund once.
+    /// </summary>
+    [HttpPost("{id:guid}/cancel")]
+    [ProducesResponseType<AdminOrderDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<AdminOrderDto>> Cancel(Guid id, CancellationToken ct)
+    {
+        var refusal = await payments.CancelByBoxOfficeAsync(id, ct);
+        if (refusal == CancelRefusals.NotFound)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
+        }
+
+        if (refusal is not null)
+        {
+            var problem = ProblemDetailsFactory.CreateProblemDetails(
+                HttpContext, StatusCodes.Status409Conflict, "Order cannot be cancelled.");
+            problem.Extensions["reason"] = refusal;
+            return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
+        }
+
+        return (await ReadAsync([id], ct)).FirstOrDefault() is { } order
+            ? order
+            : Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");
+    }
+
+    /// <summary>The rows for these orders, in the order of <paramref name="ids"/>.</summary>
+    private async Task<List<AdminOrderDto>> ReadAsync(List<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = await db.Orders.AsNoTracking()
+            .Where(o => ids.Contains(o.Id))
+            .Select(o => new
+            {
+                o.Id,
+                o.Status,
+                o.Amount,
+                o.RefundReason,
+                o.Language,
+                Seats = o.Seats.OrderBy(s => s.Row).ThenBy(s => s.Number)
+                    .Select(s => new AdminOrderSeatDto(s.Row, s.Number)).ToList(),
+                Screening = db.Screenings.Where(s => s.Id == o.ScreeningId)
+                    .Select(s => new
+                    {
+                        s.Movie.Title,
+                        s.StartsAt,
+                        s.Status,
+                        Auditorium = db.Auditoriums.Where(a => a.Id == s.AuditoriumId).Select(a => a.Name).First(),
+                    })
+                    .First(),
+            })
+            .ToListAsync(ct);
+        var used = await db.Tickets.AsNoTracking()
+            .Where(t => ids.Contains(t.OrderId) && t.Status == TicketStatus.Used)
+            .Select(t => t.OrderId)
+            .Distinct()
+            .ToListAsync(ct);
+        var confirming = await db.OutgoingEmails.AsNoTracking()
+            .Where(e => ids.Contains(e.OrderId) && e.Kind == OutgoingEmailKind.Confirmation
+                && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed))
+            .Select(e => e.OrderId)
+            .Distinct()
+            .ToListAsync(ct);
+
+        var now = clock.GetUtcNow();
+        var byId = rows.ToDictionary(r => r.Id);
+        return [.. ids.Where(byId.ContainsKey).Select(id =>
+        {
+            var r = byId[id];
+            // The cancel's own order of refusals: not Paid, the screening, the confirmation, a used ticket.
+            var reason = r.Status != OrderStatus.Paid ? CancelRefusals.NotPaid
+                : CancelRules.BoxOfficeRefusal(r.Screening.Status, r.Screening.StartsAt, now)
+                    ?? (confirming.Contains(id) ? CancelRefusals.Confirming : null)
+                    ?? (used.Contains(id) ? CancelRefusals.TicketUsed : null);
+            return new AdminOrderDto(
+                r.Id, r.Screening.Title, r.Screening.StartsAt, r.Screening.Auditorium, r.Seats, r.Amount,
+                r.Status.ToString(), r.RefundReason, reason is null, reason, r.Language);
+        })];
+    }
+}

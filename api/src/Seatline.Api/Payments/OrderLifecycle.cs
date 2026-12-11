@@ -205,7 +205,7 @@ public sealed class OrderLifecycle(
             ct);
 
     /// <summary>
-    /// Releases the seats of orders cancelled by "no email, no charge" or by their customer that are still sold: the
+    /// Releases the seats of orders cancelled by "no email, no charge", by their customer or by the box office that are still sold: the
     /// release right after the cancellation failed or the process died before it. Skips holds another order of which
     /// is Paid and screenings that have started (those seats stay sold for good, so they are not looked at again).
     /// Orders refunded for a cancelled screening keep their seats sold and are not looked at.
@@ -218,7 +218,8 @@ public sealed class OrderLifecycle(
             var now = clock.GetUtcNow();
             orderIds = await db.Orders.AsNoTracking()
                 .Where(o => (o.RefundReason == RefundReasons.EmailUndeliverable
-                        || o.RefundReason == RefundReasons.CustomerCancelled)
+                        || o.RefundReason == RefundReasons.CustomerCancelled
+                        || o.RefundReason == RefundReasons.BoxOfficeCancelled)
                     && (o.Status == OrderStatus.Refunding || o.Status == OrderStatus.Refunded)
                     && db.SeatReservations.Any(r => r.HoldId == o.HoldId && r.Status == ReservationStatus.Sold)
                     && !db.Orders.Any(p => p.HoldId == o.HoldId && p.Status == OrderStatus.Paid)

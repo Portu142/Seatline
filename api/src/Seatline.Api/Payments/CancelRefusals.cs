@@ -23,4 +23,7 @@ public static class CancelRefusals
 
     /// <summary>The screening was cancelled: the box office refund handles the order.</summary>
     public const string ScreeningCancelled = "screening_cancelled";
+
+    /// <summary>The screening has started: the box office may no longer cancel the order (customers get <see cref="TooLate"/>).</summary>
+    public const string ScreeningStarted = "screening_started";
 }

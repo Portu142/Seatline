@@ -59,11 +59,46 @@ public sealed class CancellationEmailTests
         Assert.Equal("Compra cancelada: A film", email.Subject);
         foreach (var body in new[] { email.HtmlBody, email.TextBody })
         {
-            Assert.Contains("Hemos cancelado tu compra", body);
+            Assert.Contains("Tu compra se ha cancelado", body);
             Assert.Contains("El cine ha cancelado esta sesión.", body);
             Assert.Contains("Fila E, butaca 10 · General", body);
             Assert.Contains("Reembolsado: " + TicketEmailRenderer.Price(doc, 13.39m), body);
             Assert.Contains("El dinero vuelve a la tarjeta con la que pagaste.", body);
+        }
+    }
+
+    [Fact]
+    public void Box_office_cancellation_reason_line_in_english_and_spanish()
+    {
+        var english = new CancellationEmailRenderer().Render(Document("en", false), RefundReasons.BoxOfficeCancelled);
+        var spanish = new CancellationEmailRenderer().Render(Document("es", false), RefundReasons.BoxOfficeCancelled);
+
+        Assert.Contains("The box office cancelled this purchase.", english.HtmlBody);
+        Assert.Contains("The box office cancelled this purchase.", english.TextBody);
+        Assert.Contains("La taquilla ha anulado esta compra.", spanish.HtmlBody);
+        Assert.Contains("La taquilla ha anulado esta compra.", spanish.TextBody);
+        Assert.Equal("Purchase cancelled: A film", english.Subject);
+        Assert.Equal("Compra cancelada: A film", spanish.Subject);
+    }
+
+    [Theory]
+    [InlineData(RefundReasons.CustomerCancelled)]
+    [InlineData(RefundReasons.BoxOfficeCancelled)]
+    [InlineData(RefundReasons.ScreeningCancelled)]
+    public void The_heading_is_neutral_for_every_reason(string reason)
+    {
+        var english = new CancellationEmailRenderer().Render(Document("en", false), reason);
+        var spanish = new CancellationEmailRenderer().Render(Document("es", false), reason);
+
+        foreach (var body in new[] { english.HtmlBody, english.TextBody })
+        {
+            Assert.Contains("Your purchase has been cancelled", body);
+        }
+
+        foreach (var body in new[] { spanish.HtmlBody, spanish.TextBody })
+        {
+            Assert.Contains("Tu compra se ha cancelado", body);
+            Assert.DoesNotContain("Hemos cancelado tu compra", body);
         }
     }
 

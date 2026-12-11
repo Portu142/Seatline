@@ -129,6 +129,26 @@ public sealed class PaymentEventHandler(
     }
 
     /// <summary>
+    /// The box office cancels any customer's Paid order (reason <see cref="RefundReasons.BoxOfficeCancelled"/>), until
+    /// the screening starts (no cancellation window). Same locked step, release and two-phase refund as
+    /// <see cref="CancelByCustomerAsync"/>, without an ownership check. Null when this call cancelled the order;
+    /// otherwise a <see cref="CancelRefusals"/> value (<see cref="CancelRefusals.NotFound"/> for an unknown order)
+    /// and nothing changed.
+    /// </summary>
+    public async Task<string?> CancelByBoxOfficeAsync(Guid orderId, CancellationToken ct)
+    {
+        var refusal = await CancelPaidAsync(orderId, RefundReasons.BoxOfficeCancelled, ownerId: null, ct);
+        if (refusal is not null)
+        {
+            return refusal;
+        }
+
+        await ReleaseAfterCancelAsync(orderId, ct);
+        await CompleteRefundAsync(orderId, ct);
+        return null;
+    }
+
+    /// <summary>
     /// The customer cancels their own Paid order (reason <see cref="RefundReasons.CustomerCancelled"/>): tickets
     /// Cancelled, the order Refunding and the cancellation email queued in one committed step; then the seats go back
     /// on sale; then the two-phase refund. Null when this call cancelled the order (the refund was attempted: the order
@@ -175,7 +195,7 @@ public sealed class PaymentEventHandler(
     }
 
     /// <summary>
-    /// Puts the seats of an order cancelled by "no email, no charge" or by its customer back on sale, unless the
+    /// Puts the seats of an order cancelled by "no email, no charge", by its customer or by the box office back on sale, unless the
     /// screening has started or another order of the same hold is Paid (it adopted the still-sold seats: releasing them
     /// would sell them twice). Idempotent by hold; called right after the cancellation and by the sweeper
     /// (<see cref="OrderLifecycle.ReleaseCancelledSeatsAsync"/>) until no sold seat of the hold is left. Orders
@@ -231,7 +251,8 @@ public sealed class PaymentEventHandler(
 
     /// <summary>The refund reasons whose cancellation puts the seats back on sale.</summary>
     internal static bool ReleasesSeats(string? refundReason) =>
-        refundReason is RefundReasons.EmailUndeliverable or RefundReasons.CustomerCancelled;
+        refundReason is RefundReasons.EmailUndeliverable or RefundReasons.CustomerCancelled
+            or RefundReasons.BoxOfficeCancelled;
 
     /// <summary>
     /// Releases the seats right after a cancel committed. The order is already cancelled, so the money must not wait
@@ -299,8 +320,8 @@ public sealed class PaymentEventHandler(
         }
 
         var undeliverable = reason == RefundReasons.EmailUndeliverable;
-        if (reason == RefundReasons.CustomerCancelled
-            && await CustomerRefusalAsync(orderId, screening.Status, screening.StartsAt, now, ct) is { } refusal)
+        if (reason is RefundReasons.CustomerCancelled or RefundReasons.BoxOfficeCancelled
+            && await CancelRefusalAsync(orderId, reason, screening.Status, screening.StartsAt, now, ct) is { } refusal)
         {
             await transaction.CommitAsync(ct);
             return refusal;
@@ -388,21 +409,31 @@ public sealed class PaymentEventHandler(
     /// refund handles it), the window has closed (inclusive deadline: exactly <c>StartsAt - Window</c> is allowed), or
     /// the confirmation email is still Pending or Failed ("no email, no charge" may still cancel it, and a confirmation
     /// must never go out after a cancel). An order without a confirmation row may be cancelled. Null when allowed.
+    /// For the box office (<see cref="RefundReasons.BoxOfficeCancelled"/>) the first two become
+    /// <see cref="CancelRules.BoxOfficeRefusal"/> (screening cancelled, or started: no window), then the same
+    /// confirmation check.
     /// </summary>
     /// <remarks>
     /// Read under the order row lock. A confirmation that is Sent or NotSent never becomes Pending again, and a Paid
     /// order only gains a missing row from the startup ticket backfill, as NotSent, so the answer cannot go stale
     /// before the commit.
     /// </remarks>
-    private async Task<string?> CustomerRefusalAsync(
-        Guid orderId, ScreeningStatus screeningStatus, DateTimeOffset startsAt, DateTimeOffset now, CancellationToken ct)
+    private async Task<string?> CancelRefusalAsync(
+        Guid orderId, string reason, ScreeningStatus screeningStatus, DateTimeOffset startsAt, DateTimeOffset now,
+        CancellationToken ct)
     {
-        if (screeningStatus == ScreeningStatus.Cancelled)
+        if (reason == RefundReasons.BoxOfficeCancelled)
+        {
+            if (CancelRules.BoxOfficeRefusal(screeningStatus, startsAt, now) is { } boxOfficeRefusal)
+            {
+                return boxOfficeRefusal;
+            }
+        }
+        else if (screeningStatus == ScreeningStatus.Cancelled)
         {
             return CancelRefusals.ScreeningCancelled;
         }
-
-        if (CancelRules.IsTooLate(startsAt, now, cancellationOptions.Value.Window))
+        else if (CancelRules.IsTooLate(startsAt, now, cancellationOptions.Value.Window))
         {
             return CancelRefusals.TooLate;
         }

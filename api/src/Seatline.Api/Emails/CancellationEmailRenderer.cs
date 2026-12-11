@@ -9,7 +9,8 @@ namespace Seatline.Api.Emails;
 public interface ICancellationEmailRenderer
 {
     /// <param name="refundReason">
-    /// <see cref="RefundReasons.CustomerCancelled"/> or <see cref="RefundReasons.ScreeningCancelled"/>; any other
+    /// <see cref="RefundReasons.CustomerCancelled"/>, <see cref="RefundReasons.BoxOfficeCancelled"/> or
+    /// <see cref="RefundReasons.ScreeningCancelled"/>; any other
     /// reason throws <see cref="ArgumentOutOfRangeException"/> (no other reason sends a cancellation email).
     /// </param>
     RenderedEmail Render(TicketDocument doc, string refundReason);
@@ -31,6 +32,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
         Func<string, string> Subject,
         string Heading,
         string CustomerReason,
+        string BoxOfficeReason,
         string ScreeningReason,
         string Refunded,
         string RefundNote,
@@ -40,6 +42,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
         Subject: title => $"Purchase cancelled: {title}",
         Heading: "Your purchase has been cancelled",
         CustomerReason: "You cancelled this purchase.",
+        BoxOfficeReason: "The box office cancelled this purchase.",
         ScreeningReason: "The cinema cancelled this screening.",
         Refunded: "Refunded",
         RefundNote: "The money goes back to the card you paid with.",
@@ -47,8 +50,9 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
 
     private static readonly Copy Spanish = new(
         Subject: title => $"Compra cancelada: {title}",
-        Heading: "Hemos cancelado tu compra",
+        Heading: "Tu compra se ha cancelado",
         CustomerReason: "Has cancelado esta compra.",
+        BoxOfficeReason: "La taquilla ha anulado esta compra.",
         ScreeningReason: "El cine ha cancelado esta sesión.",
         Refunded: "Reembolsado",
         RefundNote: "El dinero vuelve a la tarjeta con la que pagaste.",
@@ -60,9 +64,10 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
         var reason = refundReason switch
         {
             RefundReasons.CustomerCancelled => copy.CustomerReason,
+            RefundReasons.BoxOfficeCancelled => copy.BoxOfficeReason,
             RefundReasons.ScreeningCancelled => copy.ScreeningReason,
             _ => throw new ArgumentOutOfRangeException(
-                nameof(refundReason), refundReason, "Only customer and screening cancellations send an email."),
+                nameof(refundReason), refundReason, "Only customer, box office and screening cancellations send an email."),
         };
 
         var labels = TicketEmailRenderer.Labels(doc);
