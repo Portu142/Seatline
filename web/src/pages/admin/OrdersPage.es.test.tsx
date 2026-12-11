@@ -16,7 +16,7 @@ const order: AdminOrder = {
   id: 'o1',
   movieTitle: 'Dune',
   startsAt: '2026-12-20T18:00:00Z',
-  auditorium: 'Sala 1',
+  auditorium: 'Hall 1',
   seats: [
     { row: 'J', number: 14 },
     { row: 'J', number: 15 },
@@ -56,6 +56,8 @@ test('in Spanish the rows show 17,00 € and the dialog asks in Spanish', async 
   expect(text).toContain('J14, J15')
   expect(text.replace(/\s/g, ' ')).toContain('17,00 €')
   expect(text).toContain('Pagada')
+  expect(text).toContain('Sala 1')
+  expect(text).not.toContain('Hall 1')
 
   expect(t.admin.orders).toBe('Compras')
   await click(button(kit.container, 'Anular Dune, J14, J15'))

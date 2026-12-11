@@ -128,7 +128,7 @@ export function OrdersPage() {
               <div className="min-w-0">
                 <p className="font-medium text-ink">{order.movieTitle}</p>
                 <p className="text-sm text-ink-soft">
-                  {formatShortDate(order.startsAt)} · {formatTime(order.startsAt)} · {order.auditorium}
+                  {formatShortDate(order.startsAt)} · {formatTime(order.startsAt)} · {t.screeningForm.hallName(order.auditorium)}
                 </p>
                 <p className="text-sm text-ink-soft">
                   {seatNames(order)} · {formatEuro(order.total)} · {t.adminOrders.status[order.status] ?? order.status}
