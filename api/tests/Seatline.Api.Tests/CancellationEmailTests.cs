@@ -51,6 +51,7 @@ public sealed class CancellationEmailTests
 
         var email = new CancellationEmailRenderer().Render(doc, Notice(reason, 8.50m, seatsRemain: true));
 
+        Assert.Equal(language == "en" ? "Seats cancelled: A film" : "Butacas canceladas: A film", email.Subject);
         foreach (var body in new[] { email.HtmlBody, email.TextBody })
         {
             Assert.Contains(heading, body);

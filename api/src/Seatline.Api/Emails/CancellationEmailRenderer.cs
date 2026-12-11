@@ -36,6 +36,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
 
     private sealed record Copy(
         Func<string, string> Subject,
+        Func<string, string> PartialSubject,
         string Heading,
         string PartialHeading,
         string CustomerReason,
@@ -50,6 +51,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
 
     private static readonly Copy English = new(
         Subject: title => $"Purchase cancelled: {title}",
+        PartialSubject: title => $"Seats cancelled: {title}",
         Heading: "Your purchase has been cancelled",
         PartialHeading: "Some seats of your purchase have been cancelled",
         CustomerReason: "You cancelled this purchase.",
@@ -64,6 +66,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
 
     private static readonly Copy Spanish = new(
         Subject: title => $"Compra cancelada: {title}",
+        PartialSubject: title => $"Butacas canceladas: {title}",
         Heading: "Tu compra se ha cancelado",
         PartialHeading: "Se han cancelado butacas de tu compra",
         CustomerReason: "Has cancelado esta compra.",
@@ -100,7 +103,7 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
         var refunded = $"{copy.Refunded}: {TicketEmailRenderer.Price(doc, notice.Amount)}";
         var heading = partial ? copy.PartialHeading : copy.Heading;
         var remain = partial ? copy.SeatsRemain : null;
-        var subject = copy.Subject(doc.MovieTitle);
+        var subject = partial ? copy.PartialSubject(doc.MovieTitle) : copy.Subject(doc.MovieTitle);
 
         return new RenderedEmail(
             subject,
