@@ -304,12 +304,20 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
             Assert.Contains(order.Language, new[] { OrderLanguages.English, OrderLanguages.Spanish });
 
             var held = reservations[order.HoldId].ToList();
-            Assert.Equal(order.Seats.Count, held.Count);
             var issued = tickets[order.Id].ToList();
             Assert.Equal(order.Seats.Count, issued.Count);
+            // A partly cancelled order keeps no reservation for its cancelled seat (the dedicated test covers it).
+            var gone = issued.Where(t => t.Status == TicketStatus.Cancelled).Select(t => t.SeatId).ToHashSet();
+            Assert.Equal(order.Seats.Count - gone.Count, held.Count);
             foreach (var seat in order.Seats)
             {
                 Assert.Equal(HallLayout.SeatId(seat.Row, seat.Number), seat.SeatId);
+
+                if (gone.Contains(seat.SeatId))
+                {
+                    Assert.DoesNotContain(held, r => r.SeatId == seat.SeatId);
+                    continue;
+                }
 
                 var reservation = Assert.Single(held, r => r.SeatId == seat.SeatId);
                 Assert.Equal(ReservationStatus.Sold, reservation.Status);
@@ -369,6 +377,51 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         Assert.Equal(0, await SeedAsync());
         Assert.Equal(before, await CountsAsync());
         Assert.Equal(3, await _db.Orders.CountAsync(o => o.Status == OrderStatus.Refunded, Ct));
+    }
+
+    [Fact]
+    public async Task Seeds_one_partly_cancelled_order()
+    {
+        await SeedAsync();
+
+        var upcomingIds = (await ScreeningsAsync()).Where(s => s.StartsAt > Now).Select(s => s.Id).ToHashSet();
+        var order = await _db.Orders.AsNoTracking().Include(o => o.Seats).SingleAsync(
+            o => o.Status == OrderStatus.Paid
+                && _db.Refunds.Any(r => r.OrderId == o.Id && !r.ClosesOrder), Ct);
+        Assert.Contains(order.ScreeningId, upcomingIds);
+        Assert.Null(order.RefundReason);
+        Assert.Null(order.ClosedAt);
+
+        var record = Assert.Single(await _db.Refunds.AsNoTracking().Where(r => r.OrderId == order.Id).ToListAsync(Ct));
+        Assert.Equal(RefundReasons.CustomerCancelled, record.Reason);
+        Assert.Equal(RefundStatus.Refunded, record.Status);
+        Assert.False(record.ClosesOrder);
+        Assert.Equal(Refund.KeyFor(record.Id), record.IdempotencyKey);
+        Assert.NotNull(record.CompletedAt);
+        Assert.True(record.CompletedAt <= Now);
+
+        var tickets = await _db.Tickets.AsNoTracking().Where(t => t.OrderId == order.Id).ToListAsync(Ct);
+        var cancelled = Assert.Single(tickets, t => t.Status == TicketStatus.Cancelled);
+        Assert.Equal(record.Id, cancelled.RefundId);
+        Assert.Equal(cancelled.PaidPrice, record.Amount);
+        Assert.Contains(tickets, t => t.Status == TicketStatus.Valid);
+        Assert.All(tickets.Where(t => t.Status != TicketStatus.Cancelled), t => Assert.Null(t.RefundId));
+
+        var reservations = await _db.SeatReservations.AsNoTracking().Where(r => r.HoldId == order.HoldId).ToListAsync(Ct);
+        Assert.DoesNotContain(reservations, r => r.SeatId == cancelled.SeatId);
+        Assert.Equal(tickets.Count - 1, reservations.Count);
+        Assert.All(reservations, r => Assert.Equal(ReservationStatus.Sold, r.Status));
+
+        var email = Assert.Single(await _db.OutgoingEmails.AsNoTracking().Where(e => e.OrderId == order.Id).ToListAsync(Ct));
+        Assert.Equal(OutgoingEmailKind.Cancellation, email.Kind);
+        Assert.Equal(OutgoingEmailStatus.NotSent, email.Status);
+        Assert.Equal(record.Id, email.RefundId);
+
+        // Reseeding adds nothing.
+        var before = await CountsAsync();
+        Assert.Equal(0, await SeedAsync());
+        Assert.Equal(before, await CountsAsync());
+        Assert.Equal(1, await _db.Refunds.CountAsync(r => !r.ClosesOrder, Ct));
     }
 
     [Fact]
@@ -543,9 +596,10 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         // for the in-app viewer (customer@'s one each, the cancelled ones a confirmation and a cancellation).
         var customer = await UserIdAsync("customer@seatline.dev");
         var emails = await _db.OutgoingEmails.AsNoTracking().ToListAsync(Ct);
-        Assert.Equal(2 + 2 * DemoSalesSeeder.CancelledOrders, emails.Count);
+        Assert.Equal(2 + 2 * DemoSalesSeeder.CancelledOrders + DemoSalesSeeder.PartlyCancelledOrders, emails.Count);
         Assert.All(emails, e => Assert.Equal(OutgoingEmailStatus.NotSent, e.Status));
-        var emailed = await _db.Orders.Where(o => o.UserId == customer || o.Status == OrderStatus.Refunded)
+        var emailed = await _db.Orders.Where(o => o.UserId == customer || o.Status == OrderStatus.Refunded
+                || _db.Refunds.Any(r => r.OrderId == o.Id && !r.ClosesOrder))
             .Select(o => o.Id).ToListAsync(Ct);
         Assert.Equal(emailed.Order(), emails.Select(e => e.OrderId).Distinct().Order());
     }
@@ -592,8 +646,8 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         var result = await backfill.RunAsync(Ct);
 
         Assert.Equal(new BackfillResult(0, 0), result);
-        // customer@'s two and the cancelled orders' pairs, all written by the seeder
-        Assert.Equal(2 + 2 * DemoSalesSeeder.CancelledOrders, await _db.OutgoingEmails.CountAsync(Ct));
+        // customer@'s two, the cancelled orders' pairs and the partly cancelled one's notice, all written by the seeder
+        Assert.Equal(2 + 2 * DemoSalesSeeder.CancelledOrders + DemoSalesSeeder.PartlyCancelledOrders, await _db.OutgoingEmails.CountAsync(Ct));
     }
 
     [Fact]

@@ -59,8 +59,9 @@ of the same code says "Already used".
   <img src="docs/media/mobile-tickets.png" alt="My tickets on a phone: the scanned ticket shows Used, the other one Valid" width="390">
 </p>
 
-**Cancel a purchase, get your money back.** A customer can cancel a whole purchase from its order page until 2 hours
-before the screening and is refunded in full; the seats go back on sale and a cancellation email confirms it. If the
+**Cancel a purchase, get your money back.** A customer can cancel a whole purchase, or just some of its seats, from
+its order page until 2 hours before the screening and is refunded for the seats cancelled; the seats go back on sale
+and a cancellation email confirms it. If the
 box office cancels a screening that has sales, every buyer is refunded automatically.
 See [Cancellations and refunds](#cancellations-and-refunds).
 
@@ -221,17 +222,28 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
 
 - **Customer cancel.** The order page shows **Cancel purchase** (with a confirmation dialog) once the confirmation
   email is out, until `StartsAt - Window`. `Cancellations__Window` defaults to 2 hours; the deadline is inclusive, and
-  the order's `cancellableUntil` field tells the web when it ends. The whole order is cancelled and the full amount
-  paid is refunded (no fee, no partial cancels).
-- **Same safe path as "no email, no charge".** Under the order and hold-payment locks the `Valid` tickets become
-  `Cancelled`, the order goes to `Refunding` and the cancellation email is queued, all in one commit. Afterwards the
-  seats go back on sale and the usual two-phase refund (`refund-{orderId}`) runs with no lock held. A double tap or two
-  tabs produce one cancel, one refund and one email; the rest are refused with a 409.
+  the order's `cancellableUntil` field tells the web when it ends. The dialog lists the order's `Valid` seats as
+  checkboxes, all ticked: the customer unticks the ones to keep and is refunded the price paid for the rest (no
+  fee). Cancelling every seat closes the order; cancelling some leaves it `Paid` with the others still valid.
+- **Choosing seats.** `POST /api/orders/{id}/cancel` takes an optional body `{ "ticketIds": [...] }`. Without a body
+  (or with no ids, or an empty list) every `Valid` seat is cancelled, as before; an id that is not a ticket of the
+  order is a 400. A chosen seat already cancelled is refused with `already_cancelled`.
+- **Refund records.** Every refund is a row of its own (amount, reason, `Pending` then `Refunded`, whether it closes
+  the order) and its cancelled tickets point to it. Each record has one idempotency key (`refund-{refundId}`), so a
+  retry never refunds twice. The cancel that leaves no seat standing refunds the remainder (the order's amount minus
+  what earlier records refunded), so rounding never leaves cents behind. A record the gateway has not completed stays
+  `Pending` and the sweeper resumes it. The order page lists the refunds under the tickets (**Refunds**: date, seats,
+  amount, status) and each one has its own cancellation email.
+- **Same safe path as "no email, no charge".** Under the order and hold-payment locks the chosen tickets become
+  `Cancelled`, the refund record is added (the order goes to `Refunding` only when it is the last seat) and the
+  cancellation email is queued, all in one commit. Afterwards the seats go back on sale and the usual two-phase refund
+  runs with no lock held. A double tap or two tabs produce one cancel, one refund and one email; the rest are refused
+  with a 409.
 - **Refusals.** `POST /api/orders/{id}/cancel` answers 409 with a `reason`: `not_paid` (already cancelled or never
   sold), `confirming` (the confirmation email is still being sent), `too_late` (inside the window),
-  `ticket_used` and `screening_cancelled`. Someone else's order is a 404. The web translates the code.
-- **Used tickets are never refunded by a customer.** If any ticket was already scanned at the door, the cancel rolls
-  back and answers `ticket_used`. A cancel racing a door scan has exactly one winner.
+  `already_cancelled` (a chosen seat was cancelled meanwhile), `ticket_used` and `screening_cancelled`. Someone else's order is a 404. The web translates the code.
+- **Used tickets are never refunded by a customer.** If a chosen seat was already scanned at the door, the cancel
+  rolls back and answers `ticket_used`; seats already used that were not chosen do not matter. A cancel racing a door scan has exactly one winner.
 - **The box office cancels a single order.** The **Purchases** tab of `/admin` finds a customer by their full email
   (trimmed, case-insensitive) and lists their Paid, Refunding and Refunded orders, newest first (at most 50), each
   with a **Cancel** button on those that can still be cancelled (the others say why). The order can be cancelled until its screening starts (no 2-hour window), never when a
@@ -254,7 +266,9 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
 - **My tickets** links each row to its order (**View purchase**), where a cancelled order shows as refunded.
 - **Demo data.** The seeder includes three customer-cancelled orders in upcoming screenings (Refunded, tickets
   `Cancelled`, seats free, a `NotSent` confirmation and cancellation email each), they appear in My tickets (Cancelled)
-  and on their order page (Refunded, "You cancelled..."), and are left out of sales revenue and counts.
+  and on their order page (Refunded, "You cancelled..."), and are left out of sales revenue and counts. One more
+  upcoming order is partly cancelled: still `Paid`, its last seat `Cancelled` with its own refund record and a
+  `NotSent` cancellation email, the other seats valid.
 
 ## Door validation and occupancy
 
@@ -357,7 +371,7 @@ demo from a clean state, start from a fresh volume: `docker compose down -v && d
 
 ### End-to-end tests
 
-Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, and no
+Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, a customer cancels one of two seats and keeps the other, and no
 page overflows at 375 px. The `e2e` job in CI runs them on every pull request. Locally, start a throwaway stack (its own
 project name and database volume, no demo catalogue) and point the specs at it:
 

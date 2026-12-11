@@ -22,7 +22,9 @@ namespace Seatline.Api.Data;
 /// is filled only while it has no order (any status) and no reservation, so real sales are never mixed with seeded
 /// ones. Each screening is one transaction: the unique indexes still apply, and a violation rolls back that screening
 /// only. On every run, tickets of seeded orders whose screening has since started are marked Used by the same
-/// per-order rule (see <c>AgeAsync</c>), so a long-lived database keeps looking used.
+/// per-order rule (see <c>AgeAsync</c>), so a long-lived database keeps looking used. One more upcoming screening
+/// gets <see cref="PartlyCancelledOrders"/> order that stays Paid but whose last seat was cancelled (a Refunded
+/// record that does not close the order, that ticket Cancelled, its seat free, a NotSent cancellation row).
 /// </summary>
 public static class DemoSalesSeeder
 {
@@ -30,6 +32,9 @@ public static class DemoSalesSeeder
 
     /// <summary>How many seeded orders are customer-cancelled (one in each of that many upcoming screenings).</summary>
     public const int CancelledOrders = 3;
+
+    /// <summary>How many seeded orders are partly cancelled: Paid, with one seat cancelled and refunded.</summary>
+    public const int PartlyCancelledOrders = 1;
 
     /// <summary>Seats every upcoming screening keeps free, so the demo can always buy (the 85 % cap leaves 30).</summary>
     public const int MinFreeSeatsUpcoming = 30;
@@ -148,13 +153,14 @@ public static class DemoSalesSeeder
         }
 
         var cancelling = await CancellationScreeningsAsync(db, screenings, now, ct);
+        var partly = await PartialCancellationScreeningAsync(db, screenings, cancelling, now, ct);
         var filled = 0;
         foreach (var screening in screenings)
         {
             Guid? customerId = screening == customerUpcoming || screening == customerPast ? customer!.Id : null;
             if (await FillAsync(
                 db, documents, composer, screening, audience, customerId, validator, pricing, now, zone,
-                cancelling.Contains(screening), ct))
+                cancelling.Contains(screening), screening == partly, ct))
             {
                 filled++;
             }
@@ -187,6 +193,30 @@ public static class DemoSalesSeeder
         return [.. Enumerable.Range(1, CancelledOrders).Select(n => upcoming[n * upcoming.Count / (CancelledOrders + 1)])];
     }
 
+    /// <summary>
+    /// The upcoming screening (not one of the fully cancelled ones) whose first group of two or more seats cancels
+    /// its last seat: about three eighths of the way through the upcoming ones. None once a seeded partial
+    /// cancellation exists, so a later run for newly created screenings does not add more.
+    /// </summary>
+    private static async Task<Candidate?> PartialCancellationScreeningAsync(
+        AppDbContext db,
+        IReadOnlyList<Candidate> screenings,
+        HashSet<Candidate> cancelling,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        if (await db.Refunds.AnyAsync(
+                r => !r.ClosesOrder
+                    && db.Orders.Any(o => o.Id == r.OrderId
+                        && o.ProviderPaymentId != null && o.ProviderPaymentId.StartsWith(PaymentIdPrefix)), ct))
+        {
+            return null;
+        }
+
+        var upcoming = screenings.Where(s => s.StartsAt > now && !cancelling.Contains(s)).ToList();
+        return upcoming.Count == 0 ? null : upcoming[upcoming.Count * 3 / 8];
+    }
+
     private static async Task<bool> FillAsync(
         AppDbContext db,
         TicketDocuments documents,
@@ -199,6 +229,7 @@ public static class DemoSalesSeeder
         DateTimeOffset now,
         TimeZoneInfo zone,
         bool cancelOne,
+        bool partlyCancelOne,
         CancellationToken ct)
     {
         var snapshot = pricing.Snapshot();
@@ -240,11 +271,18 @@ public static class DemoSalesSeeder
                 var language = plan.Random.NextDouble() < 0.75 ? OrderLanguages.Spanish : OrderLanguages.English;
                 var cancelled = cancelOne;
                 cancelOne = false; // the first group of the screening is the one that cancels
+                var partly = partlyCancelOne && seats.Count >= 2; // the first group of two or more is the one
+                partlyCancelOne &= !partly;
                 var (order, tickets) = plan.Add(
-                    db, audience[plan.Random.Next(audience.Count)], seats, language, forceUsed: false, allowCoupon: true, cancelled);
+                    db, audience[plan.Random.Next(audience.Count)], seats, language, forceUsed: false, allowCoupon: true,
+                    cancelled, partly);
                 if (cancelled)
                 {
                     await AddCancellationEmailsAsync(db, documents, composer, order, tickets, ct);
+                }
+                else if (partly)
+                {
+                    await AddPartialCancellationEmailAsync(db, documents, composer, order, tickets, ct);
                 }
             }
 
@@ -293,6 +331,29 @@ public static class DemoSalesSeeder
             sendingEnabled: false,
             order.ClosedAt!.Value);
         db.OutgoingEmails.Add(email);
+    }
+
+    /// <summary>
+    /// The notice of a partial cancel: only the cancelled seat's ticket, linked to its refund record, "the other seats
+    /// are still valid". The order's confirmation is not part of the seed (as with any order that is not customer@'s).
+    /// </summary>
+    private static async Task AddPartialCancellationEmailAsync(
+        AppDbContext db,
+        TicketDocuments documents,
+        TicketEmailComposer composer,
+        Order order,
+        IReadOnlyList<Ticket> tickets,
+        CancellationToken ct)
+    {
+        var cancelled = tickets.Single(t => t.Status == TicketStatus.Cancelled);
+        var refund = db.Refunds.Local.Single(r => r.Id == cancelled.RefundId);
+        var document = await documents.ForIssuedAsync(order, [cancelled], ct);
+        db.OutgoingEmails.Add(composer.ComposeCancellation(
+            document,
+            refund.Id,
+            new CancellationNotice(RefundReasons.CustomerCancelled, refund.Amount, SeatsRemain: true),
+            sendingEnabled: false,
+            refund.CreatedAt));
     }
 
     private static async Task<IReadOnlyList<Guid>> EnsureAudienceAsync(
@@ -535,7 +596,8 @@ public static class DemoSalesSeeder
             string language,
             bool forceUsed,
             bool allowCoupon,
-            bool cancelled = false)
+            bool cancelled = false,
+            bool partlyCancelled = false)
         {
             var latest = new[] { now, screening.StartsAt.AddMinutes(-10) }.Min();
             var paidAt = latest.AddMinutes(-Random.Next(0, 3 * 24 * 60));
@@ -593,8 +655,12 @@ public static class DemoSalesSeeder
                 order.ClosedAt = new[] { now, paidAt.AddMinutes(Random.Next(20, 24 * 60)) }.Min();
             }
 
+            // A partial cancel gives up the last seat (the group is one row: highest number): no reservation for it.
+            var given = partlyCancelled
+                ? order.Seats.OrderBy(x => x.Row, StringComparer.Ordinal).ThenBy(x => x.Number).Last()
+                : null;
             db.Orders.Add(order);
-            db.SeatReservations.AddRange(order.Seats.Where(_ => !cancelled).Select(seat => new SeatReservation
+            db.SeatReservations.AddRange(order.Seats.Where(seat => !cancelled && seat != given).Select(seat => new SeatReservation
             {
                 Id = Guid.CreateVersion7(createdAt),
                 ScreeningId = screening.Id,
@@ -638,6 +704,28 @@ public static class DemoSalesSeeder
                 {
                     ticket.RefundId = refund.Id;
                 }
+            }
+
+            if (given is not null)
+            {
+                // Cancelled some time after paying, never later than now; the order itself stays Paid.
+                var at = new[] { now, paidAt.AddMinutes(Random.Next(20, 24 * 60)) }.Min();
+                var ticket = tickets.Single(t => t.SeatId == given.SeatId);
+                var refund = new Refund
+                {
+                    Id = Guid.CreateVersion7(at),
+                    OrderId = orderId,
+                    Amount = ticket.PaidPrice,
+                    Reason = RefundReasons.CustomerCancelled,
+                    Status = RefundStatus.Refunded,
+                    ClosesOrder = false,
+                    CreatedAt = at,
+                    CompletedAt = at,
+                };
+                refund.IdempotencyKey = Refund.KeyFor(refund.Id);
+                db.Refunds.Add(refund);
+                ticket.Status = TicketStatus.Cancelled;
+                ticket.RefundId = refund.Id;
             }
 
             db.Tickets.AddRange(tickets);

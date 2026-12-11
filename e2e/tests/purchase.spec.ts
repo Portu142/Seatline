@@ -129,3 +129,62 @@ test('customer cancels a purchase and sees it refunded', async ({ page, request 
   await expect(purchase.getByText('Cancelled', { exact: true })).toBeVisible()
   await expect(purchase.getByRole('button', { name: /^Show QR for / })).toHaveCount(0)
 })
+
+test('customer cancels one of two seats and keeps the other', async ({ page, request }) => {
+  const title = `E2E Partial ${Date.now()}`
+  const adminToken = await apiLogin(request, accounts.admin)
+  const movieId = await createMovie(request, adminToken, title)
+  // Five hours out: well before the 2-hour cancellation deadline.
+  const screeningId = await createScreening(request, adminToken, movieId, 300)
+
+  await signInThroughTheForm(page, accounts.customer)
+  await page.goto(`/screenings/${screeningId}`)
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+  const free = page.getByRole('button', { name: /available$/ })
+  await free.first().click()
+  await free.first().click()
+  await expect(page.getByRole('button', { name: /chosen$/ })).toHaveCount(2)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('button', { name: /^Pay / }).click()
+  await expect(page).toHaveURL(/\/pay\/simulated\//)
+  await page.getByRole('button', { name: /^Pay / }).click()
+  await expect(page.getByRole('heading', { name: 'Purchase confirmed' })).toBeVisible()
+
+  // The button appears once the confirmation email is out (sent, or stored when sending is off): wait for it.
+  const cancel = page.getByRole('button', { name: 'Cancel purchase' })
+  await expect(cancel).toBeVisible({ timeout: 60_000 })
+  await cancel.click()
+
+  // Untick the second seat: only the first is cancelled and refunded.
+  const dialog = page.getByRole('dialog')
+  const seats = dialog.getByRole('checkbox')
+  await expect(seats).toHaveCount(2)
+  await expect(seats.nth(0)).toBeChecked()
+  await expect(seats.nth(1)).toBeChecked()
+  const labelOf = (index: number) => seats.nth(index).evaluate((box) => box.closest('label')?.textContent ?? '')
+  const cancelledSeat = (await labelOf(0)).split(' · ')[0]
+  const keptSeat = (await labelOf(1)).split(' · ')[0]
+  await seats.nth(1).uncheck()
+  await dialog.getByRole('button', { name: 'Yes, cancel and refund' }).click()
+
+  // The order stays confirmed, with one refund row for the cancelled seat.
+  await expect(page.getByRole('heading', { name: 'Purchase confirmed' })).toBeVisible()
+  const refunds = page.getByRole('region', { name: 'Refunds' })
+  await expect(refunds).toBeVisible({ timeout: 30_000 })
+  const rows = refunds.getByRole('listitem')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText(cancelledSeat)
+  await expect(rows.first()).toContainText('Refunded', { timeout: 30_000 })
+
+  // The ticket list: one seat cancelled, the other still valid.
+  await expect(page.getByText('Cancelled', { exact: true })).toHaveCount(1)
+  await expect(page.getByText('Valid', { exact: true })).toHaveCount(1)
+
+  // Cancel again: only the kept seat is left, ticked; this one closes the order.
+  await page.getByRole('button', { name: 'Cancel purchase' }).click()
+  await expect(seats).toHaveCount(1)
+  await expect(seats.first()).toBeChecked()
+  await expect(dialog).toContainText(keptSeat)
+  await dialog.getByRole('button', { name: 'Yes, cancel and refund' }).click()
+  await expect(page.getByRole('heading', { name: 'Your payment was refunded' })).toBeVisible({ timeout: 30_000 })
+})
