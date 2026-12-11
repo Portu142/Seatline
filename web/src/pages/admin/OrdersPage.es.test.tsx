@@ -50,7 +50,7 @@ test('in Spanish the rows show 17,00 € and the dialog asks in Spanish', async 
     orders: [order],
   })
   kit.render(<OrdersPage />)
-  setValue(field(kit.container, 'Email del cliente'), 'ana@seatline.dev')
+  setValue(field(kit.container, 'Correo del cliente'), 'ana@seatline.dev')
   await click(button(kit.container, 'Buscar'))
   const text = kit.container.textContent ?? ''
   expect(text).toContain('J14, J15')

@@ -89,6 +89,16 @@ describe('OrdersPage', () => {
     expect([...kit.container.querySelectorAll('button')].some((b) => b.textContent === t.adminOrders.cancelAction)).toBe(false)
   })
 
+  test('a purchase already refunding or refunded does not repeat it as a refusal', async () => {
+    vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(
+      result({ ...order, status: 'Refunded', cancellable: false, notCancellableReason: 'not_paid' }),
+    )
+    kit.render(<OrdersPage />)
+    await searchFor('ana@seatline.dev')
+    expect(kit.container.textContent).toContain(t.adminOrders.status.Refunded)
+    expect(kit.container.textContent).not.toContain(t.adminOrders.refusals.not_paid)
+  })
+
   test('an email with no purchases says so', async () => {
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue({ customer: null, orders: [] })
     kit.render(<OrdersPage />)
@@ -126,6 +136,11 @@ describe('OrdersPage', () => {
     expect([...kit.container.querySelectorAll('button')].some((b) => b.textContent === t.adminOrders.cancelAction)).toBe(false)
     expect(document.querySelector('dialog')).toBeNull()
     expect(search).toHaveBeenCalledTimes(1)
+    // The row does not repeat the status label as a refusal.
+    expect(kit.container.textContent).not.toContain(t.adminOrders.refusals.not_paid)
+    const status = kit.container.querySelector('[role="status"]')
+    expect(status?.textContent).toBe('Purchase cancelled. €17.00 refunded.')
+    expect(document.activeElement).toBe(status)
   })
 
   test('a refusal shows its reason and loads the real state again', async () => {
@@ -141,6 +156,7 @@ describe('OrdersPage', () => {
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(button(kit.container, t.adminOrders.confirmAction))
     expect(alertText()).toBe(t.adminOrders.refusals.ticket_used)
+    expect(document.querySelector('dialog')?.hasAttribute('open') ?? false).toBe(false)
     expect(search).toHaveBeenCalledTimes(2)
     expect([...kit.container.querySelectorAll('button')].some((b) => b.textContent === t.adminOrders.cancelAction)).toBe(false)
   })

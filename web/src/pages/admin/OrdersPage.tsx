@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
@@ -23,6 +23,8 @@ export function OrdersPage() {
   const [email, setEmail] = useState<string | null>(null)
   const [target, setTarget] = useState<AdminOrder | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [cancelled, setCancelled] = useState<AdminOrder | null>(null)
+  const cancelledRef = useRef<HTMLParagraphElement>(null)
 
   const searchKey = adminOrderQueryKeys.search(email ?? '')
   const search = useQuery({
@@ -39,6 +41,7 @@ export function OrdersPage() {
         current && { ...current, orders: current.orders.map((order) => (order.id === updated.id ? updated : order)) },
       )
       setTarget(null)
+      setCancelled(updated)
     },
     onError: (failure) => {
       const refusal = adminCancelRefusal(failure)
@@ -46,16 +49,23 @@ export function OrdersPage() {
         refusal ? t.adminOrders.refusals[refusal] : isClientError(failure) ? clientErrorMessage(failure) : humanError(failure),
       )
       setTarget(null)
+      setCancelled(null)
       // The order changed under the page: show its real state.
       void queryClient.invalidateQueries({ queryKey: searchKey })
     },
   })
+
+  // The Cancel button leaves with the order, so focus moves to the confirmation.
+  useEffect(() => {
+    if (cancelled) cancelledRef.current?.focus()
+  }, [cancelled])
 
   const onSearch = (event: SyntheticEvent) => {
     event.preventDefault()
     const value = typed.trim()
     if (value === '') return
     setActionError(null)
+    setCancelled(null)
     if (value === email) void search.refetch()
     else setEmail(value)
   }
@@ -93,6 +103,12 @@ export function OrdersPage() {
         </p>
       )}
 
+      {cancelled && (
+        <p ref={cancelledRef} role="status" tabIndex={-1} className="mt-4 alert">
+          {t.adminOrders.cancelled(formatEuro(cancelled.total))}
+        </p>
+      )}
+
       {search.isPending && search.isFetching && (
         <p role="status" className="mt-6 text-ink-soft">
           {t.adminOrders.loading}
@@ -117,7 +133,7 @@ export function OrdersPage() {
                 <p className="text-sm text-ink-soft">
                   {seatNames(order)} · {formatEuro(order.total)} · {t.adminOrders.status[order.status] ?? order.status}
                 </p>
-                {!order.cancellable && order.notCancellableReason && (
+                {!order.cancellable && order.notCancellableReason && order.notCancellableReason !== 'not_paid' && (
                   <p className="text-sm text-ink-soft">{t.adminOrders.refusals[order.notCancellableReason]}</p>
                 )}
               </div>
@@ -126,6 +142,7 @@ export function OrdersPage() {
                   type="button"
                   onClick={() => {
                     setActionError(null)
+                    setCancelled(null)
                     setTarget(order)
                   }}
                   aria-label={t.adminOrders.cancelLabel(order.movieTitle, seatNames(order))}

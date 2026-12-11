@@ -451,8 +451,9 @@ export const en = {
     keep: 'Keep purchase',
     confirmAction: 'Cancel and refund',
     working: 'Cancelling…',
+    cancelled: (amount: string) => `Purchase cancelled. ${amount} refunded.`,
     refusals: {
-      not_paid: 'Already cancelled or being refunded.',
+      not_paid: 'Already cancelled or refunded.',
       confirming: 'The confirmation email is still going out. Try again in a minute.',
       ticket_used: 'A ticket from this purchase has already been used.',
       screening_cancelled: 'The screening was cancelled, so this purchase is refunded automatically.',
