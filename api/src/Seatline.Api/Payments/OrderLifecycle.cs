@@ -186,8 +186,8 @@ public sealed class OrderLifecycle(
     /// next order still runs); <see cref="CancelPaidOrdersOfCancelledScreeningsAsync"/> retries it on the next sweep.
     /// </summary>
     /// <remarks>
-    /// Call only after the screening's Cancelled status has committed: <see cref="PaymentEventHandler.CancelForScreeningAsync"/>
-    /// re-reads it and does nothing for a screening that is not Cancelled. No lock is held across orders.
+    /// Call only after the screening's Cancelled status has committed:
+    /// <see cref="PaymentEventHandler.CancelForScreeningAsync"/> re-reads it and does nothing for a screening that is not Cancelled. No lock is held across orders.
     /// </remarks>
     public async Task CancelPaidOrdersOfScreeningAsync(Guid screeningId, CancellationToken ct) =>
         await CancelForScreeningAsync(
@@ -205,9 +205,9 @@ public sealed class OrderLifecycle(
             ct);
 
     /// <summary>
-    /// Releases the seats of orders cancelled by "no email, no charge", by their customer or by the box office that are still sold: the
-    /// release right after the cancellation failed or the process died before it. Skips holds another order of which
-    /// is Paid and screenings that have started (those seats stay sold for good, so they are not looked at again).
+    /// Releases the seats of orders cancelled by "no email, no charge", by their customer or by the box office that
+    /// are still sold: the release right after the cancellation failed or the process died before it. Skips holds
+    /// another order of which is Paid and screenings that have started (those seats stay sold for good, so they are not looked at again).
     /// Orders refunded for a cancelled screening keep their seats sold and are not looked at.
     /// </summary>
     public async Task ReleaseCancelledSeatsAsync(CancellationToken ct)

@@ -261,13 +261,19 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
         var screening = await NewScreeningAsync();
         var purchase = await BuyAsync(host, screening, OutgoingEmailStatus.Pending, null, "B1");
 
-        Assert.Equal(CancelRefusals.Confirming, await BoxOfficeCancelAsync(host.App, purchase.OrderId));
-        await SetConfirmationAsync(purchase.OrderId, OutgoingEmailStatus.Failed);
-        Assert.Equal(CancelRefusals.Confirming, await BoxOfficeCancelAsync(host.App, purchase.OrderId));
-        await SetConfirmationAsync(purchase.OrderId, OutgoingEmailStatus.Sent); // leave no Failed row for sweeps
+        try
+        {
+            Assert.Equal(CancelRefusals.Confirming, await BoxOfficeCancelAsync(host.App, purchase.OrderId));
+            await SetConfirmationAsync(purchase.OrderId, OutgoingEmailStatus.Failed);
+            Assert.Equal(CancelRefusals.Confirming, await BoxOfficeCancelAsync(host.App, purchase.OrderId));
 
-        Assert.Equal(OrderStatus.Paid, (await OrderAsync(purchase.OrderId)).Status);
-        Assert.Equal(0, RefundsOf(host, purchase.OrderId));
+            Assert.Equal(OrderStatus.Paid, (await OrderAsync(purchase.OrderId)).Status);
+            Assert.Equal(0, RefundsOf(host, purchase.OrderId));
+        }
+        finally
+        {
+            await SetConfirmationAsync(purchase.OrderId, OutgoingEmailStatus.Sent); // leave no Pending/Failed row for sweeps
+        }
     }
 
     [Fact]
@@ -457,6 +463,8 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
         var spanish = await JsonAsync(await SearchAsync(admin, email));
         var cancelled = await JsonAsync(await CancelAsync(admin, second.OrderId));
 
+        Assert.Equal(2, english.GetProperty("orders").GetArrayLength());
+        Assert.Equal(2, spanish.GetProperty("orders").GetArrayLength());
         Assert.All(english.GetProperty("orders").EnumerateArray(), o => Assert.Equal(movie.Title, o.GetProperty("movieTitle").GetString()));
         Assert.All(spanish.GetProperty("orders").EnumerateArray(), o => Assert.Equal("Titulo en espanol", o.GetProperty("movieTitle").GetString()));
         Assert.Equal("Titulo en espanol", cancelled.GetProperty("movieTitle").GetString());

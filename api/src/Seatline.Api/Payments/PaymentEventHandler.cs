@@ -195,8 +195,8 @@ public sealed class PaymentEventHandler(
     }
 
     /// <summary>
-    /// Puts the seats of an order cancelled by "no email, no charge", by its customer or by the box office back on sale, unless the
-    /// screening has started or another order of the same hold is Paid (it adopted the still-sold seats: releasing them
+    /// Puts the seats of an order cancelled by "no email, no charge", by its customer or by the box office back on sale,
+    /// unless the screening has started or another order of the same hold is Paid (it adopted the still-sold seats: releasing them
     /// would sell them twice). Idempotent by hold; called right after the cancellation and by the sweeper
     /// (<see cref="OrderLifecycle.ReleaseCancelledSeatsAsync"/>) until no sold seat of the hold is left. Orders
     /// refunded for any other reason are left alone (a cancelled screening keeps its seats sold).
@@ -276,8 +276,8 @@ public sealed class PaymentEventHandler(
     /// confirmation email withdrawn and the cancellation email queued, committed together before any seat is released
     /// or money moves, so a seat is never on sale while a live ticket exists for it and no confirmation goes out after
     /// a cancellation. An undeliverable email on an order of a Cancelled screening takes the screening-cancel path
-    /// (reason <see cref="RefundReasons.ScreeningCancelled"/>). Null when the order was cancelled; otherwise a <see cref="CancelRefusals"/> value (or
-    /// <see cref="ScreeningNotCancelled"/>) and nothing changed.
+    /// (reason <see cref="RefundReasons.ScreeningCancelled"/>). Null when the order was cancelled; otherwise a
+    /// <see cref="CancelRefusals"/> value (or <see cref="ScreeningNotCancelled"/>) and nothing changed.
     /// </summary>
     /// <remarks>
     /// Lock order as every Paid decision: the order row (step 1), then the hold-payment lock (step 2). No network call,
@@ -375,8 +375,8 @@ public sealed class PaymentEventHandler(
         {
             // A confirmation not sent yet must never go out now (its QR codes are cancelled). The sender only claims
             // and finishes Pending rows, so a Withdrawn row is final; a Failed one can no longer reach "no email, no
-            // charge" (the order is not Paid). The customer path refused both above, so this only touches screening
-            // cancels. "No email, no charge" keeps its Failed row: that is what happened.
+            // charge" (the order is not Paid). The customer and box office paths refused both above, so this only
+            // touches screening cancels. "No email, no charge" keeps its Failed row: that is what happened.
             await db.OutgoingEmails
                 .ConfirmationInFlight(orderId)
                 .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn), ct);

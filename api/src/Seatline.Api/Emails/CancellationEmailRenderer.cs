@@ -67,7 +67,9 @@ public sealed class CancellationEmailRenderer : ICancellationEmailRenderer
             RefundReasons.BoxOfficeCancelled => copy.BoxOfficeReason,
             RefundReasons.ScreeningCancelled => copy.ScreeningReason,
             _ => throw new ArgumentOutOfRangeException(
-                nameof(refundReason), refundReason, "Only customer, box office and screening cancellations send an email."),
+                nameof(refundReason),
+                refundReason,
+                "Only customer, box office and screening cancellations send an email."),
         };
 
         var labels = TicketEmailRenderer.Labels(doc);
