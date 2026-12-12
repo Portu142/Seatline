@@ -329,6 +329,10 @@ public sealed class CounterSaleTests(SeatlineApiFactory factory)
         Assert.Equal(
             HttpStatusCode.BadRequest, (await SellAsync(admin, Sale(hold.HoldId, email: "not-an-email"))).StatusCode);
         Assert.Equal(
+            HttpStatusCode.BadRequest, (await SellAsync(admin, Sale(hold.HoldId, email: "john smith@mail.com"))).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.BadRequest, (await SellAsync(admin, Sale(hold.HoldId, email: "john smith@mail"))).StatusCode);
+        Assert.Equal(
             HttpStatusCode.BadRequest,
             (await SellAsync(admin, Sale(hold.HoldId, email: new string('a', 250) + "@example.com"))).StatusCode);
 

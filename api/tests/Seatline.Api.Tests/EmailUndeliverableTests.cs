@@ -29,7 +29,7 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
     private sealed record Host(
         WebApplicationFactory<Program> App, RecordingPaymentGateway Gateway, RecordingNotifier Notifier);
 
-    private Host NewHost()
+    private Host NewHost(Action<IServiceCollection>? configure = null)
     {
         var gateway = new RecordingPaymentGateway();
         var notifier = new RecordingNotifier();
@@ -39,6 +39,7 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
             services.AddSingleton<IPaymentGateway>(gateway);
             services.RemoveAll<ISeatChangeNotifier>();
             services.AddSingleton<ISeatChangeNotifier>(notifier);
+            configure?.Invoke(services);
         });
         return new Host(app, gateway, notifier);
     }
@@ -339,6 +340,50 @@ public sealed class EmailUndeliverableTests(SeatlineApiFactory factory)
             });
             await db.SaveChangesAsync(Ct);
         }));
+    }
+
+    [Fact]
+    public async Task Sweep_leaves_a_counter_order_with_a_failed_email_alone()
+    {
+        // A counter customer paid at the desk: a mistyped email must not make every sweep select the order again.
+        var logs = new CapturingLoggerProvider();
+        var host = NewHost(services => services.AddSingleton<ILoggerProvider>(logs));
+        var screening = await NewScreeningAsync();
+        using var staff = await factory.CreateClientAsAsync("admin@seatline.dev");
+        using var admin = host.App.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = staff.DefaultRequestHeaders.Authorization;
+        var orderId = await CounterOrders.SellAsync(admin, screening.Id, PaymentMethods.Cash, "typo@mail.test", "C1");
+        await factory.WithDbAsync(db => db.OutgoingEmails.Where(e => e.OrderId == orderId)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Failed), Ct));
+
+        await SweepAsync(host);
+        await SweepAsync(host);
+
+        Assert.Equal(OrderStatus.Paid, (await OrderAsync(orderId)).Status);
+        Assert.Equal(0, RefundsOf(host, orderId));
+        Assert.DoesNotContain(logs.Messages, m => m.Contains("the sale stands")); // never re-selected
+    }
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        public ConcurrentQueue<string> Messages { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new Capture(Messages);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Capture(ConcurrentQueue<string> messages) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) => messages.Enqueue(formatter(state, exception));
+        }
     }
 
     [Fact]

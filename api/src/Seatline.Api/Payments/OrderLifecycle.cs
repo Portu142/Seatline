@@ -197,8 +197,9 @@ public sealed class OrderLifecycle(
         List<Guid> orderIds;
         try
         {
+            // Counter orders are never selected: the sale stands whatever happens to the email.
             orderIds = await db.Orders.AsNoTracking()
-                .Where(o => o.Status == OrderStatus.Paid
+                .Where(o => o.Status == OrderStatus.Paid && o.Provider != PaymentProviders.Counter
                     && db.OutgoingEmails.Any(e => e.OrderId == o.Id && e.Kind == OutgoingEmailKind.Confirmation
                         && e.Status == OutgoingEmailStatus.Failed)
                     && !db.Tickets.Any(t => t.OrderId == o.Id && t.Status == TicketStatus.Used))

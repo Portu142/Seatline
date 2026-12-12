@@ -203,6 +203,10 @@ public sealed class AdminScreeningsController(
 
             screening.Status = ScreeningStatus.Cancelled;
             await db.SaveChangesAsync(ct);
+
+            // What staff must hand back at the desk, read under the screening lock before the commit: no sweeper run
+            // or gateway call can have closed a counter order yet, and a retry of a failed request cannot report 0.
+            var counterRefunds = await CounterRefundsAsync(id, ct);
             await transaction.CommitAsync(ct);
 
             // Only after the commit, and never under the screening lock: tell watchers the seats are free and close
@@ -212,9 +216,6 @@ public sealed class AdminScreeningsController(
             await NotifyFreedAsync(id, [.. freed.Select(r => r.SeatId).Distinct()]);
             await NotifyOccupancyAsync(id);
             await orders.ExpirePendingForScreeningAsync(id, CancellationToken.None);
-
-            // What staff must hand back at the desk, read before the background run starts closing the counter orders.
-            var counterRefunds = await CounterRefundsAsync(id, ct);
 
             // The refunds run after the response (one gateway call per order): on a scope of their own, never awaited.
             // A crash or an outage mid-way is finished by the sweeper (CancelPaidOrdersOfCancelledScreeningsAsync).

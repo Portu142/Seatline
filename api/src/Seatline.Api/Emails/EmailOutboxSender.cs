@@ -287,7 +287,7 @@ public sealed partial class EmailOutboxSender(
         ILogger logger, OutgoingEmailKind kind, Guid orderId, int attempt, DateTimeOffset nextAttemptAt, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error,
-        Message = "Confirmation email of order {OrderId} failed {Attempts} times; marked Failed, the order is refunded")]
+        Message = "Confirmation email of order {OrderId} failed {Attempts} times; marked Failed")]
     private static partial void LogGaveUp(ILogger logger, Guid orderId, int attempts, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning,

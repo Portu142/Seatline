@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
@@ -16,13 +16,15 @@ namespace Seatline.Api.Payments;
 /// order row and hold-payment locks (<see cref="PaymentEventHandler.DecideCounterPaidAsync"/>). Selling is allowed while
 /// the screening is Scheduled and has not started; there is no other cutoff.
 /// </remarks>
-public sealed class CounterSaleService(
+public sealed partial class CounterSaleService(
     AppDbContext db, CheckoutService checkout, PaymentEventHandler payments, TimeProvider clock)
 {
     /// <summary>The longest address an order stores (<see cref="Order.CustomerEmail"/>).</summary>
     public const int MaxEmailLength = 256;
 
-    private static readonly EmailAddressAttribute EmailFormat = new();
+    /// <summary>The same rule as the till form (web/src/lib/counter.ts): no spaces, one @, a dot in the domain.</summary>
+    [GeneratedRegex(@"^[^\s@]+@[^\s@]+\.[^\s@]+$")]
+    private static partial Regex EmailFormat();
 
     /// <summary>
     /// Validates the payment method and the optional email (trimmed; blank means none), prices the hold of
@@ -38,7 +40,7 @@ public sealed class CounterSaleService(
         }
 
         var email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim();
-        if (email is not null && (email.Length > MaxEmailLength || !EmailFormat.IsValid(email)))
+        if (email is not null && (email.Length > MaxEmailLength || !EmailFormat().IsMatch(email)))
         {
             return new CounterSaleResult.Invalid("email");
         }
