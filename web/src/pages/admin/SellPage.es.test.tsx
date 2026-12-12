@@ -55,9 +55,11 @@ test('the Sell tab renders in Spanish', async () => {
       <SellPage />
     </MemoryRouter>,
   )
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0))
-  })
+  for (let i = 0; i < 20 && !kit.container.textContent?.includes('Dune'); i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+  }
   expect(t.admin.sell).toBe('Vender')
   expect(t.sell.paidCash).toBe('Cobrado en efectivo')
   expect(t.sell.paidCard).toBe('Cobrado con tarjeta')
