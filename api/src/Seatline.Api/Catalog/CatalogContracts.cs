@@ -38,6 +38,22 @@ public sealed record ScreeningDto(
     string Status,
     bool IsSpectatorDay = false);
 
+/// <summary>The counter orders a cancelled screening refunds: how many, and what staff give back, by payment method.</summary>
+public sealed record CounterRefundsDto(int Purchases, decimal Cash, decimal Card);
+
+/// <summary>A screening as <see cref="ScreeningDto"/>, as answered by the box office's cancel, plus its counter refunds.</summary>
+public sealed record CancelledScreeningDto(
+    Guid Id,
+    Guid MovieId,
+    string MovieTitle,
+    Guid AuditoriumId,
+    DateTimeOffset StartsAt,
+    DateTimeOffset EndsAt,
+    decimal Price,
+    string Status,
+    bool IsSpectatorDay,
+    CounterRefundsDto CounterRefunds);
+
 /// <summary>One screening with its film's details, for the screening page.</summary>
 public sealed record ScreeningDetailDto(
     Guid Id,

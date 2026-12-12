@@ -148,10 +148,10 @@ public sealed class AdminScreeningsController(
     /// Cancelling a cancelled screening is a no-op 200.
     /// </summary>
     [HttpPost("{id:guid}/cancel")]
-    [ProducesResponseType<ScreeningDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<CancelledScreeningDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<ScreeningDto>> Cancel(Guid id, CancellationToken ct)
+    public async Task<ActionResult<CancelledScreeningDto>> Cancel(Guid id, CancellationToken ct)
     {
         var screening = await db.Screenings.Include(s => s.Movie).FirstOrDefaultAsync(s => s.Id == id, ct);
         if (screening is null)
@@ -174,7 +174,7 @@ public sealed class AdminScreeningsController(
             {
                 // Cancelled by a concurrent request while we waited for the lock.
                 await transaction.CommitAsync(ct);
-                return ToDto(screening, screening.Movie.TitleIn(Spanish));
+                return ToCancelledDto(screening, await CounterRefundsAsync(id, ct));
             }
 
             // Decided under the row lock, against the injected clock: once it has started it cannot be cancelled.
@@ -213,12 +213,37 @@ public sealed class AdminScreeningsController(
             await NotifyOccupancyAsync(id);
             await orders.ExpirePendingForScreeningAsync(id, CancellationToken.None);
 
+            // What staff must hand back at the desk, read before the background run starts closing the counter orders.
+            var counterRefunds = await CounterRefundsAsync(id, ct);
+
             // The refunds run after the response (one gateway call per order): on a scope of their own, never awaited.
             // A crash or an outage mid-way is finished by the sweeper (CancelPaidOrdersOfCancelledScreeningsAsync).
             RefundInBackground(id);
+            return ToCancelledDto(screening, counterRefunds);
         }
 
-        return ToDto(screening, screening.Movie.TitleIn(Spanish));
+        return ToCancelledDto(screening, await CounterRefundsAsync(id, ct));
+    }
+
+    /// <summary>
+    /// The counter orders of the screening still Paid, and how much of each is not refunded yet, split by payment method
+    /// (an earlier partial cancel already handed some back). Zeros when there are none.
+    /// </summary>
+    private async Task<CounterRefundsDto> CounterRefundsAsync(Guid screeningId, CancellationToken ct)
+    {
+        var open = await db.Orders.AsNoTracking()
+            .Where(o => o.ScreeningId == screeningId && o.Provider == PaymentProviders.Counter
+                && o.Status == OrderStatus.Paid)
+            .Select(o => new
+            {
+                o.PaymentMethod,
+                Left = o.Amount - (db.Refunds.Where(r => r.OrderId == o.Id).Sum(r => (decimal?)r.Amount) ?? 0m),
+            })
+            .ToListAsync(ct);
+        return new CounterRefundsDto(
+            open.Count,
+            open.Where(o => o.PaymentMethod == PaymentMethods.Cash).Sum(o => o.Left),
+            open.Where(o => o.PaymentMethod == PaymentMethods.Card).Sum(o => o.Left));
     }
 
     private void RefundInBackground(Guid screeningId)
@@ -286,6 +311,14 @@ public sealed class AdminScreeningsController(
     private bool Spanish => RequestLanguage.IsSpanish(Request);
 
     private DateTimeOffset Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone);
+
+    private CancelledScreeningDto ToCancelledDto(Screening s, CounterRefundsDto counterRefunds)
+    {
+        var dto = ToDto(s, s.Movie.TitleIn(Spanish));
+        return new CancelledScreeningDto(
+            dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status,
+            dto.IsSpectatorDay, counterRefunds);
+    }
 
     private static ScreeningDto ToDto(Screening s, string movieTitle) =>
         new(s.Id, s.MovieId, movieTitle, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString());

@@ -129,6 +129,14 @@ public sealed class PaymentEventHandler(
     /// </summary>
     public async Task HandleEmailUndeliverableAsync(Guid orderId, CancellationToken ct)
     {
+        // A counter customer was served and paid at the desk; an email that bounces never cancels that sale.
+        if (await db.Orders.AsNoTracking().AnyAsync(o => o.Id == orderId && o.Provider == PaymentProviders.Counter, ct))
+        {
+            logger.LogInformation(
+                "The ticket email of counter order {OrderId} could not be delivered; the sale stands.", orderId);
+            return;
+        }
+
         var cancel = await CancelPaidAsync(
             orderId, RefundReasons.EmailUndeliverable, ownerId: null, ticketIds: null, ct);
         if (cancel.Refusal is not null)
@@ -459,7 +467,7 @@ public sealed class PaymentEventHandler(
         var undeliverable = reason == RefundReasons.EmailUndeliverable;
         var selective = reason is RefundReasons.CustomerCancelled or RefundReasons.BoxOfficeCancelled;
         if (selective
-            && await CancelRefusalAsync(orderId, reason, screening.Status, screening.StartsAt, now, ct) is { } refusal)
+            && await CancelRefusalAsync(orderId, reason, order.IsCounter, screening.Status, screening.StartsAt, now, ct) is { } refusal)
         {
             await transaction.CommitAsync(ct);
             return Refused(refusal);
@@ -620,16 +628,20 @@ public sealed class PaymentEventHandler(
                 .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn), ct);
 
             // Queued with the cancel, linked to its refund record (the sender re-renders a body-less row from it).
-            // Loaded under the lock, after the ticket update; rendering never throws.
-            var document = await documents.LoadRefundAsync(refund.Id, ct)
-                ?? throw new InvalidOperationException($"Order {orderId} has no ticket document.");
-            var email = emailComposer.ComposeCancellation(
-                document,
-                refund.Id,
-                new CancellationNotice(reason, refund.Amount, SeatsRemain: !refund.ClosesOrder),
-                emailOptions.Value.Enabled,
-                now);
-            db.OutgoingEmails.Add(email);
+            // Loaded under the lock, after the ticket update; rendering never throws. A counter order without an
+            // address has nobody to tell.
+            if (!order.IsCounter || order.CustomerEmail is not null)
+            {
+                var document = await documents.LoadRefundAsync(refund.Id, ct)
+                    ?? throw new InvalidOperationException($"Order {orderId} has no ticket document.");
+                var email = emailComposer.ComposeCancellation(
+                    document,
+                    refund.Id,
+                    new CancellationNotice(reason, refund.Amount, SeatsRemain: !refund.ClosesOrder),
+                    emailOptions.Value.Enabled,
+                    now);
+                db.OutgoingEmails.Add(email);
+            }
         }
 
         await db.SaveChangesAsync(ct);
@@ -674,8 +686,8 @@ public sealed class PaymentEventHandler(
     /// before the commit.
     /// </remarks>
     private async Task<string?> CancelRefusalAsync(
-        Guid orderId, string reason, ScreeningStatus screeningStatus, DateTimeOffset startsAt, DateTimeOffset now,
-        CancellationToken ct)
+        Guid orderId, string reason, bool counter, ScreeningStatus screeningStatus, DateTimeOffset startsAt,
+        DateTimeOffset now, CancellationToken ct)
     {
         if (reason == RefundReasons.BoxOfficeCancelled)
         {
@@ -693,7 +705,8 @@ public sealed class PaymentEventHandler(
             return CancelRefusals.TooLate;
         }
 
-        var confirming = await db.OutgoingEmails.ConfirmationInFlight(orderId).AnyAsync(ct);
+        // A counter order is never confirming: its sale is settled at the desk whatever happens to its email.
+        var confirming = !counter && await db.OutgoingEmails.ConfirmationInFlight(orderId).AnyAsync(ct);
         return confirming ? CancelRefusals.Confirming : null;
     }
 
@@ -952,7 +965,7 @@ public sealed class PaymentEventHandler(
 
         var order = await db.Orders.AsNoTracking()
             .Where(o => o.Id == record.OrderId)
-            .Select(o => new { o.Status, o.ProviderPaymentId })
+            .Select(o => new { o.Status, o.ProviderPaymentId, Counter = o.Provider == PaymentProviders.Counter })
             .FirstOrDefaultAsync(ct);
         if (order is null)
         {
@@ -964,7 +977,8 @@ public sealed class PaymentEventHandler(
             return order.Status;
         }
 
-        if (record.Amount > 0m)
+        // Counter orders were paid at the desk: the money goes back across it, so there is no gateway to call.
+        if (record.Amount > 0m && !order.Counter)
         {
             if (order.ProviderPaymentId is null)
             {
