@@ -294,7 +294,8 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
 
         foreach (var order in orders.Where(o => o.Status == OrderStatus.Paid))
         {
-            Assert.Equal(PaymentProviders.Simulated, order.Provider);
+            Assert.Equal(
+                order.SoldById is null ? PaymentProviders.Simulated : PaymentProviders.Counter, order.Provider);
             Assert.NotNull(order.PaidAt);
             Assert.True(order.CreatedAt <= order.PaidAt);
             Assert.True(order.PaidAt <= Now);
@@ -322,7 +323,7 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
                 var reservation = Assert.Single(held, r => r.SeatId == seat.SeatId);
                 Assert.Equal(ReservationStatus.Sold, reservation.Status);
                 Assert.Null(reservation.ExpiresAt);
-                Assert.Equal(order.UserId, reservation.UserId);
+                Assert.Equal(order.UserId ?? order.SoldById, reservation.UserId); // a counter hold is the seller's
                 Assert.Equal(order.ScreeningId, reservation.ScreeningId);
 
                 var ticket = Assert.Single(issued, t => t.SeatId == seat.SeatId);
@@ -425,6 +426,55 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
     }
 
     [Fact]
+    public async Task Seeds_four_counter_orders_in_one_upcoming_screening()
+    {
+        await SeedAsync();
+
+        var adminId = await UserIdAsync("admin@seatline.dev");
+        var orders = await _db.Orders.AsNoTracking().Include(o => o.Seats)
+            .Where(o => o.Provider == PaymentProviders.Counter).ToListAsync(Ct);
+        Assert.Equal(DemoSalesSeeder.CounterOrders, orders.Count);
+        Assert.Equal(["card", "card", "cash", "cash"], orders.Select(o => o.PaymentMethod).Order());
+        Assert.Equal(2, orders.Count(o => o.CustomerEmail is not null));
+        Assert.Equal(1, orders.Count(o => o.PaymentMethod == PaymentMethods.Cash && o.CustomerEmail is not null));
+        Assert.Equal(1, orders.Count(o => o.PaymentMethod == PaymentMethods.Card && o.CustomerEmail is not null));
+        Assert.All(orders, o =>
+        {
+            Assert.Null(o.UserId);
+            Assert.Equal(adminId, o.SoldById);
+            Assert.Equal(OrderStatus.Paid, o.Status);
+            Assert.NotNull(o.PaidAt);
+            Assert.Equal(o.Seats.Sum(s => s.PaidPrice), o.Amount);
+        });
+
+        var screeningId = Assert.Single(orders.Select(o => o.ScreeningId).Distinct());
+        Assert.True((await _db.Screenings.AsNoTracking().SingleAsync(s => s.Id == screeningId, Ct)).StartsAt > Now);
+
+        var orderIds = orders.Select(o => o.Id).ToList();
+        var tickets = await _db.Tickets.AsNoTracking().Where(t => orderIds.Contains(t.OrderId)).ToListAsync(Ct);
+        Assert.Equal(orders.Sum(o => o.Seats.Count), tickets.Count);
+        Assert.All(tickets, t => Assert.Equal(TicketStatus.Valid, t.Status));
+        var reservations = await _db.SeatReservations.AsNoTracking()
+            .Where(r => orders.Select(o => o.HoldId).Contains(r.HoldId)).ToListAsync(Ct);
+        Assert.Equal(tickets.Count, reservations.Count);
+        Assert.All(reservations, r => Assert.Equal(ReservationStatus.Sold, r.Status));
+
+        // They count in the box office figures as counter sales.
+        using var admin = await ClientAsAsync("admin@seatline.dev");
+        var startsAt = (await _db.Screenings.AsNoTracking().SingleAsync(s => s.Id == screeningId, Ct)).StartsAt;
+        var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(startsAt, Madrid).DateTime);
+        var day = (await admin.GetFromJsonAsync<Seatline.Api.Sales.DaySalesDto>($"/api/admin/sales?date={date:yyyy-MM-dd}", Ct))!;
+        Assert.Equal(tickets.Count, day.CounterTicketsSold);
+        Assert.Equal(orders.Sum(o => o.Amount), day.CounterRevenue);
+
+        // Reseeding adds nothing.
+        var before = await CountsAsync();
+        Assert.Equal(0, await SeedAsync());
+        Assert.Equal(before, await CountsAsync());
+        Assert.Equal(DemoSalesSeeder.CounterOrders, await _db.Orders.CountAsync(o => o.Provider == PaymentProviders.Counter, Ct));
+    }
+
+    [Fact]
     public async Task Buyers_are_hidden_audience_accounts_or_the_demo_customer()
     {
         await SeedAsync();
@@ -443,7 +493,7 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         Assert.Equal(12, DemoSalesSeeder.AudienceCount);
         Assert.Equal("audience-3@seatline.invalid", DemoSalesSeeder.AudienceEmail(3));
         var customer = await UserIdAsync("customer@seatline.dev");
-        var buyers = await _db.Orders.Select(o => o.UserId).Distinct().ToListAsync(Ct);
+        var buyers = await _db.Orders.Where(o => o.UserId != null).Select(o => o.UserId).Distinct().ToListAsync(Ct);
         Assert.All(buyers, b => Assert.True(audience.Contains(b!.Value) || b == customer));
         Assert.True(buyers.Count > DemoSalesSeeder.AudienceCount / 2);
     }

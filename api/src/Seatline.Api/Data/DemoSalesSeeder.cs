@@ -24,7 +24,9 @@ namespace Seatline.Api.Data;
 /// only. On every run, tickets of seeded orders whose screening has since started are marked Used by the same
 /// per-order rule (see <c>AgeAsync</c>), so a long-lived database keeps looking used. One more upcoming screening
 /// gets <see cref="PartlyCancelledOrders"/> order that stays Paid but whose last seat was cancelled (a Refunded
-/// record that does not close the order, that ticket Cancelled, its seat free, a NotSent cancellation row).
+/// record that does not close the order, that ticket Cancelled, its seat free, a NotSent cancellation row). One more
+/// upcoming screening gets <see cref="CounterOrders"/> counter sales by <c>admin@</c> (cash and card, with and without
+/// an address for the tickets): Paid, no customer, tickets Valid, and never an email row.
 /// </summary>
 public static class DemoSalesSeeder
 {
@@ -35,6 +37,9 @@ public static class DemoSalesSeeder
 
     /// <summary>How many seeded orders are partly cancelled: Paid, with one seat cancelled and refunded.</summary>
     public const int PartlyCancelledOrders = 1;
+
+    /// <summary>How many seeded orders are counter sales: cash with and without an email, card with and without.</summary>
+    public const int CounterOrders = 4;
 
     /// <summary>Seats every upcoming screening keeps free, so the demo can always buy (the 85 % cap leaves 30).</summary>
     public const int MinFreeSeatsUpcoming = 30;
@@ -47,6 +52,7 @@ public static class DemoSalesSeeder
 
     private const string CustomerEmail = "customer@seatline.dev";
     private const string ValidatorEmail = "validator@seatline.dev";
+    private const string AdminEmail = "admin@seatline.dev";
     private const double MinFill = 0.15;
     private const double MaxFill = 0.85;
     private const double NoShowChance = 0.1;
@@ -59,6 +65,15 @@ public static class DemoSalesSeeder
     [
         "Marta Gil", "Javier Soler", "Carmen Vidal", "Pablo Herrero", "Elena Campos", "Sergio Pastor",
         "Irene Molina", "Álvaro Castro", "Nuria Prieto", "Hugo Serrano", "Alba Lozano", "Diego Cano",
+    ];
+
+    /// <summary>The counter sales seeded in order: payment method and the address given for the tickets, if any.</summary>
+    private static readonly (string Method, string? Email)[] CounterSales =
+    [
+        (PaymentMethods.Cash, "walkin-1@seatline.invalid"),
+        (PaymentMethods.Cash, null),
+        (PaymentMethods.Card, "walkin-2@seatline.invalid"),
+        (PaymentMethods.Card, null),
     ];
 
     public static string AudienceEmail(int n) => $"audience-{n}@seatline.invalid";
@@ -154,13 +169,15 @@ public static class DemoSalesSeeder
 
         var cancelling = await CancellationScreeningsAsync(db, screenings, now, ct);
         var partly = await PartialCancellationScreeningAsync(db, screenings, cancelling, now, ct);
+        var admin = (await users.FindByEmailAsync(AdminEmail))?.Id;
+        var counter = admin is null ? null : await CounterScreeningAsync(db, screenings, cancelling, partly, now, ct);
         var filled = 0;
         foreach (var screening in screenings)
         {
             Guid? customerId = screening == customerUpcoming || screening == customerPast ? customer!.Id : null;
             if (await FillAsync(
                 db, documents, composer, screening, audience, customerId, validator, pricing, now, zone,
-                cancelling.Contains(screening), screening == partly, ct))
+                cancelling.Contains(screening), screening == partly, screening == counter ? admin : null, ct))
             {
                 filled++;
             }
@@ -217,6 +234,30 @@ public static class DemoSalesSeeder
         return upcoming.Count == 0 ? null : upcoming[upcoming.Count * 3 / 8];
     }
 
+    /// <summary>
+    /// The upcoming screening (not one of the cancelled ones) that gets the counter sales: about five eighths of the
+    /// way through the upcoming ones. None once a seeded counter sale exists, so a later run for newly created
+    /// screenings does not add more.
+    /// </summary>
+    private static async Task<Candidate?> CounterScreeningAsync(
+        AppDbContext db,
+        IReadOnlyList<Candidate> screenings,
+        HashSet<Candidate> cancelling,
+        Candidate? partly,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        if (await db.Orders.AnyAsync(
+                o => o.Provider == PaymentProviders.Counter
+                    && o.ProviderPaymentId != null && o.ProviderPaymentId.StartsWith(PaymentIdPrefix), ct))
+        {
+            return null;
+        }
+
+        var upcoming = screenings.Where(s => s.StartsAt > now && !cancelling.Contains(s) && s != partly).ToList();
+        return upcoming.Count == 0 ? null : upcoming[upcoming.Count * 5 / 8];
+    }
+
     private static async Task<bool> FillAsync(
         AppDbContext db,
         TicketDocuments documents,
@@ -230,6 +271,7 @@ public static class DemoSalesSeeder
         TimeZoneInfo zone,
         bool cancelOne,
         bool partlyCancelOne,
+        Guid? counterSellerId,
         CancellationToken ct)
     {
         var snapshot = pricing.Snapshot();
@@ -257,6 +299,20 @@ public static class DemoSalesSeeder
                 var (order, tickets) = plan.Add(db, customer, ["F9", "F10"], OrderLanguages.Spanish, forceUsed: true, allowCoupon: false);
                 var document = await documents.ForIssuedAsync(order, tickets, ct);
                 db.OutgoingEmails.Add(composer.Compose(document, sendingEnabled: false, order.PaidAt!.Value));
+            }
+
+            if (counterSellerId is { } seller)
+            {
+                foreach (var (method, email) in CounterSales)
+                {
+                    var seats = plan.PickSeats(2);
+                    if (seats.Count > 0)
+                    {
+                        plan.Add(
+                            db, seller, seats, OrderLanguages.Spanish, forceUsed: false, allowCoupon: false,
+                            counter: new CounterSale(method, email));
+                    }
+                }
             }
 
             while (plan.Sold < target)
@@ -486,6 +542,8 @@ public static class DemoSalesSeeder
             ^ BitConverter.ToInt32(bytes, 8) ^ BitConverter.ToInt32(bytes, 12);
     }
 
+    private sealed record CounterSale(string Method, string? Email);
+
     private sealed record Candidate(Guid Id, DateTimeOffset StartsAt, decimal Price);
 
     /// <summary>
@@ -597,7 +655,8 @@ public static class DemoSalesSeeder
             bool forceUsed,
             bool allowCoupon,
             bool cancelled = false,
-            bool partlyCancelled = false)
+            bool partlyCancelled = false,
+            CounterSale? counter = null)
         {
             var latest = new[] { now, screening.StartsAt.AddMinutes(-10) }.Min();
             var paidAt = latest.AddMinutes(-Random.Next(0, 3 * 24 * 60));
@@ -625,7 +684,10 @@ public static class DemoSalesSeeder
             var order = new Order
             {
                 Id = orderId,
-                UserId = userId,
+                UserId = counter is null ? userId : null,
+                SoldById = counter is null ? null : userId,
+                PaymentMethod = counter?.Method,
+                CustomerEmail = counter?.Email,
                 ScreeningId = screening.Id,
                 HoldId = holdId,
                 CouponId = coupon?.Id,
@@ -633,8 +695,8 @@ public static class DemoSalesSeeder
                 Amount = quote.Total,
                 Status = cancelled ? OrderStatus.Refunded : OrderStatus.Paid,
                 RefundReason = cancelled ? RefundReasons.CustomerCancelled : null,
-                Provider = PaymentProviders.Simulated,
-                ProviderSessionId = $"sim_{orderId:N}",
+                Provider = counter is null ? PaymentProviders.Simulated : PaymentProviders.Counter,
+                ProviderSessionId = counter is null ? $"sim_{orderId:N}" : null,
                 ProviderPaymentId = PaymentId(orderId),
                 CreatedAt = createdAt,
                 PaidAt = paidAt,
