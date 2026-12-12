@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
-import { ApiError } from './api'
+import { ApiError, tokens } from './api'
 import { counterApi, counterFailure, isValidEmail } from './counter'
 
 afterEach(() => {
@@ -88,4 +88,21 @@ test('an unavailable ticket type (400 here) refreshes the types; anything else i
   expect(type.notice).toBe(t.sell.invalid)
   expect(counterFailure(new ApiError(500, 'boom')).notice).toBe(t.sell.failed)
   expect(counterFailure(new TypeError('Failed to fetch')).notice).toBe(t.sell.failed)
+})
+
+test('the tickets PDF is fetched with the admin bearer token', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+  tokens.store({
+    accessToken: 'admin-token',
+    accessTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    refreshToken: 'r',
+    refreshTokenExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    user: { id: 'u', email: 'a@x.dev', displayName: 'A', roles: ['admin'] },
+  })
+  const fetchMock = vi.fn(async () => new Response('%PDF', { status: 200 }))
+  vi.stubGlobal('fetch', fetchMock)
+  await counterApi.ticketsPdf('o1')
+  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+  expect(url).toContain('/api/admin/orders/o1/tickets.pdf')
+  expect(new Headers(init.headers).get('Authorization')).toBe('Bearer admin-token')
 })

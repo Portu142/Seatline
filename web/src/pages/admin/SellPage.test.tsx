@@ -203,6 +203,17 @@ describe('SellPage', () => {
     expect(buttons().some((b) => b.textContent === t.sell.newSale)).toBe(true)
   })
 
+  test('the staff choose the language of the tickets email', async () => {
+    const sell = vi
+      .spyOn(counterApi, 'sell')
+      .mockResolvedValue({ orderId: 'o1', code: 'ABCD1234', total: 8, seats: [{ row: 'A', number: 1 }] })
+    await holdSeat()
+    expect(field(kit.container, t.sell.emailLanguage).value).toBe('en')
+    setValue(field(kit.container, t.sell.emailLanguage), 'es')
+    await click(button(kit.container, t.sell.paidCash))
+    expect(sell.mock.calls[0][0]).toMatchObject({ language: 'es' })
+  })
+
   test('Paid by card sends card, and no email when none was typed', async () => {
     const sell = vi
       .spyOn(counterApi, 'sell')

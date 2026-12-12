@@ -4,7 +4,7 @@ import { HoldAction, HoldPanel } from '../../components/HoldPanel'
 import { LoadError } from '../../components/LoadError'
 import { PriceBreakdown } from '../../components/PriceBreakdown'
 import { SeatLegend, SeatMap } from '../../components/SeatMap'
-import { language, locale, t } from '../../i18n'
+import { language, locale, t, type Language } from '../../i18n'
 import { catalogApi, queryKeys, type AdminScreening } from '../../lib/catalog'
 import {
   counterApi,
@@ -123,6 +123,9 @@ function SellScreening({ screening, onChangeScreening, onNewSale }: SellScreenin
   )
 
   const [email, setEmail] = useState('')
+  /** The language the tickets email is written in: the staff's choice, the interface language to start with. */
+  const [emailLanguage, setEmailLanguage] = useState<Language>(language)
+  const languageId = `${emailId}-language`
   const [sale, setSale] = useState<CounterSale | null>(null)
   const [printing, setPrinting] = useState(false)
   const [printError, setPrintError] = useState<string | null>(null)
@@ -139,7 +142,7 @@ function SellScreening({ screening, onChangeScreening, onNewSale }: SellScreenin
         couponCode: selection.couponCode ?? undefined,
         paymentMethod,
         email: email.trim() || undefined,
-        language,
+        language: emailLanguage,
       })
     },
     onSuccess: (done) => {
@@ -261,6 +264,18 @@ function SellScreening({ screening, onChangeScreening, onNewSale }: SellScreenin
           aria-describedby={emailError}
           className="field mt-1 w-full py-1.5 text-sm"
         />
+        <label htmlFor={languageId} className="mt-2 block text-sm text-ink-soft">
+          {t.sell.emailLanguage}
+        </label>
+        <select
+          id={languageId}
+          value={emailLanguage}
+          onChange={(event) => setEmailLanguage(event.target.value as Language)}
+          className="field mt-1 w-full py-1.5 text-sm"
+        >
+          <option value="en">{t.sell.languageEn}</option>
+          <option value="es">{t.sell.languageEs}</option>
+        </select>
         {!emailOk && (
           <p id={emailError} className="mt-1 text-sm text-alert">
             {t.sell.emailInvalid}

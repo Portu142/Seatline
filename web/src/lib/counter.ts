@@ -29,6 +29,9 @@ export interface CounterSale {
   seats: { row: string; number: number }[]
 }
 
+/** How long the PDF's object URL stays valid after the tab is pointed at it. */
+const BLOB_URL_LIFETIME_MS = 60_000
+
 const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
 
 export const counterApi = {
@@ -49,6 +52,8 @@ export async function openTicketsPdf(orderId: string): Promise<void> {
     const url = URL.createObjectURL(await counterApi.ticketsPdf(orderId))
     if (tab) tab.location.href = url
     else window.open(url, '_blank')
+    // The tab has read the blob by then; free it without cutting the load short.
+    window.setTimeout(() => URL.revokeObjectURL(url), BLOB_URL_LIFETIME_MS)
   } catch (error) {
     tab?.close()
     throw error
