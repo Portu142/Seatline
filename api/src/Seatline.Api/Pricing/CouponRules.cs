@@ -43,12 +43,13 @@ public sealed class CouponRules(AppDbContext db, TimeProvider clock, IOptions<Sc
         orders.Where(o => o.CouponId != null && ActiveStatuses.Contains(o.Status));
 
     /// <summary>
-    /// Unknown, inactive, expired (the last day is inclusive, in the cinema time zone), already used by this user on
-    /// another hold, exhausted, in that order. Orders of <paramref name="holdId"/> count neither against the user nor
-    /// towards the limit: that order is reused or replaced by the checkout of the same hold, so retrying or
-    /// re-pricing the hold is not a second use.
+    /// Unknown, inactive, expired (the last day is inclusive, in the cinema time zone), already used by this customer
+    /// on another hold, exhausted, in that order. Orders of <paramref name="holdId"/> count neither against the
+    /// customer nor towards the limit: that order is reused or replaced by the checkout of the same hold, so retrying
+    /// or re-pricing the hold is not a second use. A null <paramref name="customerId"/> (a counter sale, which has no
+    /// customer) skips the "already used" rule; the global limit still applies.
     /// </summary>
-    public async Task<CouponCheck> CheckAsync(string code, Guid userId, Guid holdId, CancellationToken ct)
+    public async Task<CouponCheck> CheckAsync(string code, Guid? customerId, Guid holdId, CancellationToken ct)
     {
         var normalized = Normalize(code);
         var coupon = await db.Coupons.AsNoTracking().FirstOrDefaultAsync(c => c.Code == normalized, ct);
@@ -68,7 +69,7 @@ public sealed class CouponRules(AppDbContext db, TimeProvider clock, IOptions<Sc
         }
 
         var uses = ActiveUses(coupon.Id);
-        if (await uses.AnyAsync(o => o.UserId == userId && o.HoldId != holdId, ct))
+        if (customerId is { } customer && await uses.AnyAsync(o => o.UserId == customer && o.HoldId != holdId, ct))
         {
             return new CouponCheck(null, CouponRejections.AlreadyUsed);
         }

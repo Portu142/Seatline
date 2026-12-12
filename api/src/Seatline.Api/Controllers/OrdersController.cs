@@ -90,17 +90,7 @@ public sealed class OrdersController(
         switch (await checkout.PriceAsync(holdId, User.GetUserId(), request ?? new PricingRequest(null, null), ct))
         {
             case PricingResult.Priced priced:
-                var spanish = RequestLanguage.IsSpanish(Request);
-                var couponCode = string.IsNullOrWhiteSpace(request?.CouponCode) ? null : CouponRules.Normalize(request.CouponCode);
-                return Ok(new QuoteDto(
-                    [.. priced.Breakdown.Seats.Select(s => new QuoteLineDto(
-                        s.SeatId, s.Row, s.Number, s.TicketTypeId,
-                        priced.Types[s.TicketTypeId].NameIn(spanish), s.ListPrice, s.PaidPrice))],
-                    priced.Breakdown.Subtotal,
-                    priced.Breakdown.Discount,
-                    priced.Breakdown.Total,
-                    couponCode,
-                    priced.CouponRejection));
+                return Ok(QuoteMapping.ToQuoteDto(priced, request?.CouponCode, RequestLanguage.IsSpanish(Request)));
             case PricingResult.NotFound:
                 return Problem(statusCode: StatusCodes.Status404NotFound, title: "Hold not found.");
             case PricingResult.Closed closed:

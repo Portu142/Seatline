@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
@@ -50,8 +51,11 @@ public abstract record PricingResult
     /// <summary>No live hold of this user with that id.</summary>
     public sealed record NotFound : PricingResult;
 
-    /// <summary>The screening no longer sells seats.</summary>
-    public sealed record Closed(string Detail) : PricingResult;
+    /// <summary>
+    /// The screening no longer sells seats: <see cref="Detail"/> says why in words, <see cref="Code"/> is
+    /// <see cref="CancelRefusals.ScreeningCancelled"/> or <see cref="CancelRefusals.ScreeningStarted"/>.
+    /// </summary>
+    public sealed record Closed(string Detail, string Code) : PricingResult;
 
     /// <summary>A seat of the request is not in the hold, or is listed twice.</summary>
     public sealed record SeatNotInHold : PricingResult;
@@ -59,6 +63,34 @@ public abstract record PricingResult
     /// <summary>A chosen ticket type does not exist or is not active.</summary>
     public sealed record TypeUnavailable : PricingResult;
 }
+
+/// <summary>The quote body of a pricing, shared by the hold quote and the counter quote.</summary>
+public static class QuoteMapping
+{
+    /// <summary>
+    /// The quote of <paramref name="priced"/>: <paramref name="requestedCode"/> is the code asked for (normalized in the
+    /// answer; blank means none), and ticket type names are in Spanish when <paramref name="spanish"/>.
+    /// </summary>
+    public static QuoteDto ToQuoteDto(PricingResult.Priced priced, string? requestedCode, bool spanish) => new(
+        [.. priced.Breakdown.Seats.Select(s => new QuoteLineDto(
+            s.SeatId, s.Row, s.Number, s.TicketTypeId,
+            priced.Types[s.TicketTypeId].NameIn(spanish), s.ListPrice, s.PaidPrice))],
+        priced.Breakdown.Subtotal,
+        priced.Breakdown.Discount,
+        priced.Breakdown.Total,
+        string.IsNullOrWhiteSpace(requestedCode) ? null : CouponRules.Normalize(requestedCode),
+        priced.CouponRejection);
+}
+
+/// <summary>How a counter order is paid and where its tickets go (see <see cref="CheckoutService.OpenCounterOrderAsync"/>).</summary>
+public sealed record CounterOrderDetails(string PaymentMethod, string? CustomerEmail, string Language);
+
+/// <summary>
+/// Outcome of <see cref="CheckoutService.OpenCounterOrderAsync"/>: <see cref="OrderId"/> is the committed Pending counter
+/// order, or null when <see cref="Pricing"/> refused the sale (anything but a <see cref="PricingResult.Priced"/> without a
+/// coupon rejection). Nothing is created on a refusal.
+/// </summary>
+public sealed record CounterOpening(PricingResult Pricing, Guid? OrderId);
 
 /// <summary>The payment gateway failed to create a payment page; no order was left behind.</summary>
 public sealed class PaymentUnavailableException(Exception inner)
@@ -74,6 +106,8 @@ public sealed class PaymentUnavailableException(Exception inner)
 /// row and then waits for the owner lock (<see cref="PaymentEventHandler"/>), so a pending order that must be closed
 /// is closed before the transaction (<see cref="OrderLifecycle.ExpirePendingOrderAsync"/>), and the language of a
 /// reused order is changed after it. The coupon lock is only ever taken here, after the owner lock, so it adds no cycle.
+/// A counter sale opens its order under the same two locks (<see cref="OpenCounterOrderAsync"/>, the owner being the
+/// staff member who holds the seats).
 /// </remarks>
 public sealed class CheckoutService(
     AppDbContext db,
@@ -132,7 +166,7 @@ public sealed class CheckoutService(
     {
         // Priced first, without locks: a refused request (bad seat, type or coupon) changes nothing, and the price
         // decides whether the pending order can be reused.
-        var unlocked = await PriceHoldAsync(holdId, userId, screeningId, pricing, ct);
+        var unlocked = await PriceHoldAsync(holdId, userId, userId, screeningId, pricing, ct);
         if (Refusal(unlocked) is { } refused)
         {
             return new OpenedOrder(refused, null, "");
@@ -147,24 +181,10 @@ public sealed class CheckoutService(
             await orderLifecycle.ExpirePendingOrderAsync(stale.Id, ct);
         }
 
-        Order order;
-        string description;
         Guid? languageChange = null;
-        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        var step = await UnderCheckoutLocksAsync(
+            holdId, userId, userId, screeningId, pricing, priced.Coupon, async (locked, transaction) =>
         {
-            // The same per-(user, screening) lock the hold changes take, so a double click cannot create two orders
-            // and a release or replacement of the hold cannot slip in between the check and the insert.
-            // No reservation row is changed here, so no seat locks are needed. No network call happens while locked.
-            await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(userId, screeningId), ct);
-            if (priced.Coupon is { } coupon)
-            {
-                // Uses are counted and set aside one checkout at a time: the count below sees every committed order.
-                await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.Coupon(coupon.Id), ct);
-            }
-
-            // Priced again under the locks, by the same function: this is the price charged, and the coupon check here
-            // is the one that counts (uses are stable while the coupon lock is held).
-            var locked = await PriceHoldAsync(holdId, userId, screeningId, pricing, ct);
             if (Refusal(locked) is { } refusal)
             {
                 return new OpenedOrder(refusal, null, "");
@@ -185,7 +205,7 @@ public sealed class CheckoutService(
             }
 
             var screening = await LoadScreeningAsync(screeningId, ct);
-            description = Describe(screening.MovieTitle, screening.StartsAt, current.Breakdown.Seats.Count);
+            var description = Describe(screening.MovieTitle, screening.StartsAt, current.Breakdown.Seats.Count);
 
             var reusable = pending.FirstOrDefault();
             // The latest request decides the language while the order is Pending; it is final once Paid. It is changed
@@ -200,13 +220,12 @@ public sealed class CheckoutService(
             if (reusable?.PaymentUrl is { } url)
             {
                 await transaction.CommitAsync(ct);
-                await SetPendingLanguageAsync(languageChange, orderLanguage, ct);
                 return new OpenedOrder(new CheckoutResult.Started(reusable.Id, url), null, description);
             }
 
             // Either no order yet, or one whose payment page was never stored (a request still in flight or a crash).
             // Reusing it is safe: the gateway call is idempotent per order.
-            order = reusable ?? NewOrder(holdId, userId, screeningId, current, orderLanguage);
+            var order = reusable ?? NewOrder(holdId, userId, screeningId, current, orderLanguage, gateway.Provider);
             if (reusable is null)
             {
                 db.Orders.Add(order);
@@ -214,13 +233,119 @@ public sealed class CheckoutService(
             }
 
             await transaction.CommitAsync(ct);
+            return new OpenedOrder(null, order, description);
+        }, ct);
+
+        if (step is null)
+        {
+            return null; // start over (see the body)
         }
 
         await SetPendingLanguageAsync(languageChange, orderLanguage, ct);
-        return new OpenedOrder(null, order, description);
+        return step;
     }
 
-    private Order NewOrder(Guid holdId, Guid userId, Guid screeningId, PricingResult.Priced priced, string language)
+    /// <summary>
+    /// Opens a Pending counter order for a hold of the staff member <paramref name="staffId"/>, priced as a checkout of
+    /// that hold except that the coupon's "already used" rule is skipped (a counter sale has no customer; the global limit
+    /// still applies). Same steps as checkout: priced without locks first, then under the owner and coupon locks priced
+    /// again and the order inserted, with no network call and no order row lock. The order has no customer
+    /// (<see cref="Order.UserId"/> null), the seller in <see cref="Order.SoldById"/> and provider
+    /// <see cref="PaymentProviders.Counter"/>; its Paid decision is <see cref="PaymentEventHandler.DecideCounterPaidAsync"/>.
+    /// </summary>
+    public async Task<CounterOpening> OpenCounterOrderAsync(
+        Guid holdId, Guid staffId, PricingRequest pricing, CounterOrderDetails details, CancellationToken ct)
+    {
+        var screeningId = await FindScreeningAsync(holdId, staffId, ct);
+        if (screeningId is null)
+        {
+            return new CounterOpening(new PricingResult.NotFound(), null);
+        }
+
+        for (var attempt = 1; ; attempt++)
+        {
+            var unlocked = await PriceHoldAsync(holdId, staffId, couponCustomerId: null, screeningId.Value, pricing, ct);
+            if (!Sellable(unlocked))
+            {
+                return new CounterOpening(unlocked, null);
+            }
+
+            var coupon = ((PricingResult.Priced)unlocked).Coupon;
+            var opening = await UnderCheckoutLocksAsync(
+                holdId, staffId, couponCustomerId: null, screeningId.Value, pricing, coupon, async (locked, transaction) =>
+                {
+                    if (!Sellable(locked))
+                    {
+                        return new CounterOpening(locked, null);
+                    }
+
+                    var current = (PricingResult.Priced)locked;
+                    if (current.Coupon?.Id != coupon?.Id)
+                    {
+                        return null; // the code now names another coupon, whose lock is not held: start over
+                    }
+
+                    var order = NewOrder(
+                        holdId, null, screeningId.Value, current, details.Language, PaymentProviders.Counter);
+                    order.SoldById = staffId;
+                    order.PaymentMethod = details.PaymentMethod;
+                    order.CustomerEmail = details.CustomerEmail;
+                    db.Orders.Add(order);
+                    await db.SaveChangesAsync(ct);
+                    await transaction.CommitAsync(ct);
+
+                    // The Paid decision locks and reads the row afresh (it may share this DbContext).
+                    db.ChangeTracker.Clear();
+                    return new CounterOpening(current, order.Id);
+                },
+                ct);
+            if (opening is not null)
+            {
+                return opening;
+            }
+
+            if (attempt == MaxAttempts)
+            {
+                throw new InvalidOperationException(
+                    $"The coupon of the counter sale of hold {holdId} kept changing; giving up.");
+            }
+        }
+    }
+
+    private static bool Sellable(PricingResult result) => result is PricingResult.Priced { CouponRejection: null };
+
+    /// <summary>
+    /// Runs <paramref name="body"/> in a transaction holding the checkout locks: the per-(owner, screening) lock the hold
+    /// changes take, so a double click cannot create two orders and a release or replacement of the hold cannot slip in
+    /// between the check and the insert; then, with <paramref name="coupon"/>, the coupon lock, so uses are counted and
+    /// set aside one order at a time. The hold is priced again under the locks by the same function as the unlocked
+    /// pricing, and the body gets that pricing: it is the price charged, and its coupon check is the one that counts.
+    /// The body commits the transaction; anything it leaves uncommitted is rolled back. No reservation row is changed
+    /// here, so no seat locks are needed, and no network call may happen inside.
+    /// </summary>
+    private async Task<T> UnderCheckoutLocksAsync<T>(
+        Guid holdId,
+        Guid ownerId,
+        Guid? couponCustomerId,
+        Guid screeningId,
+        PricingRequest pricing,
+        Coupon? coupon,
+        Func<PricingResult, IDbContextTransaction, Task<T>> body,
+        CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldOwner(ownerId, screeningId), ct);
+        if (coupon is not null)
+        {
+            await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.Coupon(coupon.Id), ct);
+        }
+
+        var locked = await PriceHoldAsync(holdId, ownerId, couponCustomerId, screeningId, pricing, ct);
+        return await body(locked, transaction);
+    }
+
+    private Order NewOrder(
+        Guid holdId, Guid? userId, Guid screeningId, PricingResult.Priced priced, string language, string provider)
     {
         var now = clock.GetUtcNow();
         return new Order
@@ -233,7 +358,7 @@ public sealed class CheckoutService(
             CouponId = priced.Coupon?.Id,
             Discount = priced.Breakdown.Discount,
             Status = OrderStatus.Pending,
-            Provider = gateway.Provider,
+            Provider = provider,
             Language = language,
             CreatedAt = now,
             Seats = [.. priced.Breakdown.Seats.Select(s => new OrderSeat
@@ -302,32 +427,43 @@ public sealed class CheckoutService(
     /// coupon use reserved. Same hold checks and outcomes as <see cref="StartAsync"/>; the owner lock is not needed
     /// because nothing is written.
     /// </summary>
-    public async Task<PricingResult> PriceAsync(Guid holdId, Guid userId, PricingRequest request, CancellationToken ct)
+    public Task<PricingResult> PriceAsync(Guid holdId, Guid userId, PricingRequest request, CancellationToken ct) =>
+        PriceAsync(holdId, userId, userId, request, ct);
+
+    /// <summary>
+    /// Prices a live hold of <paramref name="ownerId"/> like <see cref="PriceAsync(Guid, Guid, PricingRequest, CancellationToken)"/>;
+    /// <paramref name="couponCustomerId"/> is whose earlier coupon uses count against them (null for a counter sale,
+    /// which has no customer: the "already used" rule is skipped).
+    /// </summary>
+    public async Task<PricingResult> PriceAsync(
+        Guid holdId, Guid ownerId, Guid? couponCustomerId, PricingRequest request, CancellationToken ct)
     {
-        var screeningId = await FindScreeningAsync(holdId, userId, ct);
+        var screeningId = await FindScreeningAsync(holdId, ownerId, ct);
         return screeningId is null
             ? new PricingResult.NotFound()
-            : await PriceHoldAsync(holdId, userId, screeningId.Value, request, ct);
+            : await PriceHoldAsync(holdId, ownerId, couponCustomerId, screeningId.Value, request, ct);
     }
 
     /// <summary>
     /// The one pricing step of the quote and the checkout: hold, screening, seat and type checks, the coupon check, then
-    /// <see cref="PriceCalculator.Quote"/>. Only reads, so it may run inside the checkout's locked transaction.
+    /// <see cref="PriceCalculator.Quote"/>. Only reads, so it may run inside the checkout's locked transaction. The hold
+    /// is <paramref name="ownerId"/>'s; the coupon's "already used" rule is checked for <paramref name="couponCustomerId"/>
+    /// (skipped when null).
     /// </summary>
     private async Task<PricingResult> PriceHoldAsync(
-        Guid holdId, Guid userId, Guid screeningId, PricingRequest request, CancellationToken ct)
+        Guid holdId, Guid ownerId, Guid? couponCustomerId, Guid screeningId, PricingRequest request, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var seats = await LoadHeldSeatsAsync(holdId, userId, now, ct);
+        var seats = await LoadHeldSeatsAsync(holdId, ownerId, now, ct);
         if (seats.Count == 0)
         {
             return new PricingResult.NotFound();
         }
 
         var screening = await LoadScreeningAsync(screeningId, ct);
-        if (ClosedReason(screening.Status, screening.StartsAt, now) is { } closed)
+        if (ClosedResult(screening.Status, screening.StartsAt, now) is { } closed)
         {
-            return new PricingResult.Closed(closed);
+            return closed;
         }
 
         var chosen = new Dictionary<Guid, Guid>();
@@ -355,7 +491,7 @@ public sealed class CheckoutService(
         string? rejection = null;
         if (!string.IsNullOrWhiteSpace(request.CouponCode))
         {
-            var check = await couponRules.CheckAsync(request.CouponCode, userId, holdId, ct);
+            var check = await couponRules.CheckAsync(request.CouponCode, couponCustomerId, holdId, ct);
             coupon = check.Coupon;
             rejection = check.Rejection;
         }
@@ -423,9 +559,11 @@ public sealed class CheckoutService(
             .SingleAsync(ct);
 
     /// <summary>Why the screening no longer sells seats, or null when it does.</summary>
-    private static string? ClosedReason(ScreeningStatus status, DateTimeOffset startsAt, DateTimeOffset now) =>
-        status != ScreeningStatus.Scheduled ? "This screening is cancelled."
-        : startsAt <= now ? "This screening has already started."
+    private static PricingResult.Closed? ClosedResult(ScreeningStatus status, DateTimeOffset startsAt, DateTimeOffset now) =>
+        status != ScreeningStatus.Scheduled
+            ? new PricingResult.Closed("This screening is cancelled.", CancelRefusals.ScreeningCancelled)
+        : startsAt <= now
+            ? new PricingResult.Closed("This screening has already started.", CancelRefusals.ScreeningStarted)
         : null;
 
     private sealed record HeldSeat(Guid SeatId, string Row, int Number);

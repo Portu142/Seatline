@@ -133,6 +133,7 @@ services.AddOptions<CancellationOptions>()
 // --- Payments ---------------------------------------------------------------------------------
 services.AddPayments();
 services.AddScoped<CheckoutService>();
+services.AddScoped<CounterSaleService>();
 services.AddScoped<PaymentEventHandler>();
 services.AddScoped<OrderLifecycle>();
 services.AddScoped<CouponRules>();
