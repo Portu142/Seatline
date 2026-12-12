@@ -1,6 +1,6 @@
 # Block 9: counter sales at the box office — design
 
-Date: 2026-12-12 · Status: draft
+Date: 2026-12-12 · Status: approved
 
 ## Intent
 
@@ -70,8 +70,10 @@ never sold twice.
 - **Screening cancelled by the box office:** counter orders are refunded the same way (record Refunded at once, no
   gateway); cancellation emails only where an email exists. The cancel result tells staff how many counter
   purchases (and how much, per payment method) they must pay back at the counter.
-- **Purchase code:** the first 8 characters of the order id, upper case, shown on the success panel and on the PDF.
-  Search by code is case-insensitive and finds orders of either channel.
+- **Purchase code:** the last 8 hex digits of the order id, upper case, shown on the success panel and on the PDF.
+  (Amended while planning: order ids are version-7 GUIDs whose first 8 digits are a timestamp shared by every order
+  of the same minute; the existing order number on the PDF and email switches to the same last-8 code.) Search by
+  code is case-insensitive and finds orders of either channel.
 
 ## Data
 
