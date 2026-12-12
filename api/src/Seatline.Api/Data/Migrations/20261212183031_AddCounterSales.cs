@@ -66,6 +66,7 @@ namespace Seatline.Api.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // Fails while counter orders exist (UserId becomes NOT NULL again); no data is deleted.
             migrationBuilder.DropForeignKey(
                 name: "FK_Orders_AspNetUsers_SoldById",
                 table: "Orders");
