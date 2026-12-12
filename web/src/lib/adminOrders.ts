@@ -1,5 +1,6 @@
 import { ApiError, apiFetch } from './api'
 import type { OrderStatus, RefundReason } from './purchase'
+import type { PaymentMethod } from './counter'
 import type { TicketStatus } from './tickets'
 
 export interface AdminOrderSeat {
@@ -30,6 +31,13 @@ export type AdminCancelRefusal = (typeof ADMIN_CANCEL_REFUSALS)[number]
 /** One order as the box office sees it; when it is not cancellable, `notCancellableReason` says why. */
 export interface AdminOrder {
   id: string
+  /** The short purchase code customers and staff quote. */
+  code: string
+  channel: 'online' | 'counter'
+  /** Set for counter orders only. */
+  paymentMethod: PaymentMethod | null
+  /** The account email (online), the email given at the counter, or null. */
+  email: string | null
   /** Already in the language of the request. */
   movieTitle: string
   startsAt: string
@@ -59,10 +67,12 @@ export interface AdminOrderSearch {
 
 export const adminOrderQueryKeys = {
   search: (email: string) => ['admin-orders', email] as const,
+  code: (code: string) => ['admin-orders', 'code', code] as const,
 }
 
 export const adminOrdersApi = {
   search: (email: string) => apiFetch<AdminOrderSearch>(`/api/admin/orders?email=${encodeURIComponent(email)}`),
+  searchByCode: (code: string) => apiFetch<AdminOrderSearch>(`/api/admin/orders?code=${encodeURIComponent(code)}`),
   /** Cancels the given seats (an empty list would mean every seat to the API: callers never send one) or, without ids, the whole purchase. */
   cancel: (id: string, ticketIds?: string[]) =>
     apiFetch<AdminOrder>(`/api/admin/orders/${id}/cancel`, {

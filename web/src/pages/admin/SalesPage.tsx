@@ -52,8 +52,14 @@ function ScreeningRow({ s }: { s: ScreeningSales }) {
           {' · '}
           {percent(ratio)}
         </p>
+        <p className="text-sm text-ink-soft tabular-nums">
+          {t.sales.channelSplit(s.ticketsSold - s.counterTicketsSold, s.counterTicketsSold)}
+        </p>
       </div>
-      <p className="font-display text-2xl tabular-nums sm:w-28 sm:text-right">{formatEuro(s.revenue)}</p>
+      <div className="sm:w-28 sm:text-right">
+        <p className="font-display text-2xl tabular-nums">{formatEuro(s.revenue)}</p>
+        <p className="text-sm text-ink-soft tabular-nums">{t.sales.counterRevenue(formatEuro(s.counterRevenue))}</p>
+      </div>
     </li>
   )
 }
@@ -109,6 +115,11 @@ export function SalesPage() {
             <Total label={t.sales.revenue} value={formatEuro(day.data.revenue)} />
             <Total label={t.sales.averageOccupancy} value={percent(averageOccupancy(day.data))} />
           </dl>
+          <p className="mt-3 text-sm text-ink-soft tabular-nums">
+            {t.sales.channelSplit(day.data.ticketsSold - day.data.counterTicketsSold, day.data.counterTicketsSold)}
+            {' · '}
+            {t.sales.counterRevenue(formatEuro(day.data.counterRevenue))}
+          </p>
           <ul className="mt-6 divide-y divide-rule border-y border-rule">
             {day.data.screenings.map((s) => (
               <ScreeningRow key={s.screeningId} s={s} />

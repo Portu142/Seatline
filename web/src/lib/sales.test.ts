@@ -8,6 +8,8 @@ const screening = (s: Partial<ScreeningSales>): ScreeningSales => ({
   capacity: 200,
   ticketsSold: 0,
   revenue: 0,
+  counterTicketsSold: 0,
+  counterRevenue: 0,
   ...s,
 })
 
@@ -15,6 +17,8 @@ const day = (screenings: ScreeningSales[]): DaySales => ({
   date: '2026-12-04',
   ticketsSold: screenings.reduce((n, s) => n + s.ticketsSold, 0),
   revenue: screenings.reduce((n, s) => n + s.revenue, 0),
+  counterTicketsSold: screenings.reduce((n, s) => n + s.counterTicketsSold, 0),
+  counterRevenue: screenings.reduce((n, s) => n + s.counterRevenue, 0),
   capacity: screenings.reduce((n, s) => n + s.capacity, 0),
   screenings,
 })

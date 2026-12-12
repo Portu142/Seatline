@@ -9,6 +9,10 @@ import { OrdersPage } from './OrdersPage'
 
 const order: AdminOrder = {
   id: 'o1',
+  code: 'A1B2C3D4',
+  channel: 'online',
+  paymentMethod: null,
+  email: 'ana@seatline.dev',
   movieTitle: 'Dune',
   startsAt: '2026-12-20T18:00:00Z',
   auditorium: 'Hall 1',
@@ -365,5 +369,75 @@ describe('OrdersPage', () => {
     await click(confirmButton())
     expect(alertText()).toBe(t.adminOrders.refusals.already_cancelled)
     expect(search).toHaveBeenCalledTimes(2)
+  })
+  test('the Code mode searches by purchase code', async () => {
+    const byCode = vi.spyOn(adminOrdersApi, 'searchByCode').mockResolvedValue({ customer: null, orders: [order] })
+    const byEmail = vi.spyOn(adminOrdersApi, 'search')
+    kit.render(<OrdersPage />)
+    setValue(field(kit.container, t.adminOrders.searchBy), 'code')
+    setValue(field(kit.container, t.adminOrders.codeLabel), ' a1b2c3d4 ')
+    await click(button(kit.container, t.adminOrders.search))
+    expect(byCode).toHaveBeenCalledExactlyOnceWith('a1b2c3d4')
+    expect(byEmail).not.toHaveBeenCalled()
+    expect(kit.container.textContent).toContain('Dune')
+  })
+
+  test('rows show the code, the channel and the email when present', async () => {
+    const counterCard: AdminOrder = {
+      ...started,
+      id: 'o3',
+      code: 'DEADBEEF',
+      channel: 'counter',
+      paymentMethod: 'card',
+      email: null,
+    }
+    const counterCash: AdminOrder = {
+      ...started,
+      id: 'o4',
+      code: 'CAFE0001',
+      channel: 'counter',
+      paymentMethod: 'cash',
+      email: 'bob@x.dev',
+    }
+    vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(order, counterCard, counterCash))
+    kit.render(<OrdersPage />)
+    await searchFor('ana@seatline.dev')
+    const rows = [...kit.container.querySelectorAll('li')].map((li) => li.textContent ?? '')
+    expect(rows[0]).toContain(t.adminOrders.code('A1B2C3D4'))
+    expect(rows[0]).toContain(t.adminOrders.channel.online)
+    expect(rows[0]).toContain('ana@seatline.dev')
+    expect(rows[1]).toContain(t.adminOrders.code('DEADBEEF'))
+    expect(rows[1]).toContain('Counter · card')
+    expect(rows[1]).not.toContain('@')
+    expect(rows[2]).toContain('Counter · cash')
+    expect(rows[2]).toContain('bob@x.dev')
+  })
+
+  test('the dialog of a counter order says the money is given back at the counter', async () => {
+    const counter: AdminOrder = { ...order, code: 'DEADBEEF', channel: 'counter', paymentMethod: 'cash', email: null }
+    vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(counter))
+    kit.render(<OrdersPage />)
+    await searchFor('ana@seatline.dev')
+    await click(button(kit.container, 'Cancel Dune, J14, J15'))
+    expect(seatsDialog().textContent).toContain('Give back €17.00 at the counter.')
+    expect(seatsDialog().textContent).not.toContain('refunded')
+  })
+
+  test('cancelling seats of a counter order reports what to give back, by method', async () => {
+    const counter: AdminOrder = { ...order, code: 'DEADBEEF', channel: 'counter', paymentMethod: 'card', email: null }
+    vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(counter))
+    vi.spyOn(adminOrdersApi, 'cancel').mockResolvedValue({
+      ...counter,
+      tickets: [{ ...counter.tickets[0], status: 'Cancelled' }, counter.tickets[1]],
+      refundedAmount: 8.5,
+    })
+    kit.render(<OrdersPage />)
+    await searchFor('ana@seatline.dev')
+    await click(button(kit.container, 'Cancel Dune, J14, J15'))
+    await click(boxFor('J15'))
+    await click(confirmButton())
+    expect(kit.container.querySelector('[role="status"]')?.textContent).toBe(
+      'Seats cancelled. Give back €8.50 by card.',
+    )
   })
 })

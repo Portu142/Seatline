@@ -483,6 +483,16 @@ export const en = {
   },
   adminOrders: {
     searchLabel: 'Customer email',
+    codeLabel: 'Purchase code',
+    searchBy: 'Search by',
+    byEmail: 'Email',
+    byCode: 'Code',
+    code: (code: string) => `Code ${code}`,
+    channel: { online: 'Online', counterCash: 'Counter · cash', counterCard: 'Counter · card' },
+    counterConfirm: (code: string, seats: string) => `Cancel purchase ${code}${seats ? ` (${seats})` : ''}?`,
+    giveBack: (amount: string) => `Give back ${amount} at the counter.`,
+    counterSeatsCancelled: (amount: string, method: string) =>
+      `Seats cancelled. Give back ${amount} ${method === 'card' ? 'by card' : 'in cash'}.`,
     search: 'Search',
     searching: 'Searching…',
     loading: 'Loading purchases…',
@@ -585,6 +595,8 @@ export const en = {
     revenue: 'Revenue',
     averageOccupancy: 'Average occupancy',
     ticketsOf: (sold: number, capacity: number) => `${sold} of ${capacity} sold`,
+    channelSplit: (online: number, counter: number) => `Online ${online} · Counter ${counter}`,
+    counterRevenue: (amount: string) => `Counter revenue ${amount}`,
   },
   screenings: {
     add: 'Add screening',
@@ -602,6 +614,8 @@ export const en = {
     cancelLabel: (title: string, time: string) => `Cancel ${title} at ${time}`,
     confirmCancel: (title: string, time: string) => `Cancel the screening of "${title}" at ${time}?`,
     cancelFailed: 'Could not cancel the screening.',
+    counterRefunds: (cash: string, card: string, purchases: number) =>
+      `Give back at the counter: ${cash} in cash, ${card} by card (${purchases} ${purchases === 1 ? 'purchase' : 'purchases'}).`,
     confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
       `Cancel "${title}" at ${time}? ${orders} ${orders === 1 ? 'purchase' : 'purchases'} (${seats} ${seats === 1 ? 'seat' : 'seats'}) will be refunded in full.`,
     alreadyStarted: 'Already started',

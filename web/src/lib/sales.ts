@@ -8,12 +8,18 @@ export interface ScreeningSales {
   capacity: number
   ticketsSold: number
   revenue: number
+  /** The part of `ticketsSold` sold at the counter. */
+  counterTicketsSold: number
+  /** The part of `revenue` taken at the counter. */
+  counterRevenue: number
 }
 
 export interface DaySales {
   date: string
   ticketsSold: number
   revenue: number
+  counterTicketsSold: number
+  counterRevenue: number
   capacity: number
   screenings: ScreeningSales[]
 }

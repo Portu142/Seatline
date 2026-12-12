@@ -488,6 +488,16 @@ export const es: Messages = {
   },
   adminOrders: {
     searchLabel: 'Correo del cliente',
+    codeLabel: 'Código de compra',
+    searchBy: 'Buscar por',
+    byEmail: 'Correo',
+    byCode: 'Código',
+    code: (code: string) => `Código ${code}`,
+    channel: { online: 'Web', counterCash: 'Taquilla · efectivo', counterCard: 'Taquilla · tarjeta' },
+    counterConfirm: (code: string, seats: string) => `¿Anular la compra ${code}${seats ? ` (${seats})` : ''}?`,
+    giveBack: (amount: string) => `Devuelve ${amount} en taquilla.`,
+    counterSeatsCancelled: (amount: string, method: string) =>
+      `Butacas anuladas. Devuelve ${amount} ${method === 'card' ? 'con tarjeta' : 'en efectivo'}.`,
     search: 'Buscar',
     searching: 'Buscando…',
     loading: 'Cargando compras…',
@@ -590,6 +600,8 @@ export const es: Messages = {
     revenue: 'Ingresos',
     averageOccupancy: 'Ocupación media',
     ticketsOf: (sold: number, capacity: number) => `${sold} de ${capacity} vendidas`,
+    channelSplit: (online: number, counter: number) => `Web ${online} · Taquilla ${counter}`,
+    counterRevenue: (amount: string) => `Ingresos de taquilla ${amount}`,
   },
   screenings: {
     add: 'Añadir sesión',
@@ -607,6 +619,8 @@ export const es: Messages = {
     cancelLabel: (title: string, time: string) => `Cancelar ${title} a las ${time}`,
     confirmCancel: (title: string, time: string) => `¿Cancelar la sesión de «${title}» a las ${time}?`,
     cancelFailed: 'No se ha podido cancelar la sesión.',
+    counterRefunds: (cash: string, card: string, purchases: number) =>
+      `Devuelve en taquilla: ${cash} en efectivo y ${card} con tarjeta (${purchases} ${purchases === 1 ? 'compra' : 'compras'}).`,
     confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
       `¿Cancelar «${title}» a las ${time}? ${orders === 1 ? 'Se reembolsará' : 'Se reembolsarán'} íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}).`,
     alreadyStarted: 'Ya ha empezado',
