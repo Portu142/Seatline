@@ -298,10 +298,14 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
   fails, the order stays Paid and the seats stay sold ("no email, no charge" applies to online orders only).
 - **Purchase code.** The last 8 hex digits of the order id, in upper case (the first 8 of a time-ordered id are shared
   by orders created minutes apart). The online order number on the PDF and in the email uses the same code, so
-  customers and staff see one code everywhere.
+  customers and staff see one code everywhere. It is only 32 random bits, so over time two purchases can share a
+  code: the code search lists every matching purchase rather than promising exactly one. Order numbers in emails and
+  PDFs sent before block 9 used the first 8 hex digits instead; search those purchases by the customer's email.
+- **One admin account per till.** A hold belongs to one user and one screening, so two tills sharing a login would
+  replace each other's hold. Give every till its own admin account.
 - **Finding a sale.** **Purchases** searches by customer email or, for counter sales (which have no account), by
   purchase code: `GET /api/admin/orders?email=` or `?code=`. Each row says whether it was sold online or at the counter
-  (cash or card). A customer whose email was given at the counter never sees the order in My tickets.
+  (cash or card); a code search lists all the purchases that match it. A customer whose email was given at the counter never sees the order in My tickets.
 - **Sales.** Sales figures count counter sales like any Paid order and show the counter share
   (`counterTicketsSold`, `counterRevenue`); a screening cancel reports `counterRefunds`.
 - **Demo data.** The seeder adds four counter sales by `admin@seatline.dev` in one upcoming screening: cash with an
