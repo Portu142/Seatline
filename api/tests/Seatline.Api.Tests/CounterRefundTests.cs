@@ -59,19 +59,9 @@ public sealed class CounterRefundTests(SeatlineApiFactory factory)
         return client;
     }
 
-    /// <summary>Staff hold the seats and sell them at the counter; returns the order id.</summary>
-    private static async Task<Guid> SellAsync(
-        HttpClient admin, Guid screeningId, string method, string? email, params string[] labels)
-    {
-        var holdResponse = await admin.PostAsJsonAsync(
-            $"/api/screenings/{screeningId}/holds", new CreateHoldRequest([.. labels.Select(S)]), Ct);
-        Assert.Equal(HttpStatusCode.Created, holdResponse.StatusCode);
-        var hold = (await holdResponse.Content.ReadFromJsonAsync<HoldDto>(Ct))!;
-        var response = await admin.PostAsJsonAsync(
-            "/api/admin/counter-sales", new CounterSaleRequest(hold.HoldId, [], null, method, email, null), Ct);
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<CounterSaleDto>(Ct))!.OrderId;
-    }
+    private static Task<Guid> SellAsync(
+        HttpClient admin, Guid screeningId, string method, string? email, params string[] labels) =>
+        CounterOrders.SellAsync(admin, screeningId, method, email, labels);
 
     /// <summary>A new customer holds, checks out and pays (through <paramref name="host"/>) an online order.</summary>
     private async Task<Guid> BuyOnlineAsync(Host host, Guid screeningId, string label)

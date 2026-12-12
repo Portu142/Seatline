@@ -326,4 +326,28 @@ public sealed class SalesTests(SeatlineApiFactory factory)
                 .HandlePaidAsync(orderId, $"pi_{orderId:N}", Ct));
         return orderId;
     }
+
+    [Fact]
+    public async Task Counter_sales_are_a_subset_of_the_totals()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAtAsync(new DateTimeOffset(2046, 5, 10, 10, 0, 0, TimeSpan.Zero));
+        await BuyAsync(host, screening.Id, "A1");
+        await BuyAsync(host, screening.Id, "A2", "A3");
+        var auth = await factory.LoginAsync("admin@seatline.dev");
+        using var admin = host.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        await CounterOrders.SellAsync(admin, screening.Id, PaymentMethods.Cash, null, "B1", "B2");
+
+        var day = await SalesAsync("2046-05-10");
+
+        var row = Assert.Single(day.Screenings);
+        Assert.Equal(5, row.TicketsSold);
+        Assert.Equal(42.50m, row.Revenue);
+        Assert.Equal(2, row.CounterTicketsSold);
+        Assert.Equal(17m, row.CounterRevenue);
+        Assert.Equal(5, day.TicketsSold);
+        Assert.Equal(2, day.CounterTicketsSold);
+        Assert.Equal(17m, day.CounterRevenue);
+    }
 }

@@ -21,39 +21,86 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
     private const int MaxOrders = 50;
 
     /// <summary>
-    /// The Paid, Refunding and Refunded orders (newest first, at most 50) of the account with this email (exact match
-    /// after trimming, case-insensitive). An unknown email is an empty result with no customer; a blank one is a 400.
+    /// The Paid, Refunding and Refunded orders (newest first, at most 50) found by exactly one of two searches.
+    /// <c>email</c>: the account's online orders plus counter orders whose address matches (exact after trimming,
+    /// case-insensitive); the customer is null when no account has the email. <c>code</c>: the orders (any channel)
+    /// whose purchase code is this (<see cref="OrderCode"/>, any case); no customer. Neither, both, a blank email or
+    /// a malformed code is a 400.
     /// </summary>
     [HttpGet]
     [ProducesResponseType<AdminOrderSearchDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<AdminOrderSearchDto>> Search([FromQuery] string? email, CancellationToken ct)
+    public async Task<ActionResult<AdminOrderSearchDto>> Search(
+        [FromQuery] string? email, [FromQuery] string? code, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(email))
+        var hasEmail = !string.IsNullOrWhiteSpace(email);
+        var hasCode = !string.IsNullOrWhiteSpace(code);
+        if (hasEmail == hasCode)
         {
-            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Email is required.");
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Email or code is required.");
         }
 
-        var normalized = email.Trim().ToUpperInvariant();
-        var user = await db.Users.AsNoTracking()
-            .Where(u => u.NormalizedEmail == normalized)
-            .Select(u => new { u.Id, u.DisplayName, u.Email })
-            .FirstOrDefaultAsync(ct);
-        if (user is null)
+        var listed = db.Orders.AsNoTracking()
+            .Where(o => o.Status == OrderStatus.Paid || o.Status == OrderStatus.Refunding
+                || o.Status == OrderStatus.Refunded);
+        AdminCustomerDto? customer = null;
+        if (hasCode)
         {
-            return new AdminOrderSearchDto(null, []);
+            if (!OrderCode.TryNormalize(code, out var normalizedCode))
+            {
+                return Problem(statusCode: StatusCodes.Status400BadRequest, title: "The purchase code is not valid.");
+            }
+
+            // The code is the tail of the id's text form (hex digits, lower case in PostgreSQL).
+            var tail = normalizedCode.ToLowerInvariant();
+            listed = listed.Where(o => o.Id.ToString().EndsWith(tail));
+        }
+        else
+        {
+            var trimmed = email!.Trim();
+            var normalized = trimmed.ToUpperInvariant();
+            var lower = trimmed.ToLowerInvariant();
+            var user = await db.Users.AsNoTracking()
+                .Where(u => u.NormalizedEmail == normalized)
+                .Select(u => new { u.Id, u.DisplayName, u.Email })
+                .FirstOrDefaultAsync(ct);
+            customer = user is null ? null : new AdminCustomerDto(user.DisplayName, user.Email ?? "");
+            var userId = user?.Id;
+            listed = listed.Where(o => (userId != null && o.UserId == userId)
+                || (o.Provider == PaymentProviders.Counter && o.CustomerEmail != null
+                    && o.CustomerEmail.Trim().ToLower() == lower));
         }
 
-        var ids = await db.Orders.AsNoTracking()
-            .Where(o => o.UserId == user.Id && (o.Status == OrderStatus.Paid || o.Status == OrderStatus.Refunding
-                || o.Status == OrderStatus.Refunded))
+        var ids = await listed
             .OrderByDescending(o => o.CreatedAt)
             .ThenByDescending(o => o.Id)
             .Select(o => o.Id)
             .Take(MaxOrders)
             .ToListAsync(ct);
-        var orders = await ReadAsync(ids, RequestLanguage.IsSpanish(Request), ct);
-        return new AdminOrderSearchDto(new AdminCustomerDto(user.DisplayName, user.Email ?? ""), orders);
+        return new AdminOrderSearchDto(customer, await ReadAsync(ids, RequestLanguage.IsSpanish(Request), ct));
+    }
+
+    /// <summary>
+    /// The tickets PDF of any Paid order, counter or online (cancelled tickets left out, as for the customer). Any
+    /// other order is a 404.
+    /// </summary>
+    [HttpGet("{id:guid}/tickets.pdf")]
+    [Produces("application/pdf")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> TicketsPdf(Guid id, [FromServices] TicketDocuments documents, CancellationToken ct)
+    {
+        var paid = await db.Orders.AsNoTracking().AnyAsync(o => o.Id == id && o.Status == OrderStatus.Paid, ct);
+        var document = paid ? await documents.LoadAsync(id, ct) : null;
+        return document is null
+            ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.")
+            : File(
+                TicketPdf.Render(document with
+                {
+                    Tickets = [.. document.Tickets.Where(t => t.Status != TicketStatus.Cancelled)],
+                }),
+                "application/pdf",
+                TicketPdf.FileName(id));
     }
 
     /// <summary>
@@ -112,6 +159,11 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
                 o.Amount,
                 o.RefundReason,
                 o.Language,
+                o.Provider,
+                o.PaymentMethod,
+                Email = o.Provider == PaymentProviders.Counter
+                    ? o.CustomerEmail
+                    : db.Users.Where(u => u.Id == o.UserId).Select(u => u.Email).FirstOrDefault(),
                 Seats = o.Seats.OrderBy(s => s.Row).ThenBy(s => s.Number)
                     .Select(s => new AdminOrderSeatDto(s.Row, s.Number)).ToList(),
                 Screening = db.Screenings.Where(s => s.Id == o.ScreeningId)
@@ -158,7 +210,9 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
                 r.Id, r.Screening.Title, r.Screening.StartsAt, r.Screening.Auditorium, r.Seats, r.Amount,
                 r.Status.ToString(), r.RefundReason, reason is null, reason, r.Language,
                 [.. orderTickets.Select(t => new AdminOrderTicketDto(t.Id, t.Row, t.Number, t.Status.ToString(), t.PaidPrice))],
-                refunded.GetValueOrDefault(id));
+                refunded.GetValueOrDefault(id),
+                OrderCode.For(id), r.Provider == PaymentProviders.Counter ? "counter" : "online",
+                r.PaymentMethod, r.Email);
         })];
     }
 }
