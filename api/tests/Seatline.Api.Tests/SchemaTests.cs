@@ -546,4 +546,88 @@ public sealed class SchemaTests(SeatlineApiFactory factory)
 
         return order;
     }
+
+    private async Task<(Order Order, Guid AdminId)> NewCounterOrderAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var adminId = await factory.WithDbAsync(db => db.Users.Select(u => u.Id).FirstAsync(ct));
+        var movie = NewMovie();
+        var screening = NewScreening(movie.Id, factory.NextSlot());
+        await factory.WithDbAsync(async db =>
+        {
+            db.Movies.Add(movie);
+            db.Screenings.Add(screening);
+            await db.SaveChangesAsync(ct);
+        });
+        var order = new Order
+        {
+            Id = Guid.CreateVersion7(),
+            UserId = null,
+            SoldById = adminId,
+            PaymentMethod = PaymentMethods.Cash,
+            ScreeningId = screening.Id,
+            HoldId = Guid.NewGuid(),
+            Amount = 9.50m,
+            Status = OrderStatus.Refunded,
+            Provider = PaymentProviders.Counter,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        return (order, adminId);
+    }
+
+    private async Task AssertRefusedAsync(Order order)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => factory.WithDbAsync(async db =>
+        {
+            db.Orders.Add(order);
+            await db.SaveChangesAsync(ct);
+        }));
+        Assert.IsType<PostgresException>(error.InnerException);
+        Assert.Equal(PostgresErrorCodes.CheckViolation, ((PostgresException)error.InnerException).SqlState);
+    }
+
+    [Fact]
+    public async Task Orders_user_is_optional_and_counter_columns_exist()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (order, adminId) = await NewCounterOrderAsync();
+        order.CustomerEmail = null;
+        await factory.WithDbAsync(async db =>
+        {
+            db.Orders.Add(order);
+            await db.SaveChangesAsync(ct);
+        });
+
+        var saved = await factory.WithDbAsync(db => db.Orders.AsNoTracking().SingleAsync(o => o.Id == order.Id, ct));
+
+        Assert.Null(saved.UserId);
+        Assert.Equal("counter", saved.Provider);
+        Assert.Equal("cash", saved.PaymentMethod);
+        Assert.Equal(adminId, saved.SoldById);
+        Assert.Null(saved.CustomerEmail);
+        Assert.True(saved.IsCounter);
+    }
+
+    [Fact]
+    public async Task Counter_orders_need_a_seller_and_a_method()
+    {
+        var (noSeller, _) = await NewCounterOrderAsync();
+        noSeller.SoldById = null;
+        await AssertRefusedAsync(noSeller);
+
+        var (noMethod, _) = await NewCounterOrderAsync();
+        noMethod.PaymentMethod = null;
+        await AssertRefusedAsync(noMethod);
+
+        var (badMethod, _) = await NewCounterOrderAsync();
+        badMethod.PaymentMethod = "bitcoin";
+        await AssertRefusedAsync(badMethod);
+
+        var (online, _) = await NewCounterOrderAsync();
+        online.Provider = PaymentProviders.Simulated;
+        online.PaymentMethod = null;
+        online.SoldById = null;
+        await AssertRefusedAsync(online);
+    }
 }

@@ -444,7 +444,7 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         Assert.Equal("audience-3@seatline.invalid", DemoSalesSeeder.AudienceEmail(3));
         var customer = await UserIdAsync("customer@seatline.dev");
         var buyers = await _db.Orders.Select(o => o.UserId).Distinct().ToListAsync(Ct);
-        Assert.All(buyers, b => Assert.True(audience.Contains(b) || b == customer));
+        Assert.All(buyers, b => Assert.True(audience.Contains(b!.Value) || b == customer));
         Assert.True(buyers.Count > DemoSalesSeeder.AudienceCount / 2);
     }
 

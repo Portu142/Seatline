@@ -101,9 +101,9 @@ export function downloadBlob(blob: Blob, fileName: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-/** `seatline-tickets-{first 8 of the order id}.pdf`, matching the API's attachment name. */
+/** `seatline-tickets-{last 8 hex digits of the order id, lower case}.pdf`, matching the API's attachment name. */
 export function ticketsPdfName(orderId: string): string {
-  return `seatline-tickets-${orderId.replaceAll('-', '').slice(0, 8)}.pdf`
+  return `seatline-tickets-${orderId.replaceAll('-', '').slice(-8).toLowerCase()}.pdf`
 }
 
 /** Sent, NotSent or Withdrawn: the confirmation email can no longer cancel the order (only a Failed email refunds it). */

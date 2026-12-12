@@ -24,8 +24,8 @@ public static class TicketPdf
     // Also declared at startup (Program.cs); repeating it here keeps the class usable on its own, e.g. in unit tests.
     static TicketPdf() => QuestPDF.Settings.License = LicenseType.Community;
 
-    /// <summary>The attachment and download name: <c>seatline-tickets-{first 8 hex chars of the order id}.pdf</c>.</summary>
-    public static string FileName(Guid orderId) => $"seatline-tickets-{orderId.ToString("N")[..8]}.pdf";
+    /// <summary>The attachment and download name: <c>seatline-tickets-{purchase code, lower case}.pdf</c>.</summary>
+    public static string FileName(Guid orderId) => $"seatline-tickets-{OrderCode.For(orderId).ToLowerInvariant()}.pdf";
 
     /// <summary>The PDF of every ticket of the document, in the document's language. Same content for the same document.</summary>
     public static byte[] Render(TicketDocument doc)

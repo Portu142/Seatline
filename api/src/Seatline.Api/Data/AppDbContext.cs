@@ -197,6 +197,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             order.Property(o => o.ProviderPaymentId).HasMaxLength(255);
             order.Property(o => o.RefundReason).HasMaxLength(32);
             order.Property(o => o.Language).HasMaxLength(2).IsRequired().HasDefaultValue(OrderLanguages.English);
+            order.Property(o => o.PaymentMethod).HasMaxLength(16);
+            order.Property(o => o.CustomerEmail).HasMaxLength(256);
+            order.ToTable(t =>
+            {
+                // A counter order is sold by a named seller for a known method; every other order has a customer.
+                t.HasCheckConstraint(
+                    "CK_Orders_counter_seller_and_method",
+                    "\"Provider\" <> 'counter' OR (\"SoldById\" IS NOT NULL AND \"PaymentMethod\" IS NOT NULL AND \"PaymentMethod\" IN ('cash', 'card'))");
+                t.HasCheckConstraint(
+                    "CK_Orders_online_has_customer",
+                    "\"Provider\" = 'counter' OR \"UserId\" IS NOT NULL");
+            });
             order.HasIndex(o => o.ProviderSessionId).IsUnique().HasFilter("\"ProviderSessionId\" IS NOT NULL");
             order.HasIndex(o => o.HoldId);
             order.HasIndex(o => new { o.CouponId, o.Status });
@@ -208,6 +220,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
                 .WithMany()
                 .HasForeignKey(o => o.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
+            order.HasOne<AppUser>()
+                .WithMany()
+                .HasForeignKey(o => o.SoldById)
+                .OnDelete(DeleteBehavior.Restrict);
             order.HasOne<Screening>()
                 .WithMany()
                 .HasForeignKey(o => o.ScreeningId)

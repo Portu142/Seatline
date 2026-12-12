@@ -14,6 +14,10 @@ public sealed partial class TicketEmailComposer(
 {
     private const int MaxErrorLength = 2000;
 
+    /// <summary>The address an email is sent to; a document without one (a counter sale with no email) must not get here.</summary>
+    private static string RecipientOf(TicketDocument doc) =>
+        doc.CustomerEmail ?? throw new InvalidOperationException($"Order {doc.OrderId} has no email address.");
+
     /// <param name="sendingEnabled"><c>Email:Enabled</c>. When off the row is <see cref="OutgoingEmailStatus.NotSent"/> (final).</param>
     public OutgoingEmail Compose(TicketDocument doc, bool sendingEnabled, DateTimeOffset now)
     {
@@ -21,7 +25,7 @@ public sealed partial class TicketEmailComposer(
         {
             Id = Guid.CreateVersion7(now),
             OrderId = doc.OrderId,
-            To = doc.CustomerEmail,
+            To = RecipientOf(doc),
             Language = doc.Language,
             Status = sendingEnabled ? OutgoingEmailStatus.Pending : OutgoingEmailStatus.NotSent,
             Attempts = 0,
@@ -59,7 +63,7 @@ public sealed partial class TicketEmailComposer(
             OrderId = doc.OrderId,
             Kind = OutgoingEmailKind.Cancellation,
             RefundId = refundId,
-            To = doc.CustomerEmail,
+            To = RecipientOf(doc),
             Language = doc.Language,
             Status = sendingEnabled ? OutgoingEmailStatus.Pending : OutgoingEmailStatus.NotSent,
             Attempts = 0,

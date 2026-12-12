@@ -518,7 +518,7 @@ public static class DemoSalesSeeder
                 .Where(o => o.CouponId == coupon.Id)
                 .Select(o => o.UserId)
                 .ToListAsync(ct);
-            return new PricingPlan(reduced, coupon, [.. users], coupon.MaxUses - users.Count);
+            return new PricingPlan(reduced, coupon, [.. users.OfType<Guid>()], coupon.MaxUses - users.Count);
         }
 
         public (HashSet<Guid> Users, int UsesLeft) Snapshot() => ([.. _users], _usesLeft);

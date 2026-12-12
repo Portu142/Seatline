@@ -743,7 +743,7 @@ public sealed class PaymentEventHandler(
                     ? RefundReasons.DuplicatePayment
                     : null, // our own sale, committed by an earlier delivery that died before marking the order
                 _ => await reservations.SellDirectAsync(
-                        order.ScreeningId, order.UserId, order.HoldId, seatIds, uncancellable) switch
+                        order.ScreeningId, order.UserId!.Value, order.HoldId, seatIds, uncancellable) switch
                 {
                     DirectSaleOutcome.Sold => null,
                     DirectSaleOutcome.SeatsTaken => RefundReasons.SeatsTaken,
@@ -982,7 +982,7 @@ public sealed class PaymentEventHandler(
             .SingleAsync(ct);
         var others = couponRules.ActiveUses(couponId).Where(o => o.HoldId != order.HoldId);
         var past = await others.CountAsync(ct) + 1 > coupon.MaxUses
-            || await others.AnyAsync(o => o.UserId == order.UserId, ct);
+            || (order.UserId is { } buyer && await others.AnyAsync(o => o.UserId == buyer, ct));
         return past ? coupon.Code : null;
     }
 
