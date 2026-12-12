@@ -63,6 +63,17 @@ export interface AdminScreening extends Screening {
   paidOrders: number
 }
 
+/** What cancelling a screening leaves to give back at the counter (counter sales are not refunded by the gateway). */
+export interface CounterRefunds {
+  purchases: number
+  cash: number
+  card: number
+}
+
+export interface CancelledScreening extends Screening {
+  counterRefunds: CounterRefunds
+}
+
 export interface CreateScreeningInput {
   movieId: string
   auditoriumId: string
@@ -148,5 +159,5 @@ export const catalogApi = {
   adminScreenings: (date: string) =>
     apiFetch<AdminScreening[]>(`/api/admin/screenings?date=${encodeURIComponent(date)}`),
   createScreening: (input: CreateScreeningInput) => apiFetch<Screening>('/api/admin/screenings', json('POST', input)),
-  cancelScreening: (id: string) => apiFetch<Screening>(`/api/admin/screenings/${id}/cancel`, json('POST')),
+  cancelScreening: (id: string) => apiFetch<CancelledScreening>(`/api/admin/screenings/${id}/cancel`, json('POST')),
 }

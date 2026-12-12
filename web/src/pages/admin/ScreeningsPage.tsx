@@ -4,7 +4,7 @@ import { Dialog } from '../../components/Dialog'
 import { locale, t } from '../../i18n'
 import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
-import { catalogApi, queryKeys, type AdminScreening } from '../../lib/catalog'
+import { catalogApi, queryKeys, type AdminScreening, type CounterRefunds } from '../../lib/catalog'
 import { clientErrorMessage } from '../../lib/errors'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
 import { ScreeningForm } from './ScreeningForm'
@@ -20,6 +20,7 @@ export function ScreeningsPage() {
   const [date, setDate] = useState(days[0])
   const [adding, setAdding] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
+  const [counterRefunds, setCounterRefunds] = useState<CounterRefunds | null>(null)
 
   const screenings = useQuery({
     queryKey: queryKeys.adminScreenings(date),
@@ -28,11 +29,12 @@ export function ScreeningsPage() {
 
   const cancel = useMutation({
     mutationFn: (id: string) => catalogApi.cancelScreening(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.adminScreenings(date) }),
+    onSuccess: (cancelled) => {
+      setCounterRefunds(cancelled.counterRefunds.purchases > 0 ? cancelled.counterRefunds : null)
+      return queryClient.invalidateQueries({ queryKey: queryKeys.adminScreenings(date) })
+    },
     onError: (error) =>
-      setCancelError(
-        error instanceof ApiError ? clientErrorMessage(error) : t.screenings.cancelFailed,
-      ),
+      setCancelError(error instanceof ApiError ? clientErrorMessage(error) : t.screenings.cancelFailed),
   })
 
   const onCancel = (screening: AdminScreening) => {
@@ -43,12 +45,14 @@ export function ScreeningsPage() {
         : t.screenings.confirmCancel(screening.movieTitle, time)
     if (!window.confirm(question)) return
     setCancelError(null)
+    setCounterRefunds(null)
     cancel.mutate(screening.id)
   }
 
   const selectDay = (day: string) => {
     setDate(day)
     setCancelError(null)
+    setCounterRefunds(null)
   }
 
   const cancelButton = (s: AdminScreening) => {
@@ -99,6 +103,16 @@ export function ScreeningsPage() {
       {cancelError && (
         <p role="alert" className="mt-4 alert">
           {cancelError}
+        </p>
+      )}
+
+      {counterRefunds && (
+        <p role="status" className="mt-4 alert">
+          {t.screenings.counterRefunds(
+            euro.format(counterRefunds.cash),
+            euro.format(counterRefunds.card),
+            counterRefunds.purchases,
+          )}
         </p>
       )}
 

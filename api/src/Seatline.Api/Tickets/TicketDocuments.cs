@@ -17,12 +17,13 @@ public sealed record TicketLine(
 /// Everything needed to show an order's tickets: the email, the PDF and the viewer read the same document.
 /// <see cref="StartsAtLocal"/> is in the cinema's time zone (<c>Screenings:TimeZone</c>); <see cref="HallName"/> is
 /// the stored (English) name, localized by whoever shows it. <see cref="Discount"/> is the coupon's share of the order
-/// (0 without a coupon) and <see cref="CouponCode"/> the code that gave it.
+/// (0 without a coupon) and <see cref="CouponCode"/> the code that gave it. <see cref="CustomerEmail"/> is the
+/// account's address, or the one given at the counter (null when none was given).
 /// </summary>
 public sealed record TicketDocument(
     Guid OrderId,
     string Language,
-    string CustomerEmail,
+    string? CustomerEmail,
     string MovieTitle,
     string HallName,
     DateTimeOffset StartsAtLocal,
@@ -33,7 +34,7 @@ public sealed record TicketDocument(
 /// <summary>Builds <see cref="TicketDocument"/>s. Scoped: it reads through the request's <see cref="AppDbContext"/>.</summary>
 public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions<ScreeningOptions> screeningOptions)
 {
-    private sealed record Header(string CustomerEmail, string MovieTitle, string HallName, DateTimeOffset StartsAt);
+    private sealed record Header(string? CustomerEmail, string MovieTitle, string HallName, DateTimeOffset StartsAt);
 
     /// <summary>What an order's tickets say about pricing: type names (in the order's language) and the coupon.</summary>
     private sealed record Pricing(IReadOnlyDictionary<Guid, string> TypeNames, decimal Discount, string? CouponCode);
@@ -43,7 +44,7 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
     {
         var order = await db.Orders.AsNoTracking()
             .Where(o => o.Id == orderId)
-            .Select(o => new { o.Id, o.UserId, o.ScreeningId, o.Language, o.Discount, o.CouponId })
+            .Select(o => new { o.Id, o.UserId, o.CustomerEmail, o.Provider, o.ScreeningId, o.Language, o.Discount, o.CouponId })
             .FirstOrDefaultAsync(ct);
         if (order is null)
         {
@@ -54,7 +55,8 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
             .Where(t => t.OrderId == orderId)
             .OrderBy(t => t.Row).ThenBy(t => t.Number)
             .ToListAsync(ct);
-        var header = await LoadHeaderAsync(order.UserId, order.ScreeningId, order.Language, ct);
+        var header = await LoadHeaderAsync(
+            order.Provider == PaymentProviders.Counter, order.UserId, order.CustomerEmail, order.ScreeningId, order.Language, ct);
         var pricing = await LoadPricingAsync(tickets, order.Discount, order.CouponId, order.Language, ct);
         return Build(order.Id, order.Language, header, tickets, pricing);
     }
@@ -93,7 +95,8 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
     /// </summary>
     public async Task<TicketDocument> ForIssuedAsync(Order order, IReadOnlyList<Ticket> tickets, CancellationToken ct)
     {
-        var header = await LoadHeaderAsync(order.UserId, order.ScreeningId, order.Language, ct);
+        var header = await LoadHeaderAsync(
+            order.IsCounter, order.UserId, order.CustomerEmail, order.ScreeningId, order.Language, ct);
         var pricing = await LoadPricingAsync(tickets, order.Discount, order.CouponId, order.Language, ct);
         return Build(order.Id, order.Language, header, tickets, pricing);
     }
@@ -133,14 +136,18 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
     }
 
     /// <summary>The customer and screening details, the film title in the order's language.</summary>
-    private async Task<Header> LoadHeaderAsync(Guid userId, Guid screeningId, string language, CancellationToken ct)
+    private async Task<Header> LoadHeaderAsync(
+        bool counter, Guid? userId, string? orderEmail, Guid screeningId, string language, CancellationToken ct)
     {
         var spanish = OrderLanguages.Normalize(language) == OrderLanguages.Spanish;
-        // Identity requires a unique email for every account, so it is always there.
-        var customerEmail = await db.Users.AsNoTracking()
-            .Where(u => u.Id == userId)
-            .Select(u => u.Email)
-            .SingleAsync(ct) ?? "";
+        // A counter order has no account: the address given at the counter, if any. An online order's account
+        // always has an email (Identity requires a unique one).
+        var customerEmail = counter
+            ? orderEmail
+            : await db.Users.AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => u.Email)
+                .SingleAsync(ct) ?? "";
         var screening = await db.Screenings.AsNoTracking()
             .Where(s => s.Id == screeningId)
             .Join(db.Auditoriums, s => s.AuditoriumId, a => a.Id, (s, a) => new { Title = spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, a.Name, s.StartsAt })

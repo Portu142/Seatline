@@ -79,4 +79,30 @@ describe('ScreeningsPage cancel', () => {
     const alert = kit.container.querySelector('[role="alert"]')
     expect(alert?.textContent).toBe(t.errors.screeningStarted)
   })
+
+  test('cancelling a screening with counter sales lists what to give back at the counter', async () => {
+    renderPage([upcoming])
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(catalogApi, 'cancelScreening').mockResolvedValue({
+      ...upcoming,
+      status: 'Cancelled',
+      counterRefunds: { purchases: 2, cash: 17, card: 8.5 },
+    })
+    await click(button(kit.container, cancelName(upcoming)))
+    expect(kit.container.querySelector('[role="status"]')?.textContent).toBe(
+      'Give back at the counter: €17.00 in cash, €8.50 by card (2 purchases).',
+    )
+  })
+
+  test('nothing extra is shown when no counter purchase was affected', async () => {
+    renderPage([upcoming])
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(catalogApi, 'cancelScreening').mockResolvedValue({
+      ...upcoming,
+      status: 'Cancelled',
+      counterRefunds: { purchases: 0, cash: 0, card: 0 },
+    })
+    await click(button(kit.container, cancelName(upcoming)))
+    expect(kit.container.querySelector('[role="status"]')).toBeNull()
+  })
 })

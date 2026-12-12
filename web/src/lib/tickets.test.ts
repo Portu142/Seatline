@@ -7,6 +7,7 @@ import {
   groupByScreening,
   pastGroupsShown,
   preparingPollInterval,
+  ticketsPdfName,
   type Ticket,
 } from './tickets'
 
@@ -105,5 +106,11 @@ describe('pastGroupsShown', () => {
     expect(pastGroupsShown(groups, false)).toEqual([0, 1, 2])
     expect(pastGroupsShown(groups, true)).toEqual(groups)
     expect(pastGroupsShown([0, 1], false)).toEqual([0, 1])
+  })
+})
+
+describe('ticketsPdfName', () => {
+  test('uses the last 8 hex digits of the order id, lower case', () => {
+    expect(ticketsPdfName('0193B1C2-0000-7000-8000-00000A1B2C3D')).toBe('seatline-tickets-0a1b2c3d.pdf')
   })
 })

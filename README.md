@@ -65,6 +65,12 @@ and a cancellation email confirms it. If the box office cancels a screening that
 automatically.
 See [Cancellations and refunds](#cancellations-and-refunds).
 
+**Sell at the counter.** Box office staff open the **Sell** tab, pick a screening, hold seats on the same live map and
+take the money themselves, in cash or by card, outside any payment gateway. The sale gets a purchase code (the last 8
+characters of the order id, shown on the PDF and in Purchases), the tickets PDF can be printed at once, and an optional
+email address gets the tickets by email. A counter sale is an ordinary order with no customer account, so the door,
+sales and cancellations treat it like any other. See [Counter sales](#counter-sales).
+
 **Run the box office.** Films, screenings (overlaps are refused by the database), live occupancy per screening and a
 sales view with tickets, revenue and occupancy for any day of the fortnight.
 
@@ -275,6 +281,37 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
   upcoming order is partly cancelled: still `Paid`, its last seat `Cancelled` with its own refund record and a
   `NotSent` cancellation email, the other seats valid.
 
+### Counter sales
+
+- **Selling.** `POST /api/admin/counter-sales` turns the staff member's own hold into a Paid order with
+  `Provider = counter`, no customer (`UserId` null), the seller in `SoldById`, a `PaymentMethod` (`cash` or `card`) and
+  an optional `CustomerEmail`. The price is computed by the server like any checkout (ticket types and one discount
+  code; the code's one-use-per-customer rule is skipped, since there is no customer). `POST /api/admin/counter-sales/quote`
+  prices the hold without selling. Selling is allowed while the screening is Scheduled and has not started; a seat
+  held online meanwhile gives the usual 409 `seats not available` and nothing is sold. Only `admin` can sell:
+  validators and customers get a 403.
+- **No gateway, no refund by gateway.** Nothing is charged through the system, so a sale that fails at the last step
+  leaves an `Expired` order with no tickets and no refund record, and cancelling a counter order completes at once
+  with no gateway call; the box office is told how much to give back, in cash or by card.
+- **Tickets.** `GET /api/admin/orders/{id}/tickets.pdf` returns the PDF of any order for staff, to print at the counter.
+  With an email the confirmation goes through the same outbox as online orders, but it never blocks the sale: if it
+  fails, the order stays Paid and the seats stay sold ("no email, no charge" applies to online orders only).
+- **Purchase code.** The last 8 hex digits of the order id, in upper case (the first 8 of a time-ordered id are shared
+  by orders created minutes apart). The online order number on the PDF and in the email uses the same code, so
+  customers and staff see one code everywhere. It is only 32 random bits, so over time two purchases can share a
+  code: the code search lists every matching purchase rather than promising exactly one. Order numbers in emails and
+  PDFs sent before block 9 used the first 8 hex digits instead; search those purchases by the customer's email.
+- **One admin account per till.** A hold belongs to one user and one screening, so two tills sharing a login would
+  replace each other's hold. Give every till its own admin account.
+- **Finding a sale.** **Purchases** searches by customer email or, for counter sales (which have no account), by
+  purchase code: `GET /api/admin/orders?email=` or `?code=`. Each row says whether it was sold online or at the counter
+  (cash or card); a code search lists all the purchases that match it. A customer whose email was given at the counter never sees the order in My tickets.
+- **Sales.** Sales figures count counter sales like any Paid order and show the counter share
+  (`counterTicketsSold`, `counterRevenue`); a screening cancel reports `counterRefunds`.
+- **Demo data.** The seeder adds four counter sales by `admin@seatline.dev` in one upcoming screening: cash with an
+  email, cash without, card with an email, card without. They are Paid with Valid tickets and count in sales; they get
+  no email row.
+
 ## Door validation and occupancy
 
 At the door, staff scan the QR with the phone camera (or type the code) and get a full-screen verdict: **Valid**,
@@ -455,16 +492,18 @@ docker compose up -d --no-build
 | Tickets and email | `GET /api/tickets`, `GET /api/tickets/{id}/qr.svg`, `GET /api/orders/{id}/tickets.pdf`, `GET /api/orders/{id}/email` (signed in, owner only, 404 otherwise) |
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
 | Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
-| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/orders?email=` (a customer's orders), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order) |
+| Counter sales (admin) | `POST /api/admin/counter-sales` (sell a held selection, cash or card), `POST /api/admin/counter-sales/quote`, `GET /api/admin/orders/{id}/tickets.pdf` |
+| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order) |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
-`/admin` has seven tabs: **Movies** (list, create, edit, delete), **Screenings** (list by day, create with computed
-end time and inline overlap errors, cancel with confirmation, refunding any buyers), **Occupancy** (live sold /
-inside / held per screening), **Sales** (tickets, revenue and occupancy per day and per screening, updated live),
-**Purchases** (find a customer's orders by email and cancel one with a full refund), **Tariffs** and **Coupons**.
+`/admin` has eight tabs: **Sell** (sell seats at the counter), **Movies** (list, create, edit, delete), **Screenings**
+(list by day, create with computed end time and inline overlap errors, cancel with confirmation, refunding any
+buyers), **Occupancy** (live sold / inside / held per screening), **Sales** (tickets, revenue and occupancy per day and
+per screening, updated live), **Purchases** (find a customer's orders by email, or any purchase by its code, and cancel
+it with a refund), **Tariffs** and **Coupons**.
 Door staff use `/door`.
 
 ## Deploy your own
@@ -512,12 +551,13 @@ docker-compose.e2e.yml  Override for the end-to-end run: own project and volume,
 - [x] **6. Polish** (done 7/12/2026): a demo cinema with original posters, a past week and seeded sales, box office sales tab, mobile layouts, clearer tickets and account pages, end-to-end tests in CI, Lighthouse ≥ 90 in every category on the measured pages, this README with screenshots and a GIF, deployment prepared
 - [x] **7. Ticket types and coupons** (done 9/12/2026): General and Reduced tickets chosen per seat, discount codes with a use limit and expiry, prices computed and quoted by the server, tariffs and coupons tabs in the box office, tickets and sales showing the price actually paid
 - [x] **8. Cancellations and refunds** (done 10/12/2026): customers cancel a whole purchase until 2 hours before the screening and get a full refund, the box office can cancel a screening with sales and refund every buyer, a cancellation email, used tickets never refunded by a customer, a sweeper backstop
+- [x] **9. Counter sales** (done 12/12/2026): box office staff sell seats at the counter on the live map, paid in cash or by card outside any gateway, print the tickets PDF or email it, and find and cancel those sales by purchase code like any other order; sales and screening cancels show the counter share
 
 ### Next (phase 2 and later)
 
 Deliberately left out of the blocks above, so the demo does not offer them yet:
 
-- Counter sales at the box office and CSV export of sales.
+- CSV export of sales.
 - Several halls, and door staff assigned to one of them.
 - Offline door validation (scanning without a connection and syncing later).
 - Several API instances (SignalR backplane, distributed locks for the background workers).

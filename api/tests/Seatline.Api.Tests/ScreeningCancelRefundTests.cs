@@ -214,7 +214,7 @@ public sealed class ScreeningCancelRefundTests(SeatlineApiFactory factory)
         var onTime = await NewScreeningAsync();
         var allowed = Assert.IsType<OkObjectResult>(
             await CancelAtAsync(host.App, onTime.Id, new FakeTimeProvider(onTime.StartsAt.AddMinutes(-1))));
-        Assert.Equal("Cancelled", Assert.IsType<ScreeningDto>(allowed.Value).Status);
+        Assert.Equal("Cancelled", Assert.IsType<CancelledScreeningDto>(allowed.Value).Status);
         Assert.Equal(ScreeningStatus.Cancelled, await StatusAsync(onTime.Id));
     }
 

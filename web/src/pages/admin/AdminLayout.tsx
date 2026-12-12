@@ -11,6 +11,9 @@ export function AdminLayout() {
     <div className="py-8 sm:py-12">
       <h1 className="font-display text-5xl sm:text-6xl">{t.admin.title}</h1>
       <nav aria-label={t.admin.sections} className="mt-4 flex gap-1 overflow-x-auto sm:mt-6">
+        <NavLink to="/admin/sell" className={tabClass}>
+          {t.admin.sell}
+        </NavLink>
         <NavLink to="/admin/movies" className={tabClass}>
           {t.admin.movies}
         </NavLink>

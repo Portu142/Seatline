@@ -14,6 +14,10 @@ const { OrdersPage } = await import('./OrdersPage')
 
 const order: AdminOrder = {
   id: 'o1',
+  code: 'A1B2C3D4',
+  channel: 'online',
+  paymentMethod: null,
+  email: 'ana@seatline.dev',
   movieTitle: 'Dune',
   startsAt: '2026-12-20T18:00:00Z',
   auditorium: 'Hall 1',
@@ -99,5 +103,30 @@ test('in Spanish a used seat is named, the dialog lists the seats and a partial 
   expect(cancel).toHaveBeenCalledExactlyOnceWith('o1', ['t1'])
   expect(kit.container.querySelector('[role="status"]')?.textContent.replace(/\s/g, ' ')).toBe(
     'Butacas anuladas. Se han devuelto 8,50 €.',
+  )
+})
+
+test('in Spanish a counter order says where the money goes back and how', async () => {
+  const counter: AdminOrder = { ...order, code: 'DEADBEEF', channel: 'counter', paymentMethod: 'cash', email: null }
+  vi.spyOn(adminOrdersApi, 'search').mockResolvedValue({ customer: null, orders: [counter] })
+  vi.spyOn(adminOrdersApi, 'cancel').mockResolvedValue({
+    ...counter,
+    tickets: [{ ...counter.tickets[0], status: 'Cancelled' }, counter.tickets[1]],
+    refundedAmount: 8.5,
+  })
+  kit.render(<OrdersPage />)
+  setValue(field(kit.container, t.adminOrders.searchLabel), 'ana@seatline.dev')
+  await click(button(kit.container, t.adminOrders.search))
+  expect(kit.container.textContent).toContain('Taquilla · efectivo')
+  await click(button(kit.container, 'Anular Dune, J14, J15'))
+  const dialog = document.querySelector('dialog')!
+  expect(dialog.textContent).toContain('Devuelve 17,00\u00a0€ en taquilla.')
+  const box = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((b) =>
+    b.closest('label')?.textContent?.startsWith('J15'),
+  )!
+  await click(box)
+  await click(button(dialog, t.adminOrders.confirmAction))
+  expect(kit.container.querySelector('[role="status"]')?.textContent).toBe(
+    'Butacas anuladas. Devuelve 8,50\u00a0€ en efectivo.',
   )
 })

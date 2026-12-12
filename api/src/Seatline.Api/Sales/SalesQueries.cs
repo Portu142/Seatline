@@ -16,11 +16,11 @@ public sealed class SalesQueries(
     private sealed record DayScreening(
         Guid Id, string MovieTitle, DateTimeOffset StartsAt, int Capacity);
 
-    private sealed record SoldCount(Guid ScreeningId, int Sold, decimal Revenue);
+    private sealed record SoldCount(Guid ScreeningId, int Sold, decimal Revenue, int CounterSold, decimal CounterRevenue);
 
     /// <summary>
     /// Scheduled screenings starting on the day (default today, cinema time), soonest first, with tickets sold and
-    /// revenue (the sum of what the tickets were paid, after ticket types and coupons). Refunded orders, live holds and Cancelled tickets are not sales.
+    /// revenue (and the part sold at the counter; the sum of what the tickets were paid, after ticket types and coupons). Refunded orders, live holds and Cancelled tickets are not sales.
     /// </summary>
     public async Task<DaySalesDto> DayAsync(DateOnly? date, CancellationToken ct)
     {
@@ -41,18 +41,29 @@ public sealed class SalesQueries(
         var ids = screenings.Select(s => s.Id).ToList();
         var sold = await db.Tickets.AsNoTracking()
             .Where(t => ids.Contains(t.ScreeningId) && t.Status != TicketStatus.Cancelled)
-            .Join(db.Orders.Where(o => o.Status == OrderStatus.Paid), t => t.OrderId, o => o.Id, (t, _) => t)
+            .Join(
+                db.Orders.Where(o => o.Status == OrderStatus.Paid),
+                t => t.OrderId,
+                o => o.Id,
+                (t, o) => new { t.ScreeningId, t.PaidPrice, Counter = o.Provider == PaymentProviders.Counter })
             .GroupBy(t => t.ScreeningId)
-            .Select(g => new SoldCount(g.Key, g.Count(), g.Sum(t => t.PaidPrice)))
+            .Select(g => new SoldCount(
+                g.Key,
+                g.Count(),
+                g.Sum(t => t.PaidPrice),
+                g.Count(t => t.Counter),
+                g.Where(t => t.Counter).Sum(t => t.PaidPrice)))
             .ToDictionaryAsync(c => c.ScreeningId, ct);
 
         var rows = screenings.Select(s =>
         {
             var row = sold.GetValueOrDefault(s.Id);
-            return new ScreeningSalesDto(s.Id, s.MovieTitle, s.StartsAt, s.Capacity, row?.Sold ?? 0, row?.Revenue ?? 0m);
+            return new ScreeningSalesDto(s.Id, s.MovieTitle, s.StartsAt, s.Capacity, row?.Sold ?? 0, row?.Revenue ?? 0m,
+                row?.CounterSold ?? 0, row?.CounterRevenue ?? 0m);
         }).ToList();
 
         return new DaySalesDto(
-            day, rows.Sum(r => r.TicketsSold), rows.Sum(r => r.Revenue), rows.Sum(r => r.Capacity), rows);
+            day, rows.Sum(r => r.TicketsSold), rows.Sum(r => r.Revenue), rows.Sum(r => r.Capacity), rows,
+            rows.Sum(r => r.CounterTicketsSold), rows.Sum(r => r.CounterRevenue));
     }
 }

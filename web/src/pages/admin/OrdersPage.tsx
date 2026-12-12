@@ -27,6 +27,13 @@ const validSeatNames = (order: AdminOrder) =>
     .map((ticket) => t.screening.seatName(ticket.row, ticket.number))
     .join(', ')
 
+const channelLabel = (order: AdminOrder) =>
+  order.channel === 'online'
+    ? t.adminOrders.channel.online
+    : order.paymentMethod === 'card'
+      ? t.adminOrders.channel.counterCard
+      : t.adminOrders.channel.counterCash
+
 const cents = (amount: number) => Math.round(amount * 100)
 
 /** The order's seats with their state: a used one says so, a cancelled one is struck through. */
@@ -70,6 +77,7 @@ function CancelSeats({ order, email, pending, onConfirm, onClose }: CancelSeatsP
     },
     selected,
   )
+  const chosenSeats = chosen.map((ticket) => t.screening.seatName(ticket.row, ticket.number)).join(', ')
   const toggle = (id: string) =>
     setSelected((current) => {
       const next = new Set(current)
@@ -95,13 +103,14 @@ function CancelSeats({ order, email, pending, onConfirm, onClose }: CancelSeatsP
           ))}
         </ul>
       </fieldset>
-      <p className="mt-4 font-medium">
-        {t.adminOrders.confirm(
-          email,
-          formatEuro(refund),
-          chosen.map((ticket) => t.screening.seatName(ticket.row, ticket.number)).join(', '),
-        )}
-      </p>
+      {order.channel === 'counter' ? (
+        <>
+          <p className="mt-4 font-medium">{t.adminOrders.counterConfirm(order.code, chosenSeats)}</p>
+          <p className="mt-2 font-medium">{t.adminOrders.giveBack(formatEuro(refund))}</p>
+        </>
+      ) : (
+        <p className="mt-4 font-medium">{t.adminOrders.confirm(email, formatEuro(refund), chosenSeats)}</p>
+      )}
       <p className="mt-2 text-ink-soft">{t.adminOrders.warning}</p>
       <div className="mt-6 flex justify-end gap-3">
         <button type="button" onClick={onClose} disabled={pending} className="btn-secondary">
@@ -124,18 +133,22 @@ function CancelSeats({ order, email, pending, onConfirm, onClose }: CancelSeatsP
 /** Box office lookup of a customer's purchases by email, with a full-refund cancel while the screening has not started. */
 export function OrdersPage() {
   const queryClient = useQueryClient()
+  const [mode, setMode] = useState<'email' | 'code'>('email')
   const [typed, setTyped] = useState('')
-  const [email, setEmail] = useState<string | null>(null)
+  const [lookup, setLookup] = useState<{ mode: 'email' | 'code'; value: string } | null>(null)
+  const email = lookup?.mode === 'email' ? lookup.value : null
   const [targetId, setTargetId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [cancelled, setCancelled] = useState<string | null>(null)
   const cancelledRef = useRef<HTMLParagraphElement>(null)
 
-  const searchKey = adminOrderQueryKeys.search(email ?? '')
+  const searchKey =
+    lookup?.mode === 'code' ? adminOrderQueryKeys.code(lookup.value) : adminOrderQueryKeys.search(email ?? '')
   const search = useQuery({
     queryKey: searchKey,
-    queryFn: () => adminOrdersApi.search(email!),
-    enabled: email !== null,
+    queryFn: () =>
+      lookup!.mode === 'code' ? adminOrdersApi.searchByCode(lookup!.value) : adminOrdersApi.search(email!),
+    enabled: lookup !== null,
   })
 
   const cancel = useMutation({
@@ -154,7 +167,11 @@ export function OrdersPage() {
       // What this cancel refunded; the order stays Paid while some of its seats are still valid.
       const refunded = formatEuro((cents(updated.refundedAmount) - cents(order.refundedAmount)) / 100)
       setCancelled(
-        updated.status === 'Paid' ? t.adminOrders.seatsCancelled(refunded) : t.adminOrders.cancelled(refunded),
+        order.channel === 'counter'
+          ? t.adminOrders.counterSeatsCancelled(refunded, order.paymentMethod ?? 'cash')
+          : updated.status === 'Paid'
+            ? t.adminOrders.seatsCancelled(refunded)
+            : t.adminOrders.cancelled(refunded),
       )
     },
     onError: (failure) => {
@@ -184,8 +201,8 @@ export function OrdersPage() {
     if (value === '') return
     setActionError(null)
     setCancelled(null)
-    if (value === email) void search.refetch()
-    else setEmail(value)
+    if (lookup && value === lookup.value && mode === lookup.mode) void search.refetch()
+    else setLookup({ mode, value })
   }
 
   const orders = search.data?.orders ?? []
@@ -199,13 +216,27 @@ export function OrdersPage() {
       </h2>
 
       <form onSubmit={onSearch} className="mt-4 flex flex-wrap items-end gap-3">
+        <div>
+          <label htmlFor="orders-mode" className="block text-sm font-medium">
+            {t.adminOrders.searchBy}
+          </label>
+          <select
+            id="orders-mode"
+            value={mode}
+            onChange={(event) => setMode(event.target.value === 'code' ? 'code' : 'email')}
+            className="mt-1 rounded-md border border-rule bg-paper px-3 py-2"
+          >
+            <option value="email">{t.adminOrders.byEmail}</option>
+            <option value="code">{t.adminOrders.byCode}</option>
+          </select>
+        </div>
         <div className="min-w-0 grow sm:max-w-md">
-          <label htmlFor="orders-email" className="block text-sm font-medium">
-            {t.adminOrders.searchLabel}
+          <label htmlFor="orders-query" className="block text-sm font-medium">
+            {mode === 'code' ? t.adminOrders.codeLabel : t.adminOrders.searchLabel}
           </label>
           <input
-            id="orders-email"
-            type="email"
+            id="orders-query"
+            type={mode === 'code' ? 'text' : 'email'}
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
             autoComplete="off"
@@ -254,6 +285,10 @@ export function OrdersPage() {
                   {t.screeningForm.hallName(order.auditorium)}
                 </p>
                 <p className="text-sm text-ink-soft">
+                  {t.adminOrders.code(order.code)} · {channelLabel(order)}
+                  {order.email && ` · ${order.email}`}
+                </p>
+                <p className="text-sm text-ink-soft">
                   <SeatLine tickets={order.tickets} /> · {formatEuro(order.total)} ·{' '}
                   {t.adminOrders.status[order.status] ?? order.status}
                 </p>
@@ -290,7 +325,7 @@ export function OrdersPage() {
           <CancelSeats
             key={target.id}
             order={target}
-            email={search.data?.customer?.email ?? email ?? ''}
+            email={search.data?.customer?.email ?? target.email ?? ''}
             pending={cancel.isPending}
             onConfirm={(ticketIds) => cancel.mutate({ order: target, ticketIds })}
             onClose={() => setTargetId(null)}

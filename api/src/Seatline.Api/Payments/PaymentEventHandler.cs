@@ -129,6 +129,14 @@ public sealed class PaymentEventHandler(
     /// </summary>
     public async Task HandleEmailUndeliverableAsync(Guid orderId, CancellationToken ct)
     {
+        // A counter customer was served and paid at the desk; an email that bounces never cancels that sale.
+        if (await db.Orders.AsNoTracking().AnyAsync(o => o.Id == orderId && o.Provider == PaymentProviders.Counter, ct))
+        {
+            logger.LogInformation(
+                "The ticket email of counter order {OrderId} could not be delivered; the sale stands.", orderId);
+            return;
+        }
+
         var cancel = await CancelPaidAsync(
             orderId, RefundReasons.EmailUndeliverable, ownerId: null, ticketIds: null, ct);
         if (cancel.Refusal is not null)
@@ -459,7 +467,7 @@ public sealed class PaymentEventHandler(
         var undeliverable = reason == RefundReasons.EmailUndeliverable;
         var selective = reason is RefundReasons.CustomerCancelled or RefundReasons.BoxOfficeCancelled;
         if (selective
-            && await CancelRefusalAsync(orderId, reason, screening.Status, screening.StartsAt, now, ct) is { } refusal)
+            && await CancelRefusalAsync(orderId, reason, order.IsCounter, screening.Status, screening.StartsAt, now, ct) is { } refusal)
         {
             await transaction.CommitAsync(ct);
             return Refused(refusal);
@@ -620,16 +628,20 @@ public sealed class PaymentEventHandler(
                 .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn), ct);
 
             // Queued with the cancel, linked to its refund record (the sender re-renders a body-less row from it).
-            // Loaded under the lock, after the ticket update; rendering never throws.
-            var document = await documents.LoadRefundAsync(refund.Id, ct)
-                ?? throw new InvalidOperationException($"Order {orderId} has no ticket document.");
-            var email = emailComposer.ComposeCancellation(
-                document,
-                refund.Id,
-                new CancellationNotice(reason, refund.Amount, SeatsRemain: !refund.ClosesOrder),
-                emailOptions.Value.Enabled,
-                now);
-            db.OutgoingEmails.Add(email);
+            // Loaded under the lock, after the ticket update; rendering never throws. A counter order without an
+            // address has nobody to tell.
+            if (!order.IsCounter || order.CustomerEmail is not null)
+            {
+                var document = await documents.LoadRefundAsync(refund.Id, ct)
+                    ?? throw new InvalidOperationException($"Order {orderId} has no ticket document.");
+                var email = emailComposer.ComposeCancellation(
+                    document,
+                    refund.Id,
+                    new CancellationNotice(reason, refund.Amount, SeatsRemain: !refund.ClosesOrder),
+                    emailOptions.Value.Enabled,
+                    now);
+                db.OutgoingEmails.Add(email);
+            }
         }
 
         await db.SaveChangesAsync(ct);
@@ -674,8 +686,8 @@ public sealed class PaymentEventHandler(
     /// before the commit.
     /// </remarks>
     private async Task<string?> CancelRefusalAsync(
-        Guid orderId, string reason, ScreeningStatus screeningStatus, DateTimeOffset startsAt, DateTimeOffset now,
-        CancellationToken ct)
+        Guid orderId, string reason, bool counter, ScreeningStatus screeningStatus, DateTimeOffset startsAt,
+        DateTimeOffset now, CancellationToken ct)
     {
         if (reason == RefundReasons.BoxOfficeCancelled)
         {
@@ -693,8 +705,130 @@ public sealed class PaymentEventHandler(
             return CancelRefusals.TooLate;
         }
 
-        var confirming = await db.OutgoingEmails.ConfirmationInFlight(orderId).AnyAsync(ct);
+        // A counter order is never confirming: its sale is settled at the desk whatever happens to its email.
+        var confirming = !counter && await db.OutgoingEmails.ConfirmationInFlight(orderId).AnyAsync(ct);
         return confirming ? CancelRefusals.Confirming : null;
+    }
+
+    /// <summary>
+    /// The locked decision of a counter sale: staff took the money at the counter, so there is no gateway, no payment id
+    /// and nothing to refund. Same locked steps as a Paid event (<see cref="DecidePaidAsync"/>): the order row, the
+    /// hold-payment lock, then the hold confirmed or, if it ran out, its seats sold directly to the seller
+    /// (<see cref="Order.SoldById"/>, the hold's owner). A Pending counter order then becomes Paid with its tickets and,
+    /// only when an address was given (<see cref="Order.CustomerEmail"/>), its confirmation email row, all in one
+    /// commit. A sale that cannot complete (seats taken, screening cancelled or started) leaves the order Expired with
+    /// no refund record; nothing is released beyond what the hold's expiry already frees. True when the order is Paid
+    /// (also on a repeat); false for an unknown or online order, or one that could not be sold.
+    /// </summary>
+    public async Task<bool> DecideCounterPaidAsync(Guid orderId, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+        // Lock order step 1.
+        var order = await LockOrderAsync(orderId, ct);
+        if (order is not { IsCounter: true })
+        {
+            logger.LogWarning("Counter sale decision for unknown or online order {OrderId}; ignored.", orderId);
+            return false;
+        }
+
+        if (order.Status != OrderStatus.Pending)
+        {
+            await transaction.CommitAsync(ct);
+            return order.Status == OrderStatus.Paid;
+        }
+
+        // Steps 2 and 3. From the sale onwards the caller's token is no longer honoured (see DecidePaidAsync).
+        var uncancellable = CancellationToken.None;
+        var failure = await SellOrderSeatsAsync(order, order.SoldById!.Value, ct);
+        var now = clock.GetUtcNow();
+        if (failure is null)
+        {
+            await IssueTicketsAsync(order, now, uncancellable);
+        }
+        else
+        {
+            // No money went through the system, so there is nothing to refund: the sale simply did not happen.
+            order.Status = OrderStatus.Expired;
+            order.ClosedAt = now;
+        }
+
+        await db.SaveChangesAsync(uncancellable);
+        await transaction.CommitAsync(uncancellable);
+
+        if (failure is not null)
+        {
+            logger.LogInformation("Counter sale {OrderId} could not complete ({Reason}); nothing was sold.", orderId, failure);
+            return false;
+        }
+
+        logger.LogInformation(
+            "Counter order {OrderId} paid ({Method}), sold by {StaffId}.", orderId, order.PaymentMethod, order.SoldById);
+        await NotifyOccupancyAsync(order.ScreeningId); // its tickets now count as sold
+        return true;
+    }
+
+    /// <summary>
+    /// Steps 2-3 of a Paid decision, with the order row already locked: the hold-payment lock of the order's hold, the
+    /// order's seats loaded (tracked), then on a connection of its own the hold confirmed or, failing that, the seats
+    /// sold directly to <paramref name="buyerId"/>. Null when the seats are now this order's; otherwise why not, as a
+    /// <see cref="RefundReasons"/> value. <paramref name="ct"/> covers only the lock and the load: once the child
+    /// connection may commit a sale, a client disconnect must not leave the order Pending with its seats Sold (nothing
+    /// would repair that with the simulated gateway, and the sweeper skips holds with Sold rows).
+    /// </summary>
+    private async Task<string?> SellOrderSeatsAsync(Order order, Guid buyerId, CancellationToken ct)
+    {
+        // Lock order step 2: decisions of every order of this hold queue here, so "is another order of this hold
+        // Paid?" below cannot race a sibling that sold the hold but has not committed Paid yet.
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldPayment(order.HoldId), ct);
+        // Tracked, so the locked order's Seats are filled in: they are sold below and become its tickets.
+        await db.OrderSeats.Where(s => s.OrderId == order.Id).LoadAsync(ct);
+        var seatIds = order.Seats.Select(s => s.SeatId).ToList();
+
+        // Lock order step 3, on a connection of its own (see remarks).
+        var uncancellable = CancellationToken.None;
+        await using var scope = scopes.CreateAsyncScope();
+        var reservations = scope.ServiceProvider.GetRequiredService<SeatReservationService>();
+        var confirmed = await reservations.ConfirmHoldAsync(order.HoldId, uncancellable);
+        return confirmed switch
+        {
+            ConfirmOutcome.Sold => null,
+            ConfirmOutcome.AlreadySold => await AnotherPaidOrderOfHoldAsync(order, uncancellable)
+                ? RefundReasons.DuplicatePayment
+                : null, // our own sale, committed by an earlier delivery that died before marking the order
+            _ => await reservations.SellDirectAsync(
+                    order.ScreeningId, buyerId, order.HoldId, seatIds, uncancellable) switch
+            {
+                DirectSaleOutcome.Sold => null,
+                DirectSaleOutcome.SeatsTaken => RefundReasons.SeatsTaken,
+                DirectSaleOutcome.ScreeningCancelled => RefundReasons.ScreeningCancelled,
+                DirectSaleOutcome.ScreeningStarted => RefundReasons.ScreeningStarted,
+                var other => throw new InvalidOperationException($"Unexpected direct sale outcome {other}."),
+            },
+        };
+    }
+
+    /// <summary>
+    /// Marks the locked order Paid and adds its tickets and confirmation email row to the open transaction, so a Paid
+    /// order always has its tickets and a repeated decision (which finds the order Paid) never issues more. Rendering is
+    /// pure CPU (no network call under the order lock) and never throws: a failure stores the row without a body for
+    /// the sender to retry. A counter order without an address gets no email row.
+    /// </summary>
+    private async Task IssueTicketsAsync(Order order, DateTimeOffset now, CancellationToken ct)
+    {
+        order.Status = OrderStatus.Paid;
+        order.PaidAt = now;
+
+        var tickets = Ticket.IssueFor(order, now);
+        db.Tickets.AddRange(tickets);
+
+        if (order.IsCounter && order.CustomerEmail is null)
+        {
+            return;
+        }
+
+        var document = await documents.ForIssuedAsync(order, tickets, ct);
+        db.OutgoingEmails.Add(emailComposer.Compose(document, emailOptions.Value.Enabled, now));
     }
 
     /// <summary>The locked decision of a Paid event (the spec's "Payment events → Paid").</summary>
@@ -710,6 +844,14 @@ public sealed class PaymentEventHandler(
             return OrderStatus.Expired;
         }
 
+        if (order.IsCounter)
+        {
+            // Paid at the counter, never through a gateway (its decision is DecideCounterPaidAsync).
+            await transaction.CommitAsync(ct);
+            logger.LogWarning("Paid event (payment {PaymentId}) for counter order {OrderId}; ignored.", paymentId, orderId);
+            return order.Status;
+        }
+
         if (order.Status is OrderStatus.Paid or OrderStatus.Refunded or OrderStatus.Refunding)
         {
             // A repeat. Refunding is returned so the caller resumes the refund (outside this lock).
@@ -719,57 +861,15 @@ public sealed class PaymentEventHandler(
 
         // Pending or Expired: a payment that completed while the page was being closed is still honoured or refunded.
         var late = order.Status == OrderStatus.Expired;
-        // Lock order step 2: decisions of every order of this hold queue here, so "is another order of this hold
-        // Paid?" below cannot race a sibling that sold the hold but has not committed Paid yet.
-        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HoldPayment(order.HoldId), ct);
-        // Tracked, so the locked order's Seats are filled in: they are sold below and become its tickets.
-        await db.OrderSeats.Where(s => s.OrderId == orderId).LoadAsync(ct);
-        var seatIds = order.Seats.Select(s => s.SeatId).ToList();
 
-        // Lock order step 3, on a connection of its own (see remarks).
-        // From the sale onwards the caller's token is no longer honoured: once the child connection has committed the
-        // sale, a client disconnect must not leave the order Pending with its seats Sold (nothing would repair that
-        // with the simulated gateway, and the sweeper skips holds with Sold rows).
+        // Lock order steps 2 and 3; from the sale onwards the caller's token is no longer honoured.
         var uncancellable = CancellationToken.None;
-        string? refundReason;
-        await using (var scope = scopes.CreateAsyncScope())
-        {
-            var reservations = scope.ServiceProvider.GetRequiredService<SeatReservationService>();
-            var confirmed = await reservations.ConfirmHoldAsync(order.HoldId, uncancellable);
-            refundReason = confirmed switch
-            {
-                ConfirmOutcome.Sold => null,
-                ConfirmOutcome.AlreadySold => await AnotherPaidOrderOfHoldAsync(order, uncancellable)
-                    ? RefundReasons.DuplicatePayment
-                    : null, // our own sale, committed by an earlier delivery that died before marking the order
-                _ => await reservations.SellDirectAsync(
-                        order.ScreeningId, order.UserId, order.HoldId, seatIds, uncancellable) switch
-                {
-                    DirectSaleOutcome.Sold => null,
-                    DirectSaleOutcome.SeatsTaken => RefundReasons.SeatsTaken,
-                    DirectSaleOutcome.ScreeningCancelled => RefundReasons.ScreeningCancelled,
-                    DirectSaleOutcome.ScreeningStarted => RefundReasons.ScreeningStarted,
-                    var other => throw new InvalidOperationException($"Unexpected direct sale outcome {other}."),
-                },
-            };
-        }
+        var refundReason = await SellOrderSeatsAsync(order, order.UserId!.Value, ct);
 
         order.ProviderPaymentId = paymentId;
         if (refundReason is null)
         {
-            var now = clock.GetUtcNow();
-            order.Status = OrderStatus.Paid;
-            order.PaidAt = now;
-
-            // Saved with Paid in the same transaction: a Paid order always has its tickets, and a repeated delivery
-            // (which finds the order Paid above) never issues more.
-            var tickets = Ticket.IssueFor(order, now);
-            db.Tickets.AddRange(tickets);
-
-            // The confirmation email's outbox row goes in the same transaction. Rendering is pure CPU (no network call
-            // under the order lock) and never throws: a failure stores the row without a body for the sender to retry.
-            var document = await documents.ForIssuedAsync(order, tickets, uncancellable);
-            db.OutgoingEmails.Add(emailComposer.Compose(document, emailOptions.Value.Enabled, now));
+            await IssueTicketsAsync(order, clock.GetUtcNow(), uncancellable);
         }
         else
         {
@@ -865,7 +965,7 @@ public sealed class PaymentEventHandler(
 
         var order = await db.Orders.AsNoTracking()
             .Where(o => o.Id == record.OrderId)
-            .Select(o => new { o.Status, o.ProviderPaymentId })
+            .Select(o => new { o.Status, o.ProviderPaymentId, Counter = o.Provider == PaymentProviders.Counter })
             .FirstOrDefaultAsync(ct);
         if (order is null)
         {
@@ -877,7 +977,8 @@ public sealed class PaymentEventHandler(
             return order.Status;
         }
 
-        if (record.Amount > 0m)
+        // Counter orders were paid at the desk: the money goes back across it, so there is no gateway to call.
+        if (record.Amount > 0m && !order.Counter)
         {
             if (order.ProviderPaymentId is null)
             {
@@ -982,7 +1083,7 @@ public sealed class PaymentEventHandler(
             .SingleAsync(ct);
         var others = couponRules.ActiveUses(couponId).Where(o => o.HoldId != order.HoldId);
         var past = await others.CountAsync(ct) + 1 > coupon.MaxUses
-            || await others.AnyAsync(o => o.UserId == order.UserId, ct);
+            || (order.UserId is { } buyer && await others.AnyAsync(o => o.UserId == buyer, ct));
         return past ? coupon.Code : null;
     }
 

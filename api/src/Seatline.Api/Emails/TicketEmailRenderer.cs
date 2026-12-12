@@ -168,7 +168,7 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
             Text(doc, copy, date, time, hall, orderNumber));
     }
 
-    internal static string OrderNumber(Guid orderId) => orderId.ToString("N")[..8].ToUpperInvariant();
+    internal static string OrderNumber(Guid orderId) => OrderCode.For(orderId);
 
     /// <summary>
     /// Encodes the five characters that matter in HTML text and quoted attributes. Unlike WebUtility.HtmlEncode it

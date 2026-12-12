@@ -148,11 +148,21 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
     }
 
     [Fact]
-    public void Pdf_file_name_uses_the_order_prefix()
+    public void Pdf_file_name_uses_the_purchase_code()
     {
         var orderId = Guid.Parse("0123abcd-4567-89ab-cdef-0123456789ab");
 
-        Assert.Equal("seatline-tickets-0123abcd.pdf", TicketPdf.FileName(orderId));
+        Assert.Equal("seatline-tickets-456789ab.pdf", TicketPdf.FileName(orderId));
+    }
+
+    [Fact]
+    public void The_order_number_on_the_pdf_and_email_is_the_purchase_code()
+    {
+        var doc = new TicketDocument(
+            Guid.Parse("0193b1c2-0000-7000-8000-00000a1b2c3d"), "en", "a@b.c", "A film", "Hall 1",
+            new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)), [], 0m, null);
+
+        Assert.Equal("0A1B2C3D", Seatline.Api.Emails.TicketEmailRenderer.Labels(doc).OrderNumber);
     }
 
     [Theory]

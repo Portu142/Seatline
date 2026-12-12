@@ -13,7 +13,17 @@ public sealed class Order
 {
     public Guid Id { get; set; }
 
-    public Guid UserId { get; set; }
+    /// <summary>The customer's account; null for a counter order, which has no customer.</summary>
+    public Guid? UserId { get; set; }
+
+    /// <summary>The staff member who sold a counter order; null for online orders.</summary>
+    public Guid? SoldById { get; set; }
+
+    /// <summary>How a counter order was paid (<see cref="PaymentMethods"/>); null for online orders.</summary>
+    public string? PaymentMethod { get; set; }
+
+    /// <summary>The address given at the counter for the tickets; null when none was asked for or for online orders.</summary>
+    public string? CustomerEmail { get; set; }
 
     public Guid ScreeningId { get; set; }
 
@@ -51,6 +61,8 @@ public sealed class Order
     public string Language { get; set; } = OrderLanguages.English;
 
     public List<OrderSeat> Seats { get; set; } = [];
+
+    public bool IsCounter => Provider == PaymentProviders.Counter;
 }
 
 public static class OrderLanguages
@@ -78,4 +90,13 @@ public static class PaymentProviders
 {
     public const string Stripe = "stripe";
     public const string Simulated = "simulated";
+    public const string Counter = "counter";
+}
+
+public static class PaymentMethods
+{
+    public const string Cash = "cash";
+    public const string Card = "card";
+
+    public static bool IsValid(string? method) => method is Cash or Card;
 }

@@ -17,7 +17,7 @@ namespace Seatline.Api.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "btree_gist");
@@ -2104,6 +2104,10 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("CustomerEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
                     b.Property<decimal>("Discount")
                         .HasColumnType("numeric(10,2)");
 
@@ -2119,6 +2123,10 @@ namespace Seatline.Api.Data.Migrations
 
                     b.Property<DateTimeOffset?>("PaidAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PaymentMethod")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
 
                     b.Property<string>("PaymentUrl")
                         .HasMaxLength(2048)
@@ -2144,12 +2152,15 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<Guid>("ScreeningId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("SoldById")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
-                    b.Property<Guid>("UserId")
+                    b.Property<Guid?>("UserId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
@@ -2162,11 +2173,18 @@ namespace Seatline.Api.Data.Migrations
 
                     b.HasIndex("ScreeningId");
 
+                    b.HasIndex("SoldById");
+
                     b.HasIndex("UserId");
 
                     b.HasIndex("CouponId", "Status");
 
-                    b.ToTable("Orders", (string)null);
+                    b.ToTable("Orders", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Orders_counter_seller_and_method", "\"Provider\" <> 'counter' OR (\"SoldById\" IS NOT NULL AND \"PaymentMethod\" IS NOT NULL AND \"PaymentMethod\" IN ('cash', 'card'))");
+
+                            t.HasCheckConstraint("CK_Orders_online_has_customer", "\"Provider\" = 'counter' OR \"UserId\" IS NOT NULL");
+                        });
                 });
 
             modelBuilder.Entity("Seatline.Api.Payments.OrderSeat", b =>
@@ -2577,9 +2595,13 @@ namespace Seatline.Api.Data.Migrations
 
                     b.HasOne("Seatline.Api.Data.AppUser", null)
                         .WithMany()
+                        .HasForeignKey("SoldById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Seatline.Api.Data.AppUser", null)
+                        .WithMany()
                         .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("Seatline.Api.Payments.OrderSeat", b =>
