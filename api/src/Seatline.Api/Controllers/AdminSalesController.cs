@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
 using Seatline.Api.Sales;
 
 namespace Seatline.Api.Controllers;
@@ -11,7 +12,7 @@ namespace Seatline.Api.Controllers;
 [Authorize(Policy = AuthPolicies.Admin)]
 [Route("api/admin")]
 [Produces("application/json")]
-public sealed class AdminSalesController(SalesQueries sales, OverviewQueries overview) : ControllerBase
+public sealed class AdminSalesController(SalesQueries sales, OverviewQueries overview, RequestLanguage language) : ControllerBase
 {
     /// <summary>Tickets sold and revenue of a day (default today, cinema time), in total and per Scheduled screening.</summary>
     [HttpGet("sales")]
@@ -31,4 +32,22 @@ public sealed class AdminSalesController(SalesQueries sales, OverviewQueries ove
         SalesRange.TryCreate(from, to, out var error)
             ? Ok(await overview.RangeAsync(from, to, ct))
             : Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid range.", detail: error);
+
+    /// <summary>The per-screening sales of the inclusive cinema days <c>from</c> to <c>to</c> as a CSV download, in the request language.</summary>
+    [HttpGet("sales.csv")]
+    [Produces("text/csv")]
+    [ProducesResponseType<FileContentResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Csv(
+        [BindRequired] DateOnly from, [BindRequired] DateOnly to, CancellationToken ct)
+    {
+        if (!SalesRange.TryCreate(from, to, out var error))
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid range.", detail: error);
+        }
+
+        var rows = await overview.ScreeningsAsync(from, to, ct);
+        var bytes = SalesCsv.Write(rows, language.Spanish, overview.Zone);
+        return File(bytes, "text/csv; charset=utf-8", $"seatline-sales-{from:yyyy-MM-dd}_{to:yyyy-MM-dd}.csv");
+    }
 }

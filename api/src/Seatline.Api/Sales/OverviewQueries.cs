@@ -10,6 +10,9 @@ public sealed class OverviewQueries(AppDbContext db, IOptions<ScreeningOptions> 
 {
     private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(options.Value.TimeZone);
 
+    /// <summary>The cinema time zone the days and start times are in.</summary>
+    public TimeZoneInfo Zone => _zone;
+
     private sealed record Row(SaleScreening Screening, DateOnly Day, TimeSpan LocalStart, SoldCount Sold);
 
     /// <summary>The time band of a local start time: 0 before 17:00, 1 before 20:00, 2 before 22:30, 3 after.</summary>
@@ -75,6 +78,21 @@ public sealed class OverviewQueries(AppDbContext db, IOptions<ScreeningOptions> 
             .ToList();
 
         return new OverviewDto(from, to, Totals(current), Totals(rows.Where(r => r.Day < from).ToList()), days, movies, slots);
+    }
+
+    /// <summary>One row per Scheduled screening starting in the inclusive days <paramref name="from"/> to <paramref name="to"/>, oldest first.</summary>
+    public async Task<IReadOnlyList<ScreeningSalesDto>> ScreeningsAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var screenings = await SaleRows.ScreeningsBetween(
+                db, CinemaDays.StartOfDay(from, _zone), CinemaDays.StartOfDay(to.AddDays(1), _zone), language.Spanish)
+            .ToListAsync(ct);
+        var sold = await SaleRows.SoldByScreeningAsync(db, [.. screenings.Select(s => s.Id)], ct);
+        return [.. screenings.Select(s =>
+        {
+            var count = sold.GetValueOrDefault(s.Id) ?? new SoldCount(s.Id, 0, 0m, 0, 0m);
+            return new ScreeningSalesDto(
+                s.Id, s.MovieTitle, s.StartsAt, s.Capacity, count.Sold, count.Revenue, count.CounterSold, count.CounterRevenue);
+        })];
     }
 
     private static PeriodTotalsDto Totals(IReadOnlyCollection<Row> rows) => new(
