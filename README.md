@@ -21,9 +21,9 @@ git clone https://github.com/Portu142/seatline.git && cd seatline && docker comp
 Open http://localhost:4173. The API migrates the database and seeds a demo cinema on startup: six fictional films with
 original poster art, a rolling fortnight of screenings (last week and next week) and seats already sold, so every
 screen looks like a cinema in use. Right after startup the API also seeds 16 weeks of past screenings and sales in the
-background, so the admin Overview has history to chart within a minute or so. Payments are **simulated** out of the box (no account, no keys, no real money);
-[Stripe test mode](#paying-with-or-without-stripe) takes over when you add test keys. If `docker build` can't reach
-npm or NuGet on your machine, see [Docker builds behind a broken container network](#docker-builds-behind-a-broken-container-network).
+background, so the admin Overview has history to chart within a minute or so. Payments are **simulated** out of the box
+(no account, no keys, no real money); [Stripe test mode](#paying-with-or-without-stripe) takes over when you add test
+keys. If `docker build` can't reach npm or NuGet on your machine, see [Docker builds behind a broken container network](#docker-builds-behind-a-broken-container-network).
 
 | What | URL |
 |---|---|
@@ -82,7 +82,8 @@ average occupancy and counter share, each against the previous period of the sam
 day split online and at the counter, occupancy per film, and a day-by-time heatmap of which slots fill up. The period is
 the last 7 or 30 days or 8 weeks, ending yesterday. The charts are hand-written SVG (no chart library), readable with a
 keyboard and a screen reader, each with a "View data" table. **Export CSV** downloads one row per screening for the
-period, in English or Spanish to match the site.
+period, in English or Spanish to match the site (the Spanish file uses ";" and decimal commas; cells that look like
+formulas are neutralised).
 
 **Ticket types and discount codes.** Each held seat gets a ticket type (General, or Reduced (25 % off by default)
 with proof asked at the door) and the order can carry one discount code. The server prices everything from the
