@@ -109,6 +109,7 @@ services.AddScoped<SeatReservationService>();
 services.AddSignalR();
 services.AddSingleton<ISeatChangeNotifier, SignalRSeatChangeNotifier>();
 services.AddHostedService<ExpiredHoldsSweeper>();
+services.AddHostedService<DemoHistoryService>();
 
 // --- Cinema options ---------------------------------------------------------------------------
 services.AddOptions<HoldOptions>()

@@ -135,8 +135,6 @@ public static class DemoSalesSeeder
     public static async Task<int> SeedHistoryAsync(
         AppDbContext db,
         UserManager<AppUser> users,
-        TicketDocuments documents,
-        TicketEmailComposer composer,
         TimeProvider clock,
         ScreeningOptions options,
         CancellationToken ct)
@@ -170,7 +168,7 @@ public static class DemoSalesSeeder
         foreach (var screening in screenings)
         {
             if (await FillAsync(
-                db, documents, composer, screening, audience, null, validator, pricing, now, zone,
+                db, null, null, screening, audience, null, validator, pricing, now, zone,
                 false, false, admin, ct, history: true))
             {
                 filled++;
@@ -319,8 +317,8 @@ public static class DemoSalesSeeder
 
     private static async Task<bool> FillAsync(
         AppDbContext db,
-        TicketDocuments documents,
-        TicketEmailComposer composer,
+        TicketDocuments? documents,
+        TicketEmailComposer? composer,
         Candidate screening,
         IReadOnlyList<Guid> audience,
         Guid? customerId,
@@ -357,8 +355,8 @@ public static class DemoSalesSeeder
             if (customerId is { } customer)
             {
                 var (order, tickets) = plan.Add(db, customer, ["F9", "F10"], OrderLanguages.Spanish, forceUsed: true, allowCoupon: false);
-                var document = await documents.ForIssuedAsync(order, tickets, ct);
-                db.OutgoingEmails.Add(composer.Compose(document, sendingEnabled: false, order.PaidAt!.Value));
+                var document = await documents!.ForIssuedAsync(order, tickets, ct);
+                db.OutgoingEmails.Add(composer!.Compose(document, sendingEnabled: false, order.PaidAt!.Value));
             }
 
             if (counterSellerId is { } seller && !history)
@@ -418,11 +416,11 @@ public static class DemoSalesSeeder
                     cancelled, partly);
                 if (cancelled)
                 {
-                    await AddCancellationEmailsAsync(db, documents, composer, order, tickets, ct);
+                    await AddCancellationEmailsAsync(db, documents!, composer!, order, tickets, ct);
                 }
                 else if (partly)
                 {
-                    await AddPartialCancellationEmailAsync(db, documents, composer, order, tickets, ct);
+                    await AddPartialCancellationEmailAsync(db, documents!, composer!, order, tickets, ct);
                 }
             }
 

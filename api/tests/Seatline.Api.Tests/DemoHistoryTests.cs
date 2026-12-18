@@ -3,6 +3,9 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using Seatline.Api.Auth;
@@ -89,8 +92,6 @@ public sealed class DemoHistoryTests(SeatlineApiFactory factory) : IAsyncLifetim
         var filled = await DemoSalesSeeder.SeedHistoryAsync(
             _db,
             _users,
-            _scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
-            _scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
             _clock,
             Options,
             Ct);
@@ -237,5 +238,41 @@ public sealed class DemoHistoryTests(SeatlineApiFactory factory) : IAsyncLifetim
             o => o.Provider == PaymentProviders.Counter
                 && _db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt >= FortnightStart),
             Ct));
+    }
+
+    private DemoHistoryService Service(bool demoCatalog) => new(
+        _host.Services.GetRequiredService<IServiceScopeFactory>(),
+        new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Seed:DemoCatalog"] = demoCatalog.ToString() }).Build(),
+        _clock,
+        Microsoft.Extensions.Options.Options.Create(Options),
+        NullLogger<DemoHistoryService>.Instance);
+
+    [Fact]
+    public async Task The_background_service_returns_from_start_at_once_and_seeds_the_history_after()
+    {
+        await SeedFortnightAsync();
+        using var service = Service(demoCatalog: true);
+
+        await service.StartAsync(Ct);
+
+        // Starting does not wait for the seeding (hundreds of screenings); it is still running in the background.
+        Assert.False(service.ExecuteTask!.IsCompleted);
+        await service.ExecuteTask;
+        await service.StopAsync(Ct);
+        Assert.Equal(4 * (7 * DemoCatalogSeeder.HistoryWeeks - DemoCatalogSeeder.DaysBack), (await HistoryScreeningsAsync()).Count);
+        Assert.NotEmpty(await HistoryOrdersAsync());
+    }
+
+    [Fact]
+    public async Task The_background_service_does_nothing_without_the_demo_catalog_setting()
+    {
+        await SeedFortnightAsync();
+        using var service = Service(demoCatalog: false);
+
+        await service.StartAsync(Ct);
+        await service.ExecuteTask!;
+
+        Assert.Empty(await HistoryScreeningsAsync());
     }
 }
