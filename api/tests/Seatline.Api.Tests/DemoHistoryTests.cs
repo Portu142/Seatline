@@ -1,0 +1,241 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Npgsql;
+using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
+using Seatline.Api.Data;
+using Seatline.Api.Emails;
+using Seatline.Api.Payments;
+using Seatline.Api.Reservations;
+using Seatline.Api.Tests.Infrastructure;
+using Seatline.Api.Tickets;
+
+namespace Seatline.Api.Tests;
+
+/// <summary>
+/// The sixteen weeks of past sales behind the admin Overview. Each test runs against a brand-new database with a fake
+/// clock in 2041 (Wednesday 12 June, 12:00 in Madrid): the demo fortnight is seeded first, then the history.
+/// </summary>
+[Collection(ApiCollection.Name)]
+public sealed class DemoHistoryTests(SeatlineApiFactory factory) : IAsyncLifetime
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly ScreeningOptions Options = new();
+    private static readonly TimeZoneInfo Madrid = TimeZoneInfo.FindSystemTimeZoneById(Options.TimeZone);
+    private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2041-06-12T10:00:00Z");
+    private static readonly DateOnly Today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, Madrid).DateTime);
+
+    private static readonly DateTimeOffset HistoryStart =
+        MidnightUtc(Today.AddDays(-7 * DemoCatalogSeeder.HistoryWeeks));
+
+    private static readonly DateTimeOffset FortnightStart =
+        MidnightUtc(Today.AddDays(-DemoCatalogSeeder.DaysBack));
+
+    private static DateTimeOffset MidnightUtc(DateOnly day) => new(
+        TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(day.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified), Madrid),
+        TimeSpan.Zero);
+
+    private readonly string _database = $"history_{Guid.NewGuid():N}";
+    private readonly FakeTimeProvider _clock = new(Now);
+    private WebApplicationFactory<Program> _host = null!;
+    private AsyncServiceScope _scope;
+    private AppDbContext _db = null!;
+    private UserManager<AppUser> _users = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        var admin = new NpgsqlConnectionStringBuilder(factory.ConnectionString) { Pooling = false };
+        await using (var connection = new NpgsqlConnection(admin.ConnectionString))
+        {
+            await connection.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand($"CREATE DATABASE \"{_database}\"", connection);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        var fresh = new NpgsqlConnectionStringBuilder(factory.ConnectionString) { Database = _database };
+        _host = factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("ConnectionStrings:Default", fresh.ConnectionString));
+        _scope = _host.Services.CreateAsyncScope(); // starts the host: migrations and demo accounts
+        _db = _scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        _users = _scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+
+        await DemoCatalogSeeder.SeedAsync(_db, _clock, Options, Ct);
+        _db.ChangeTracker.Clear();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _scope.DisposeAsync();
+        await _host.DisposeAsync();
+    }
+
+    private Task<int> SeedFortnightAsync() => DemoSalesSeeder.SeedAsync(
+        _db,
+        _users,
+        _scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
+        _scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
+        _clock,
+        Options,
+        Ct);
+
+    private async Task<(int Created, int Filled)> SeedHistoryAsync()
+    {
+        var created = await DemoCatalogSeeder.SeedHistoryAsync(_db, _clock, Options, Ct);
+        var filled = await DemoSalesSeeder.SeedHistoryAsync(
+            _db,
+            _users,
+            _scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
+            _scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
+            _clock,
+            Options,
+            Ct);
+        _db.ChangeTracker.Clear();
+        return (created, filled);
+    }
+
+    private Task<List<Screening>> HistoryScreeningsAsync() => _db.Screenings.AsNoTracking()
+        .Where(s => s.StartsAt >= HistoryStart && s.StartsAt < FortnightStart)
+        .OrderBy(s => s.StartsAt)
+        .ToListAsync(Ct);
+
+    private Task<List<Order>> HistoryOrdersAsync() => _db.Orders.AsNoTracking().Include(o => o.Seats)
+        .Where(o => _db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt >= HistoryStart && s.StartsAt < FortnightStart))
+        .ToListAsync(Ct);
+
+    private async Task<Dictionary<string, int>> CountsAsync() => new()
+    {
+        ["screenings"] = await _db.Screenings.CountAsync(Ct),
+        ["orders"] = await _db.Orders.CountAsync(Ct),
+        ["seats"] = await _db.OrderSeats.CountAsync(Ct),
+        ["tickets"] = await _db.Tickets.CountAsync(Ct),
+        ["reservations"] = await _db.SeatReservations.CountAsync(Ct),
+        ["emails"] = await _db.OutgoingEmails.CountAsync(Ct),
+        ["refunds"] = await _db.Refunds.CountAsync(Ct),
+    };
+
+    [Fact]
+    public async Task History_has_screenings_every_day_of_the_last_16_weeks()
+    {
+        await SeedFortnightAsync();
+        var (created, _) = await SeedHistoryAsync();
+
+        var screenings = await HistoryScreeningsAsync();
+        Assert.Equal(created, screenings.Count);
+        var perDay = screenings
+            .GroupBy(s => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s.StartsAt, Madrid).DateTime))
+            .ToDictionary(g => g.Key, g => g.Count());
+        for (var offset = -7 * DemoCatalogSeeder.HistoryWeeks; offset <= -DemoCatalogSeeder.DaysBack - 1; offset++)
+        {
+            Assert.Equal(4, perDay.GetValueOrDefault(Today.AddDays(offset)));
+        }
+
+        Assert.Equal(7 * DemoCatalogSeeder.HistoryWeeks - DemoCatalogSeeder.DaysBack, perDay.Count);
+        Assert.All(screenings, s => Assert.Equal(ScreeningStatus.Scheduled, s.Status));
+    }
+
+    [Fact]
+    public async Task History_tickets_are_used_and_follow_the_fill_model()
+    {
+        await SeedFortnightAsync();
+        var (_, filled) = await SeedHistoryAsync();
+
+        var screenings = await HistoryScreeningsAsync();
+        Assert.Equal(screenings.Count, filled);
+        var ids = screenings.Select(s => s.Id).ToList();
+        var tickets = await _db.Tickets.AsNoTracking().Where(t => ids.Contains(t.ScreeningId)).ToListAsync(Ct);
+        Assert.NotEmpty(tickets);
+        Assert.All(tickets, t => Assert.Equal(TicketStatus.Used, t.Status));
+
+        var sold = tickets.GroupBy(t => t.ScreeningId).ToDictionary(g => g.Key, g => g.Count());
+        static bool IsWeekend(DayOfWeek d) => d is DayOfWeek.Friday or DayOfWeek.Saturday or DayOfWeek.Sunday;
+        double Average(bool weekend) => screenings
+            .Where(s => IsWeekend(TimeZoneInfo.ConvertTime(s.StartsAt, Madrid).DayOfWeek) == weekend)
+            .Average(s => sold.GetValueOrDefault(s.Id));
+        Assert.True(Average(weekend: true) > Average(weekend: false));
+
+        // The demo coupon keeps all its uses for the upcoming week.
+        var orders = await HistoryOrdersAsync();
+        Assert.All(orders, o => Assert.Null(o.CouponId));
+        Assert.All(orders, o => Assert.Equal(OrderStatus.Paid, o.Status));
+    }
+
+    [Fact]
+    public async Task About_15_percent_of_history_tickets_are_counter_sales()
+    {
+        await SeedFortnightAsync();
+        await SeedHistoryAsync();
+
+        var adminId = (await _users.FindByEmailAsync("admin@seatline.dev"))!.Id;
+        var orders = await HistoryOrdersAsync();
+        var counter = orders.Where(o => o.Provider == PaymentProviders.Counter).ToList();
+        var share = (double)counter.Sum(o => o.Seats.Count) / orders.Sum(o => o.Seats.Count);
+        Assert.InRange(share, 0.10, 0.20);
+
+        Assert.All(counter, o =>
+        {
+            Assert.Equal(adminId, o.SoldById);
+            Assert.Null(o.UserId);
+            Assert.Null(o.CustomerEmail);
+            Assert.Equal(OrderStatus.Paid, o.Status);
+        });
+        Assert.Contains(counter, o => o.PaymentMethod == PaymentMethods.Cash);
+        Assert.Contains(counter, o => o.PaymentMethod == PaymentMethods.Card);
+
+        var counterIds = counter.Select(o => o.Id).ToList();
+        var tickets = await _db.Tickets.AsNoTracking().Where(t => counterIds.Contains(t.OrderId)).ToListAsync(Ct);
+        Assert.All(tickets, t => Assert.Equal(TicketStatus.Used, t.Status));
+        Assert.False(await _db.OutgoingEmails.AnyAsync(e => counterIds.Contains(e.OrderId), Ct));
+
+        // The backfill that runs on every start still leaves them without an email row.
+        var result = await _scope.ServiceProvider.GetRequiredService<TicketBackfill>().RunAsync(Ct);
+        Assert.Equal(new BackfillResult(0, 0), result);
+        Assert.False(await _db.OutgoingEmails.AnyAsync(e => counterIds.Contains(e.OrderId), Ct));
+    }
+
+    [Fact]
+    public async Task Seeding_history_twice_adds_nothing()
+    {
+        await SeedFortnightAsync();
+        await SeedHistoryAsync();
+        var before = await CountsAsync();
+
+        var (created, filled) = await SeedHistoryAsync();
+
+        Assert.Equal(0, created);
+        Assert.Equal(0, filled);
+        Assert.Equal(before, await CountsAsync());
+    }
+
+    [Fact]
+    public async Task The_existing_demo_fortnight_is_unchanged()
+    {
+        await SeedFortnightAsync();
+        var fortnight = await _db.Screenings.AsNoTracking().OrderBy(s => s.StartsAt).Select(s => s.Id).ToListAsync(Ct);
+        var soldBefore = await _db.SeatReservations.AsNoTracking()
+            .GroupBy(r => r.ScreeningId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.N, Ct);
+        var emailsBefore = await _db.OutgoingEmails.CountAsync(Ct);
+
+        await SeedHistoryAsync();
+
+        var after = await _db.Screenings.AsNoTracking()
+            .Where(s => s.StartsAt >= FortnightStart).OrderBy(s => s.StartsAt).Select(s => s.Id).ToListAsync(Ct);
+        Assert.Equal(fortnight, after);
+        var soldAfter = await _db.SeatReservations.AsNoTracking().Where(r => after.Contains(r.ScreeningId))
+            .GroupBy(r => r.ScreeningId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.N, Ct);
+        Assert.Equal(soldBefore, soldAfter);
+
+        // The counts the fortnight tests pin: the history adds no email, refund, cancelled or extra fortnight counter order.
+        Assert.Equal(emailsBefore, await _db.OutgoingEmails.CountAsync(Ct));
+        Assert.Equal(DemoSalesSeeder.CancelledOrders, await _db.Orders.CountAsync(o => o.Status == OrderStatus.Refunded, Ct));
+        Assert.Equal(DemoSalesSeeder.CancelledOrders + DemoSalesSeeder.PartlyCancelledOrders, await _db.Refunds.CountAsync(Ct));
+        Assert.Equal(DemoSalesSeeder.CounterOrders, await _db.Orders.CountAsync(
+            o => o.Provider == PaymentProviders.Counter
+                && _db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt >= FortnightStart),
+            Ct));
+    }
+}

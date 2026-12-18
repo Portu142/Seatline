@@ -114,6 +114,27 @@ public static partial class DatabaseInitializer
                 db.ChangeTracker.Clear();
                 LogDemoSalesSkipped(logger, e);
             }
+
+            // The sixteen weeks of past sales behind the admin Overview; same rule, and after the fortnight is done.
+            try
+            {
+                var options = sp.GetRequiredService<IOptions<ScreeningOptions>>().Value;
+                var screenings = await DemoCatalogSeeder.SeedHistoryAsync(db, clock, options, ct);
+                var filled = await DemoSalesSeeder.SeedHistoryAsync(
+                    db,
+                    sp.GetRequiredService<UserManager<AppUser>>(),
+                    sp.GetRequiredService<TicketDocuments>(),
+                    sp.GetRequiredService<TicketEmailComposer>(),
+                    clock,
+                    options,
+                    ct);
+                LogSeededHistory(logger, screenings, filled);
+            }
+            catch (Exception e) when (e is DbUpdateException or InvalidOperationException)
+            {
+                db.ChangeTracker.Clear();
+                LogDemoHistorySkipped(logger, e);
+            }
         }
     }
 
@@ -182,6 +203,14 @@ public static partial class DatabaseInitializer
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Demo sales seeding failed and was skipped; the API starts without the remaining demo sales")]
     private static partial void LogDemoSalesSkipped(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Seeded demo history: {Created} past screenings created, {Filled} filled with sales")]
+    private static partial void LogSeededHistory(ILogger logger, int created, int filled);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Demo history seeding failed and was skipped; the API starts without the remaining past sales")]
+    private static partial void LogDemoHistorySkipped(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo user {Email} with role {Role}")]
     private static partial void LogSeededUser(ILogger logger, string email, string role);

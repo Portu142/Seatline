@@ -20,6 +20,9 @@ public static class DemoCatalogSeeder
     /// <summary>Days before today that also get screenings, so the demo has a believable past week.</summary>
     public const int DaysBack = 7;
 
+    /// <summary>Weeks of past demo sales (ending yesterday) that <see cref="SeedHistoryAsync"/> and the sales history cover.</summary>
+    public const int HistoryWeeks = 16;
+
     public const decimal Price = 8.50m;
     public const decimal WednesdayPrice = 6.00m;
 
@@ -166,13 +169,50 @@ public static class DemoCatalogSeeder
         }
 
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
+        var screeningsCreated = await TopUpAsync(db, catalog, now, today, zone, options, -DaysBack, DaysAhead, ct);
+        return new DemoCatalogResult(moviesCreated, screeningsCreated);
+    }
+
+    /// <summary>
+    /// Adds the past screenings of the demo history: every day from <see cref="HistoryWeeks"/> weeks back up to, but
+    /// not including, the first day of the demo fortnight (so the fortnight keeps exactly the seeding it had). Days
+    /// that already have a screening are left alone, as are slots that overlap a Scheduled screening. Does nothing
+    /// on an empty catalog. Returns how many screenings it created.
+    /// </summary>
+    public static async Task<int> SeedHistoryAsync(
+        AppDbContext db, TimeProvider clock, ScreeningOptions options, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(options.TimeZone);
+        var catalog = await db.Movies.OrderBy(m => m.Title).ToListAsync(ct);
+        if (catalog.Count == 0)
+        {
+            return 0;
+        }
+
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
+        return await TopUpAsync(db, catalog, now, today, zone, options, -HistoryWeeks * 7, -DaysBack, ct);
+    }
+
+    /// <summary>Creates the missing screenings for the days <c>today + firstOffset</c> up to <c>today + endOffset - 1</c>.</summary>
+    private static async Task<int> TopUpAsync(
+        AppDbContext db,
+        List<Movie> catalog,
+        DateTimeOffset now,
+        DateOnly today,
+        TimeZoneInfo zone,
+        ScreeningOptions options,
+        int firstOffset,
+        int endOffset,
+        CancellationToken ct)
+    {
         var screeningsCreated = 0;
 
         // Every Scheduled screening that could touch the seeded week (including ones an admin created by hand,
         // e.g. at 00:30 just after a seeded day). A slot that overlaps any of them is skipped, so the exclusion
         // constraint never fires here. Same half-open predicate as the admin create pre-check.
-        var weekStart = ToUtc(today.AddDays(-DaysBack), TimeSpan.Zero, zone);
-        var weekEnd = ToUtc(today.AddDays(DaysAhead + 1), TimeSpan.Zero, zone);
+        var weekStart = ToUtc(today.AddDays(firstOffset), TimeSpan.Zero, zone);
+        var weekEnd = ToUtc(today.AddDays(endOffset + 1), TimeSpan.Zero, zone);
         var busy = await db.Screenings.AsNoTracking()
             .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
                 && s.Status == ScreeningStatus.Scheduled
@@ -182,7 +222,7 @@ public static class DemoCatalogSeeder
             .ToListAsync(ct);
         var taken = busy.Select(s => (s.StartsAt, s.EndsAt)).ToList();
 
-        for (var offset = -DaysBack; offset < DaysAhead; offset++)
+        for (var offset = firstOffset; offset < endOffset; offset++)
         {
             var day = today.AddDays(offset);
             var dayStart = ToUtc(day, TimeSpan.Zero, zone);
@@ -228,7 +268,7 @@ public static class DemoCatalogSeeder
         }
 
         await db.SaveChangesAsync(ct);
-        return new DemoCatalogResult(moviesCreated, screeningsCreated);
+        return screeningsCreated;
     }
 
     internal static DateTimeOffset ToUtc(DateOnly day, TimeSpan timeOfDay, TimeZoneInfo zone)
