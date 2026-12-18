@@ -154,6 +154,7 @@ services.AddScoped<RequestLanguage>();
 services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
 services.AddScoped<SalesQueries>();
+services.AddScoped<OverviewQueries>();
 services.AddSingleton<IOccupancyNotifier, SignalROccupancyNotifier>();
 
 // --- Confirmation emails (transactional outbox) ------------------------------------------------

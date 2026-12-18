@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Seatline.Api.Auth;
 using Seatline.Api.Sales;
 
@@ -10,11 +11,24 @@ namespace Seatline.Api.Controllers;
 [Authorize(Policy = AuthPolicies.Admin)]
 [Route("api/admin")]
 [Produces("application/json")]
-public sealed class AdminSalesController(SalesQueries sales) : ControllerBase
+public sealed class AdminSalesController(SalesQueries sales, OverviewQueries overview) : ControllerBase
 {
     /// <summary>Tickets sold and revenue of a day (default today, cinema time), in total and per Scheduled screening.</summary>
     [HttpGet("sales")]
     [ProducesResponseType<DaySalesDto>(StatusCodes.Status200OK)]
     public async Task<ActionResult<DaySalesDto>> Day(DateOnly? date, CancellationToken ct) =>
         Ok(await sales.DayAsync(date, ct));
+
+    /// <summary>
+    /// Sales of the inclusive cinema days <c>from</c> to <c>to</c> (at most 366 days) and of the previous range of
+    /// the same length: totals, and figures per day, film and time band.
+    /// </summary>
+    [HttpGet("overview")]
+    [ProducesResponseType<OverviewDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<OverviewDto>> Overview(
+        [BindRequired] DateOnly from, [BindRequired] DateOnly to, CancellationToken ct) =>
+        SalesRange.TryCreate(from, to, out var error)
+            ? Ok(await overview.RangeAsync(from, to, ct))
+            : Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid range.", detail: error);
 }
