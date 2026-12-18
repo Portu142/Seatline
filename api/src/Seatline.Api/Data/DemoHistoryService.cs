@@ -36,7 +36,7 @@ public sealed partial class DemoHistoryService(
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
-        catch (Exception e) when (e is DbUpdateException or InvalidOperationException)
+        catch (Exception e) when (!stoppingToken.IsCancellationRequested)
         {
             LogSkipped(logger, e);
         }
