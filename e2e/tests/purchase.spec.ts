@@ -80,7 +80,8 @@ test('customer buys a reduced seat with a coupon and the door admits one ticket 
 
   await page.getByRole('button', { name: 'Sign out' }).click()
   await signInThroughTheForm(page, accounts.validator)
-  await page.getByRole('link', { name: 'Door' }).click()
+  // The account page also links to the door (a button-styled link); the header nav link is the one under test.
+  await page.getByRole('banner').getByRole('link', { name: 'Door' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Door' })).toBeVisible()
   const option = page.locator('option', { hasText: title })
   await page.getByLabel('Screening').selectOption((await option.getAttribute('value'))!)
