@@ -236,8 +236,74 @@ public sealed class DemoHistoryTests(SeatlineApiFactory factory) : IAsyncLifetim
         Assert.Equal(DemoSalesSeeder.CancelledOrders + DemoSalesSeeder.PartlyCancelledOrders, await _db.Refunds.CountAsync(Ct));
         Assert.Equal(DemoSalesSeeder.CounterOrders, await _db.Orders.CountAsync(
             o => o.Provider == PaymentProviders.Counter
-                && _db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt >= FortnightStart),
+                && _db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt > Now),
             Ct));
+    }
+
+    [Fact]
+    public async Task After_the_history_step_every_past_day_of_the_window_has_counter_tickets()
+    {
+        await SeedFortnightAsync();
+        await SeedHistoryAsync();
+
+        var days = await _db.Tickets.AsNoTracking()
+            .Where(t => _db.Screenings.Any(s => s.Id == t.ScreeningId && s.StartsAt >= HistoryStart && s.StartsAt < Now))
+            .Join(_db.Orders, t => t.OrderId, o => o.Id, (t, o) => new { t.ScreeningId, o.Provider })
+            .Join(_db.Screenings, x => x.ScreeningId, s => s.Id, (x, s) => new { s.StartsAt, x.Provider })
+            .ToListAsync(Ct);
+        var byDay = days
+            .GroupBy(x => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(x.StartsAt, Madrid).DateTime))
+            .ToDictionary(g => g.Key, g => g.Count(x => x.Provider == PaymentProviders.Counter));
+        for (var day = Today.AddDays(-7 * DemoCatalogSeeder.HistoryWeeks); day < Today; day = day.AddDays(1))
+        {
+            Assert.True(byDay.GetValueOrDefault(day) > 0, $"no counter tickets on {day}");
+        }
+    }
+
+    [Fact]
+    public async Task Converted_orders_are_whole_counter_orders_that_keep_seats_and_revenue()
+    {
+        await SeedFortnightAsync();
+        var customer = (await _users.FindByEmailAsync("customer@seatline.dev"))!.Id;
+        await SeedHistoryAsync();
+
+        var counter = await _db.Orders.AsNoTracking().Include(o => o.Seats)
+            .Where(o => o.Provider == PaymentProviders.Counter
+                && _db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt >= FortnightStart && s.StartsAt < Now))
+            .ToListAsync(Ct);
+        Assert.NotEmpty(counter);
+        Assert.All(counter, o =>
+        {
+            Assert.Equal(OrderStatus.Paid, o.Status);
+            Assert.NotNull(o.SoldById);
+            Assert.Null(o.UserId);
+            Assert.Null(o.CustomerEmail);
+            Assert.Null(o.CouponId);
+            Assert.Null(o.ProviderSessionId);
+            Assert.Contains(o.PaymentMethod, new[] { PaymentMethods.Cash, PaymentMethods.Card });
+            Assert.NotEqual(customer, o.SoldById);
+        });
+        var ids = counter.Select(o => o.Id).ToList();
+        Assert.Equal(0, await _db.OutgoingEmails.CountAsync(e => ids.Contains(e.OrderId), Ct));
+        Assert.Equal(0, await _db.Refunds.CountAsync(r => ids.Contains(r.OrderId), Ct));
+        var reservationOwners = await _db.SeatReservations.AsNoTracking()
+            .Where(r => counter.Select(o => o.HoldId).Contains(r.HoldId)).Select(r => r.UserId).Distinct().ToListAsync(Ct);
+        Assert.Equal(counter.Select(o => o.SoldById!.Value).Distinct().Order(), reservationOwners.Order());
+    }
+
+    [Fact]
+    public async Task A_second_history_run_converts_nothing()
+    {
+        await SeedFortnightAsync();
+        await SeedHistoryAsync();
+        var before = await _db.Orders.AsNoTracking().Where(o => o.Provider == PaymentProviders.Counter)
+            .Select(o => o.Id).OrderBy(i => i).ToListAsync(Ct);
+
+        await SeedHistoryAsync();
+
+        var after = await _db.Orders.AsNoTracking().Where(o => o.Provider == PaymentProviders.Counter)
+            .Select(o => o.Id).OrderBy(i => i).ToListAsync(Ct);
+        Assert.Equal(before, after);
     }
 
     private DemoHistoryService Service(bool demoCatalog) => new(
@@ -247,6 +313,28 @@ public sealed class DemoHistoryTests(SeatlineApiFactory factory) : IAsyncLifetim
         _clock,
         Microsoft.Extensions.Options.Options.Create(Options),
         NullLogger<DemoHistoryService>.Instance);
+
+    [Fact]
+    public async Task The_background_service_survives_any_failure_while_seeding()
+    {
+        using var service = new DemoHistoryService(
+            new ThrowingScopeFactory(),
+            new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Seed:DemoCatalog"] = "true" }).Build(),
+            _clock,
+            Microsoft.Extensions.Options.Options.Create(Options),
+            NullLogger<DemoHistoryService>.Instance);
+
+        await service.StartAsync(Ct);
+        await service.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(TaskStatus.RanToCompletion, service.ExecuteTask.Status);
+    }
+
+    private sealed class ThrowingScopeFactory : IServiceScopeFactory
+    {
+        public IServiceScope CreateScope() => throw new TimeoutException("the database is unreachable");
+    }
 
     [Fact]
     public async Task The_background_service_returns_from_start_at_once_and_seeds_the_history_after()
