@@ -1,6 +1,9 @@
 @import '@fontsource-variable/archivo/wdth.css';
 @import 'tailwindcss';
 
+/* The theme follows data-theme on <html> (set by ThemeToggle), not the OS setting. */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
 /*
  * Seatline identity: a printed box-office ticket.
  * Light = ink on cool ticket stock. Dark = "lights down": the ink becomes the room and the ticket stays lit.
