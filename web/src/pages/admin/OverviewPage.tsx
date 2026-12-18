@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { FilmOccupancyChart } from '../../components/charts/FilmOccupancyChart'
 import { RevenueByDayChart } from '../../components/charts/RevenueByDayChart'
@@ -181,7 +181,8 @@ function ExportButton({ from, to, disabled }: { from: string; to: string; disabl
 
 export function OverviewPage() {
   const [days, setDays] = useState<PeriodDays>(30)
-  const { from, to } = useMemo(() => periodRange(days), [days])
+  // Per render, not memoised: a tab left open past midnight moves to the new day's range on its next render.
+  const { from, to } = periodRange(days)
 
   const query = useQuery({
     queryKey: overviewKeys.range(from, to),
