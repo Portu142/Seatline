@@ -10,8 +10,8 @@ const TOP = 12
 const BOTTOM = 26
 const LEFT = 60
 const RIGHT = 16
-/** Narrowest a day's column gets before the chart scrolls sideways instead of squeezing. */
-const MIN_SLOT = 9
+/** Narrowest a day column gets before the chart scrolls sideways: 8 keeps 30 days (316 px) inside a 320 px phone. */
+const MIN_SLOT = 8
 const MAX_LABELS = 10
 /** Room one axis label needs, in pixels. */
 const LABEL_WIDTH = 50

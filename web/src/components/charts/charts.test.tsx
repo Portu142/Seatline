@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../../i18n'
 import { formatDay } from '../../lib/dates'
 import { formatPercent, weekdayName, type OverviewDay, type OverviewMovie, type OverviewSlot } from '../../lib/overview'
@@ -102,6 +102,28 @@ describe('RevenueByDayChart', () => {
     const labels = kit.container.querySelectorAll('[data-axis="x"] text')
     expect(labels.length).toBeGreaterThan(5)
     expect(labels.length).toBeLessThanOrEqual(10)
+  })
+  test('on a 320 px phone the 7- and 30-day charts fit and only the 56-day one scrolls', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(320)
+    const period = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        date: `2026-${String(10 + Math.floor(i / 28)).padStart(2, '0')}-${String((i % 28) + 1).padStart(2, '0')}`,
+        webRevenue: 10,
+        counterRevenue: 1,
+        tickets: 1,
+        capacity: 10,
+      }))
+    const drawnWidth = (count: number) => {
+      kit.render(<RevenueByDayChart days={period(count)} />)
+      return Number(svg().getAttribute('width'))
+    }
+    try {
+      expect(drawnWidth(7)).toBe(320)
+      expect(drawnWidth(30)).toBe(320)
+      expect(drawnWidth(56)).toBeGreaterThan(320)
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })
 
