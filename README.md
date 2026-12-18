@@ -20,7 +20,8 @@ git clone https://github.com/Portu142/seatline.git && cd seatline && docker comp
 
 Open http://localhost:4173. The API migrates the database and seeds a demo cinema on startup: six fictional films with
 original poster art, a rolling fortnight of screenings (last week and next week) and seats already sold, so every
-screen looks like a cinema in use. Payments are **simulated** out of the box (no account, no keys, no real money);
+screen looks like a cinema in use. Right after startup the API also seeds 16 weeks of past screenings and sales in the
+background, so the admin Overview has history to chart within a minute or so. Payments are **simulated** out of the box (no account, no keys, no real money);
 [Stripe test mode](#paying-with-or-without-stripe) takes over when you add test keys. If `docker build` can't reach
 npm or NuGet on your machine, see [Docker builds behind a broken container network](#docker-builds-behind-a-broken-container-network).
 
@@ -75,6 +76,13 @@ sales and cancellations treat it like any other. See [Counter sales](#counter-sa
 sales view with tickets, revenue and occupancy for any day of the fortnight.
 
 ![Box office sales for one day: 483 tickets, €4,105.50 revenue, 60% average occupancy, one bar per screening](docs/media/sales.png)
+
+**See how the cinema is doing.** The admin **Overview** tab opens on four headline figures (revenue, tickets sold,
+average occupancy and counter share, each against the previous period of the same length) and three charts: revenue by
+day split online and at the counter, occupancy per film, and a day-by-time heatmap of which slots fill up. The period is
+the last 7 or 30 days or 8 weeks, ending yesterday. The charts are hand-written SVG (no chart library), readable with a
+keyboard and a screen reader, each with a "View data" table. **Export CSV** downloads one row per screening for the
+period, in English or Spanish to match the site.
 
 **Ticket types and discount codes.** Each held seat gets a ticket type (General, or Reduced (25 % off by default)
 with proof asked at the door) and the order can carry one discount code. The server prices everything from the
@@ -493,13 +501,14 @@ docker compose up -d --no-build
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
 | Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
 | Counter sales (admin) | `POST /api/admin/counter-sales` (sell a held selection, cash or card), `POST /api/admin/counter-sales/quote`, `GET /api/admin/orders/{id}/tickets.pdf` |
-| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order) |
+| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/overview?from=&to=` (figures, previous period and per-day, per-film and per-slot aggregates for up to 366 days), `GET /api/admin/sales.csv?from=&to=` (the same range as a CSV, one row per screening), `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order) |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
-`/admin` has eight tabs: **Sell** (sell seats at the counter), **Movies** (list, create, edit, delete), **Screenings**
+`/admin` has nine tabs: **Overview** (the landing tab: headline figures, three charts and the CSV export for the last
+7 or 30 days or 8 weeks), **Sell** (sell seats at the counter), **Movies** (list, create, edit, delete), **Screenings**
 (list by day, create with computed end time and inline overlap errors, cancel with confirmation, refunding any
 buyers), **Occupancy** (live sold / inside / held per screening), **Sales** (tickets, revenue and occupancy per day and
 per screening, updated live), **Purchases** (find a customer's orders by email, or any purchase by its code, and cancel
@@ -552,12 +561,16 @@ docker-compose.e2e.yml  Override for the end-to-end run: own project and volume,
 - [x] **7. Ticket types and coupons** (done 9/12/2026): General and Reduced tickets chosen per seat, discount codes with a use limit and expiry, prices computed and quoted by the server, tariffs and coupons tabs in the box office, tickets and sales showing the price actually paid
 - [x] **8. Cancellations and refunds** (done 10/12/2026): customers cancel a whole purchase until 2 hours before the screening and get a full refund, the box office can cancel a screening with sales and refund every buyer, a cancellation email, used tickets never refunded by a customer, a sweeper backstop
 - [x] **9. Counter sales** (done 12/12/2026): box office staff sell seats at the counter on the live map, paid in cash or by card outside any gateway, print the tickets PDF or email it, and find and cancel those sales by purchase code like any other order; sales and screening cancels show the counter share
+- [ ] **10. Admin panel** (in progress)
+  - [x] **10a. Overview** (done 18/12/2026): headline figures with previous-period deltas, three hand-written SVG charts and a CSV export of sales, over 16 weeks of seeded demo history
+  - [ ] 10b: activity log and failed emails
+  - [ ] 10c: editing screenings
+  - [ ] 10d: users and roles
 
 ### Next (phase 2 and later)
 
 Deliberately left out of the blocks above, so the demo does not offer them yet:
 
-- CSV export of sales.
 - Several halls, and door staff assigned to one of them.
 - Offline door validation (scanning without a connection and syncing later).
 - Several API instances (SignalR backplane, distributed locks for the background workers).
