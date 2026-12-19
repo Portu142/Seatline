@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
 using Seatline.Api.Pricing;
@@ -41,6 +42,8 @@ public sealed class AdminTicketTypesController(AppDbContext db, TimeProvider clo
         };
         Apply(type, request);
         db.TicketTypes.Add(type);
+        ActivityLog.Add(
+            db, await ActivityLog.ActorAsync(db, User, ct), ActivityActions.TariffCreated, type.Id, type.Name, null, type.CreatedAt);
         await db.SaveChangesAsync(ct);
         return CreatedAtAction(nameof(List), null, ToDto(type));
     }
@@ -68,7 +71,15 @@ public sealed class AdminTicketTypesController(AppDbContext db, TimeProvider clo
             return DefaultFixedProblem();
         }
 
+        var before = Snapshot(type);
         Apply(type, request);
+        var changes = Diff(before, Snapshot(type));
+        if (changes.Count > 0)
+        {
+            ActivityLog.Add(
+                db, await ActivityLog.ActorAsync(db, User, ct), ActivityActions.TariffUpdated, type.Id, type.Name, new { changes }, clock.GetUtcNow());
+        }
+
         await db.SaveChangesAsync(ct);
         return ToDto(type);
     }
@@ -91,6 +102,7 @@ public sealed class AdminTicketTypesController(AppDbContext db, TimeProvider clo
         }
 
         type.Active = false;
+        await RecordActiveAsync(type, ActivityActions.TariffDeactivated, ct);
         await db.SaveChangesAsync(ct);
         return ToDto(type);
     }
@@ -107,8 +119,17 @@ public sealed class AdminTicketTypesController(AppDbContext db, TimeProvider clo
         }
 
         type.Active = true;
+        await RecordActiveAsync(type, ActivityActions.TariffActivated, ct);
         await db.SaveChangesAsync(ct);
         return ToDto(type);
+    }
+
+    private async Task RecordActiveAsync(TicketType type, string action, CancellationToken ct)
+    {
+        if (db.Entry(type).Property(t => t.Active).IsModified)
+        {
+            ActivityLog.Add(db, await ActivityLog.ActorAsync(db, User, ct), action, type.Id, type.Name, null, clock.GetUtcNow());
+        }
     }
 
     private ObjectResult NotFoundProblem() =>
@@ -131,6 +152,18 @@ public sealed class AdminTicketTypesController(AppDbContext db, TimeProvider clo
         ModelState.AddModelError(nameof(TicketTypeRequest.Name), "Name is required.");
         return ValidationProblem(ModelState);
     }
+
+    private sealed record Fields(string Name, string NameEs, int DiscountPercent, bool RequiresProof, int SortOrder);
+
+    private static Fields Snapshot(TicketType t) => new(t.Name, t.NameEs, t.DiscountPercent, t.RequiresProof, t.SortOrder);
+
+    private static IReadOnlyList<ActivityChange> Diff(Fields before, Fields after) =>
+        ActivityLog.Diff(
+            ("name", before.Name, after.Name, false),
+            ("nameEs", before.NameEs, after.NameEs, false),
+            ("discountPercent", before.DiscountPercent, after.DiscountPercent, false),
+            ("requiresProof", before.RequiresProof, after.RequiresProof, false),
+            ("sortOrder", before.SortOrder, after.SortOrder, false));
 
     private static void Apply(TicketType type, TicketTypeRequest request)
     {
