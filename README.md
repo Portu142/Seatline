@@ -509,19 +509,44 @@ docker compose up -d --no-build
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
 | Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
 | Counter sales (admin) | `POST /api/admin/counter-sales` (sell a held selection, cash or card), `POST /api/admin/counter-sales/quote`, `GET /api/admin/orders/{id}/tickets.pdf` |
-| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/overview?from=&to=` (figures, previous period and per-day, per-film and per-slot aggregates for up to 366 days), `GET /api/admin/sales.csv?from=&to=` (the same range as a CSV, one row per screening), `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order) |
+| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/overview?from=&to=` (figures, previous period and per-day, per-film and per-slot aggregates for up to 366 days), `GET /api/admin/sales.csv?from=&to=` (the same range as a CSV, one row per screening), `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order), `GET /api/admin/activity?from=&to=&actor=&category=&before=` (the activity log, 50 per page, newest first), `GET /api/admin/emails?before=`, `GET /api/admin/emails/count`, `GET /api/admin/emails/{id}` (the stored email) and `POST /api/admin/emails/{id}/retry` (failed and retrying emails, and the retry of a failed cancellation notice) |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
-`/admin` has nine tabs: **Overview** (the landing tab: headline figures, three charts and the CSV export for the last
+`/admin` has eleven tabs: **Overview** (the landing tab: headline figures, three charts and the CSV export for the last
 7 or 30 days or 8 weeks), **Sell** (sell seats at the counter), **Movies** (list, create, edit, delete), **Screenings**
 (list by day, create with computed end time and inline overlap errors, cancel with confirmation, refunding any
 buyers), **Occupancy** (live sold / inside / held per screening), **Sales** (tickets, revenue and occupancy per day and
 per screening, updated live), **Purchases** (find a customer's orders by email, or any purchase by its code, and cancel
-it with a refund), **Tariffs** and **Coupons**.
+it with a refund), **Activity** (who did what), **Emails** (failed and retrying emails), **Tariffs** and **Coupons**.
 Door staff use `/door`.
+
+## Activity log and emails
+
+The **Activity** and **Emails** tabs of the box office answer "who changed this?" and "which customer never got their
+email?".
+
+- **What is recorded.** Creating, editing and deleting films; creating and cancelling screenings; creating, editing,
+  activating and deactivating tariffs and coupons; box office cancels of an order; counter sales; the order cancels the
+  system makes when a confirmation email cannot be delivered; and email retries. Each entry stores who (the staff
+  member's name at that moment, or the system), what, the subject's label (a film title, a coupon code, an order code)
+  and, for edits, each field's before and after value. Long texts (synopsis, poster) are listed as changed, not shown.
+- **What is not.** Reads, sign-ins, customer purchases and customer cancels (those are orders, visible in Purchases),
+  and a save that changes nothing. Entries are append-only: no endpoint edits or deletes them.
+- **Same transaction.** An entry is added to the same `DbContext` as the change it describes and committed with it, so a
+  refused or failed action leaves no entry and a committed one can never lack its entry.
+- **Reading it.** Newest first, 50 per page, filtered by day range (cinema days, up to 366), person and kind. The web
+  turns each entry into a sentence in Spanish or English and shows the edited fields on request.
+- **Emails tab.** Lists every email that is `Failed` and every one still `Pending` after at least one attempt, with the
+  attempts, the last error, what happened to the purchase and the stored email when it was rendered. Its label shows
+  how many failed notices there are. Retry exists only for a `Failed` **cancellation notice** (a confirmation that
+  fails has already cancelled and refunded the order), is refused with 409 `email_disabled` while sending is off
+  (`Email__Enabled=false`) and, when two admins press it together, succeeds once (the other gets `email_not_failed`).
+  Each retry writes an `email.retried` entry.
+- **Demo content.** The seeded demo has two failed emails and a log built from the seeded sales, tariffs and coupons
+  (see [Developing](#developing)), so both tabs have something to show from the first start.
 
 ## Deploy your own
 
@@ -571,7 +596,7 @@ docker-compose.e2e.yml  Override for the end-to-end run: own project and volume,
 - [x] **9. Counter sales** (done 12/12/2026): box office staff sell seats at the counter on the live map, paid in cash or by card outside any gateway, print the tickets PDF or email it, and find and cancel those sales by purchase code like any other order; sales and screening cancels show the counter share
 - [ ] **10. Admin panel** (in progress)
   - [x] **10a. Overview** (done 18/12/2026): headline figures with previous-period deltas, three hand-written SVG charts and a CSV export of sales, over 16 weeks of seeded demo history
-  - [ ] 10b: activity log and failed emails
+  - [x] **10b. Activity log and emails** (done 19/12/2026): an append-only log of what staff do, written in the same transaction as each change, an Activity tab with filters and an Emails tab that lists failed emails and retries failed cancellation notices, with demo content
   - [ ] 10c: editing screenings
   - [ ] 10d: users and roles
 
