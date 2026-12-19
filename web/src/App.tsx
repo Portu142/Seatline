@@ -32,6 +32,7 @@ const OrdersPage = lazy(() => import('./pages/admin/OrdersPage').then((module) =
 const ActivityPage = lazy(() =>
   import('./pages/admin/ActivityPage').then((module) => ({ default: module.ActivityPage })),
 )
+const EmailsPage = lazy(() => import('./pages/admin/EmailsPage').then((module) => ({ default: module.EmailsPage })))
 const TariffsPage = lazy(() => import('./pages/admin/TariffsPage').then((module) => ({ default: module.TariffsPage })))
 const CouponsPage = lazy(() => import('./pages/admin/CouponsPage').then((module) => ({ default: module.CouponsPage })))
 const TicketsPage = lazy(() => import('./pages/TicketsPage').then((module) => ({ default: module.TicketsPage })))
@@ -159,6 +160,14 @@ export function App() {
             element={
               <Suspense fallback={null}>
                 <ActivityPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="emails"
+            element={
+              <Suspense fallback={null}>
+                <EmailsPage />
               </Suspense>
             }
           />
