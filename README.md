@@ -420,6 +420,13 @@ The demo data assumes a fresh database. A development database that already hold
 sales seeder first ran keeps those screenings sparse (a screening with any order or reservation is never filled). To
 demo from a clean state, start from a fresh volume: `docker compose down -v && docker compose up -d`.
 
+After the history, a last demo step (once; it does nothing when the activity log already has an entry) seeds two
+failed emails and the activity log. One past online order's confirmation is `Failed` after six attempts and the order is
+refunded the way "no email, no charge" leaves it (with its `order.auto_cancelled` entry by the system); one
+customer-cancelled order's cancellation notice is `Failed`, so Retry can be tried. The log gets an entry, attributed to
+the seeded admin at the row's own time, for each counter sale of the last 14 days, plus a `created` entry for each seeded
+tariff and coupon; nothing is invented and no edit is seeded.
+
 ### End-to-end tests
 
 Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, a
