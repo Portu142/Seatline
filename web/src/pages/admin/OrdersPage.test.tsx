@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
@@ -77,16 +78,40 @@ const confirmButton = () => button(seatsDialog(), t.adminOrders.confirmAction)
 const alertText = () => kit.container.querySelector('[role="alert"]')?.textContent
 
 describe('OrdersPage', () => {
+  test('?code= fills the code search and runs it', async () => {
+    const byCode = vi.spyOn(adminOrdersApi, 'searchByCode').mockResolvedValue(result(order))
+    const byEmail = vi.spyOn(adminOrdersApi, 'search')
+    await act(async () => {
+      kit.render(
+        <MemoryRouter initialEntries={['/admin/orders?code=A1B2C3D4']}>
+          <OrdersPage />
+        </MemoryRouter>,
+      )
+    })
+    await vi.waitFor(() => expect(kit.container.textContent).toContain('Dune'))
+    expect(byCode).toHaveBeenCalledWith('A1B2C3D4')
+    expect(byEmail).not.toHaveBeenCalled()
+    expect(field(kit.container, t.adminOrders.codeLabel).value).toBe('A1B2C3D4')
+  })
+
   test('a blank email does not search', async () => {
     const search = vi.spyOn(adminOrdersApi, 'search')
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('   ')
     expect(search).not.toHaveBeenCalled()
   })
 
   test('searching lists the purchases: film, seats, total and status', async () => {
     const search = vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(order, started))
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('  ana@seatline.dev ')
     expect(search).toHaveBeenCalledWith('ana@seatline.dev')
     const text = kit.container.textContent ?? ''
@@ -99,7 +124,11 @@ describe('OrdersPage', () => {
 
   test('a purchase that cannot be cancelled shows why and has no button', async () => {
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(started))
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     expect(kit.container.textContent).toContain(t.adminOrders.refusals.screening_started)
     expect(
@@ -111,7 +140,11 @@ describe('OrdersPage', () => {
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(
       result({ ...order, status: 'Refunded', cancellable: false, notCancellableReason: 'not_paid' }),
     )
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     expect(kit.container.textContent).toContain(t.adminOrders.status.Refunded)
     expect(kit.container.textContent).not.toContain(t.adminOrders.refusals.not_paid)
@@ -119,7 +152,11 @@ describe('OrdersPage', () => {
 
   test('an email with no purchases says so', async () => {
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue({ customer: null, orders: [] })
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('nobody@seatline.dev')
     expect(kit.container.textContent).toContain('No purchases for this email.')
   })
@@ -127,7 +164,11 @@ describe('OrdersPage', () => {
   test('Cancel asks first, with the customer, the refund and the seats', async () => {
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(order))
     const cancel = vi.spyOn(adminOrdersApi, 'cancel')
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     expect(document.querySelector('dialog')?.textContent).toContain(
@@ -146,7 +187,11 @@ describe('OrdersPage', () => {
       cancellable: false,
       notCancellableReason: 'not_paid',
     })
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(button(kit.container, t.adminOrders.confirmAction))
@@ -172,7 +217,11 @@ describe('OrdersPage', () => {
     vi.spyOn(adminOrdersApi, 'cancel').mockRejectedValue(
       new ApiError(409, 'Order cannot be cancelled.', { reason: 'ticket_used' }),
     )
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(button(kit.container, t.adminOrders.confirmAction))
@@ -195,7 +244,11 @@ describe('OrdersPage', () => {
         ],
       }),
     )
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     const text = kit.container.textContent ?? ''
     expect(text).toContain(t.adminOrders.seatState('J14', t.tickets.status.Used))
@@ -206,7 +259,11 @@ describe('OrdersPage', () => {
 
   test('the dialog lists the valid seats ticked', async () => {
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(order))
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     expect(seatsDialog().querySelector('legend')?.textContent).toBe(t.adminOrders.legend)
@@ -229,7 +286,11 @@ describe('OrdersPage', () => {
         ],
       }),
     )
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J15'))
     expect(boxes()).toHaveLength(1)
@@ -243,7 +304,11 @@ describe('OrdersPage', () => {
       tickets: [{ ...order.tickets[0], status: 'Cancelled' }, order.tickets[1]],
       refundedAmount: 8.5,
     })
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(boxFor('J15'))
@@ -272,7 +337,11 @@ describe('OrdersPage', () => {
       refundedAmount: 17,
       tickets: partly.tickets.map((ticket) => ({ ...ticket, status: 'Cancelled' as const })),
     })
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J15'))
     expect(seatsDialog().textContent).toContain(t.adminOrders.confirm('ana@seatline.dev', '€8.50', 'J15'))
@@ -289,7 +358,11 @@ describe('OrdersPage', () => {
       tickets: [{ id: 't7', row: 'B', number: 2, status: 'Valid' as const, paidPrice: 8.5 }],
     }
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(order, other))
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(boxFor('J15'))
@@ -305,7 +378,11 @@ describe('OrdersPage', () => {
     const one = { ...order, tickets: [{ ...order.tickets[0] }, { ...order.tickets[1] }] }
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(one))
     const cancel = vi.spyOn(adminOrdersApi, 'cancel')
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(boxFor('J15'))
@@ -335,7 +412,11 @@ describe('OrdersPage', () => {
       refundedAmount: 8.5,
     }
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(partly))
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     expect(button(kit.container, 'Cancel Dune, J15')).toBeDefined()
     expect(kit.container.querySelector('button[aria-label="Cancel Dune, J14, J15"]')).toBeNull()
@@ -343,7 +424,11 @@ describe('OrdersPage', () => {
 
   test('with no seat ticked the confirm line has no empty parentheses', async () => {
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(order))
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(boxFor('J14'))
@@ -363,7 +448,11 @@ describe('OrdersPage', () => {
     vi.spyOn(adminOrdersApi, 'cancel').mockRejectedValue(
       new ApiError(409, 'Order cannot be cancelled.', { reason: 'already_cancelled' }),
     )
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(confirmButton())
@@ -373,7 +462,11 @@ describe('OrdersPage', () => {
   test('the Code mode searches by purchase code', async () => {
     const byCode = vi.spyOn(adminOrdersApi, 'searchByCode').mockResolvedValue({ customer: null, orders: [order] })
     const byEmail = vi.spyOn(adminOrdersApi, 'search')
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     setValue(field(kit.container, t.adminOrders.searchBy), 'code')
     setValue(field(kit.container, t.adminOrders.codeLabel), ' a1b2c3d4 ')
     await click(button(kit.container, t.adminOrders.search))
@@ -400,7 +493,11 @@ describe('OrdersPage', () => {
       email: 'bob@x.dev',
     }
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(order, counterCard, counterCash))
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     const rows = [...kit.container.querySelectorAll('li')].map((li) => li.textContent ?? '')
     expect(rows[0]).toContain(t.adminOrders.code('A1B2C3D4'))
@@ -416,7 +513,11 @@ describe('OrdersPage', () => {
   test('the dialog of a counter order says the money is given back at the counter', async () => {
     const counter: AdminOrder = { ...order, code: 'DEADBEEF', channel: 'counter', paymentMethod: 'cash', email: null }
     vi.spyOn(adminOrdersApi, 'search').mockResolvedValue(result(counter))
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     expect(seatsDialog().textContent).toContain('Give back €17.00 at the counter.')
@@ -431,7 +532,11 @@ describe('OrdersPage', () => {
       tickets: [{ ...counter.tickets[0], status: 'Cancelled' }, counter.tickets[1]],
       refundedAmount: 8.5,
     })
-    kit.render(<OrdersPage />)
+    kit.render(
+      <MemoryRouter>
+        <OrdersPage />
+      </MemoryRouter>,
+    )
     await searchFor('ana@seatline.dev')
     await click(button(kit.container, 'Cancel Dune, J14, J15'))
     await click(boxFor('J15'))

@@ -1,4 +1,21 @@
 /** English copy. The shape of this object is the contract every other language must fill. */
+/** What a sentence of the activity log can mention; the entry's data, already formatted. */
+export interface ActivitySentence {
+  who: string
+  label: string
+  /** dd/MM and HH:mm of the screening, in cinema time. */
+  date: string
+  time: string
+  auditorium: string
+  orders: number
+  seats: number
+  /** Money, formatted in the interface language. */
+  amount: string
+  whole: boolean
+  method: string
+  to: string
+}
+
 export const en = {
   meta: {
     title: 'Seatline · Cinema tickets',
@@ -361,12 +378,99 @@ export const en = {
     occupancy: 'Occupancy',
     sales: 'Sales',
     orders: 'Purchases',
+    activity: 'Activity',
     tariffs: 'Tariffs',
     coupons: 'Coupons',
     cancel: 'Cancel',
     saving: 'Saving…',
     loading: 'Loading…',
     actions: 'Actions',
+  },
+  activity: {
+    title: 'Activity',
+    list: 'Activity log',
+    filters: 'Filters',
+    person: 'Person',
+    everyone: 'Everyone',
+    system: 'System',
+    kind: 'Kind',
+    allKinds: 'All kinds',
+    kinds: {
+      films: 'Films',
+      screenings: 'Screenings',
+      tariffs: 'Tariffs',
+      coupons: 'Coupons',
+      orders: 'Orders and sales',
+      emails: 'Emails',
+    },
+    from: 'From',
+    to: 'To',
+    badRange: 'The start date cannot be after the end date.',
+    loading: 'Loading the activity…',
+    loadError: 'Could not load the activity.',
+    empty:
+      'Nothing recorded yet. This log lists what staff do: films, screenings, tariffs, coupons, cancellations, counter sales and email retries. It starts when they act.',
+    noResults: 'No activity matches these filters.',
+    clearFilters: 'Clear filters',
+    loadMore: 'Load more',
+    loadingMore: 'Loading…',
+    showChanges: 'Show changes',
+    hideChanges: 'Hide changes',
+    yes: 'yes',
+    no: 'no',
+    none: 'none',
+    fallback: (who: string, action: string, label: string) => `${who}: ${action}${label ? ` ${label}` : ''}`,
+    sentences: {
+      'movie.created': (a) => `${a.who} created the film ${a.label}`,
+      'movie.updated': (a) => `${a.who} edited the film ${a.label}`,
+      'movie.deleted': (a) => `${a.who} deleted the film ${a.label}`,
+      'screening.created': (a) =>
+        `${a.who} scheduled the ${a.date} ${a.time} screening of ${a.label} in ${a.auditorium}`,
+      'screening.cancelled': (a) =>
+        `${a.who} cancelled the ${a.date} ${a.time} screening of ${a.label}: ${a.orders} ${a.orders === 1 ? 'order' : 'orders'} to refund, ${a.amount}`,
+      'tariff.created': (a) => `${a.who} created the tariff ${a.label}`,
+      'tariff.updated': (a) => `${a.who} edited the tariff ${a.label}`,
+      'tariff.activated': (a) => `${a.who} activated the tariff ${a.label}`,
+      'tariff.deactivated': (a) => `${a.who} deactivated the tariff ${a.label}`,
+      'coupon.created': (a) => `${a.who} created the coupon ${a.label}`,
+      'coupon.updated': (a) => `${a.who} edited the coupon ${a.label}`,
+      'coupon.activated': (a) => `${a.who} activated the coupon ${a.label}`,
+      'coupon.deactivated': (a) => `${a.who} deactivated the coupon ${a.label}`,
+      'order.cancelled': (a) =>
+        a.whole
+          ? `${a.who} cancelled order ${a.label}: ${a.seats} ${a.seats === 1 ? 'seat' : 'seats'}, ${a.amount} refunded`
+          : `${a.who} cancelled ${a.seats} ${a.seats === 1 ? 'seat' : 'seats'} of order ${a.label}: ${a.amount} refunded`,
+      'counter.sold': (a) =>
+        `${a.who} sold ${a.seats} ${a.seats === 1 ? 'seat' : 'seats'} at the counter (order ${a.label}): ${a.amount} ${a.method === 'card' ? 'by card' : 'in cash'}`,
+      'order.auto_cancelled': (a) =>
+        `${a.who} cancelled order ${a.label} because its confirmation email could not be delivered: ${a.amount} refunded`,
+      'email.retried': (a) => `${a.who} retried the cancellation notice of order ${a.label} to ${a.to}`,
+    } as Record<string, (a: ActivitySentence) => string>,
+    fields: {
+      title: 'Title',
+      synopsis: 'Synopsis',
+      durationMinutes: 'Duration (minutes)',
+      ageRating: 'Age rating',
+      posterUrl: 'Poster',
+      titleEs: 'Spanish title',
+      synopsisEs: 'Spanish synopsis',
+      code: 'Code',
+      kind: 'Kind',
+      value: 'Value',
+      maxUses: 'Maximum uses',
+      expiresOn: 'Expiry date',
+      name: 'Name',
+      nameEs: 'Spanish name',
+      discountPercent: 'Discount (%)',
+      requiresProof: 'Requires proof',
+      sortOrder: 'Order',
+    } as Record<string, string>,
+    redacted: {
+      synopsis: 'Changed the synopsis',
+      synopsisEs: 'Changed the Spanish synopsis',
+      posterUrl: 'Changed the poster',
+    } as Record<string, string>,
+    changedField: (field: string) => `Changed ${field}`,
   },
   sell: {
     title: 'Sell seats',

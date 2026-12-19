@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useSearchParams } from 'react-router'
 import { Dialog } from '../../components/Dialog'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
@@ -133,9 +134,14 @@ function CancelSeats({ order, email, pending, onConfirm, onClose }: CancelSeatsP
 /** Box office lookup of a customer's purchases by email, with a full-refund cancel while the screening has not started. */
 export function OrdersPage() {
   const queryClient = useQueryClient()
-  const [mode, setMode] = useState<'email' | 'code'>('email')
-  const [typed, setTyped] = useState('')
-  const [lookup, setLookup] = useState<{ mode: 'email' | 'code'; value: string } | null>(null)
+  // `?code=` (from a link in the Activity tab) opens with that code already searched.
+  const [params] = useSearchParams()
+  const linkedCode = params.get('code')?.trim() ?? ''
+  const [mode, setMode] = useState<'email' | 'code'>(linkedCode ? 'code' : 'email')
+  const [typed, setTyped] = useState(linkedCode)
+  const [lookup, setLookup] = useState<{ mode: 'email' | 'code'; value: string } | null>(
+    linkedCode ? { mode: 'code', value: linkedCode } : null,
+  )
   const email = lookup?.mode === 'email' ? lookup.value : null
   const [targetId, setTargetId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
