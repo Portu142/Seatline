@@ -3,7 +3,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Seatline.Api.Activity;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
@@ -263,6 +266,7 @@ public sealed class AdminEmailsTests(SeatlineApiFactory factory)
     {
         using var host = HostWith(emailEnabled: true);
         using var admin = await AdminOfAsync(host);
+        Assert.Empty(host.Services.GetServices<IHostedService>().OfType<EmailOutboxSender>());
         var orderId = await OrderAsync();
         var id = await AddCancellationAsync(orderId, OutgoingEmailStatus.Failed);
         await factory.WithDbAsync(db => db.OutgoingEmails.Where(e => e.Id == id).ExecuteUpdateAsync(
@@ -365,11 +369,34 @@ public sealed class AdminEmailsTests(SeatlineApiFactory factory)
         Assert.Single(await RetriedEntriesAsync(orderId));
     }
 
+    /// <summary>
+    /// A host on the shared database. While sending is on the real outbox sender must not run: it would claim and fail
+    /// every due Pending row of the shared database (these tests' and other tests'), so it is swapped for a no-op.
+    /// </summary>
     private WebApplicationFactory<Program> HostWith(bool emailEnabled) => factory.WithWebHostBuilder(b =>
     {
         b.UseSetting("Email:Enabled", emailEnabled ? "true" : "false");
         b.UseSetting("Smtp:Host", "smtp.test");
+        b.ConfigureTestServices(services =>
+        {
+            foreach (var descriptor in services.Where(d => d.ServiceType == typeof(IHostedService) && d.ImplementationFactory is not null).ToList())
+            {
+                var original = descriptor.ImplementationFactory!;
+                services.Remove(descriptor);
+                services.AddSingleton<IHostedService>(sp => Swap(original(sp)));
+            }
+        });
     });
+
+    private static IHostedService Swap(object service) =>
+        service is EmailOutboxSender ? new NoSender() : (IHostedService)service;
+
+    private sealed class NoSender : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 
     private async Task<HttpClient> AdminOfAsync(WebApplicationFactory<Program> host)
     {
