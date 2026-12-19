@@ -109,6 +109,7 @@ services.AddScoped<SeatReservationService>();
 services.AddSignalR();
 services.AddSingleton<ISeatChangeNotifier, SignalRSeatChangeNotifier>();
 services.AddHostedService<ExpiredHoldsSweeper>();
+services.AddHostedService<DemoHistoryService>();
 
 // --- Cinema options ---------------------------------------------------------------------------
 services.AddOptions<HoldOptions>()
@@ -154,6 +155,7 @@ services.AddScoped<RequestLanguage>();
 services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
 services.AddScoped<SalesQueries>();
+services.AddScoped<OverviewQueries>();
 services.AddSingleton<IOccupancyNotifier, SignalROccupancyNotifier>();
 
 // --- Confirmation emails (transactional outbox) ------------------------------------------------

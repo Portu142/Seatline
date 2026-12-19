@@ -50,6 +50,9 @@ public static class DemoSalesSeeder
     /// </summary>
     public const string PaymentIdPrefix = "sim_seed_";
 
+    /// <summary>One order in this many of the history is a counter sale (about 15 % of the tickets).</summary>
+    public const int HistoryCounterEvery = 7;
+
     private const string CustomerEmail = "customer@seatline.dev";
     private const string ValidatorEmail = "validator@seatline.dev";
     private const string AdminEmail = "admin@seatline.dev";
@@ -119,6 +122,128 @@ public static class DemoSalesSeeder
         var customer = (await users.FindByEmailAsync(CustomerEmail))?.Id;
         await AgeAsync(db, clock.GetUtcNow(), validator, customer, ct);
         return filled;
+    }
+
+    /// <summary>
+    /// Sells the past screenings of the demo history (<see cref="DemoCatalogSeeder.HistoryWeeks"/> weeks ending
+    /// yesterday, minus the demo fortnight's own past week, which <see cref="SeedAsync"/> keeps seeding as before).
+    /// Same rules as the fortnight: only screenings with no order and no reservation, one transaction each, the same
+    /// fill model and pricing (without coupons, so the demo coupon keeps its uses). Every ticket is Used. One order in
+    /// <see cref="HistoryCounterEvery"/> is a whole counter sale by <c>admin@</c> (cash and card alternating, no
+    /// customer, no address, never an email row). Afterwards the days the fortnight seeder filled get their counter sales
+    /// by converting orders (see <see cref="ConvertPastFortnightToCounterAsync"/>). Returns how many screenings were
+    /// filled.
+    /// </summary>
+    public static async Task<int> SeedHistoryAsync(
+        AppDbContext db,
+        UserManager<AppUser> users,
+        TimeProvider clock,
+        ScreeningOptions options,
+        CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(options.TimeZone);
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
+        var windowStart = DemoCatalogSeeder.ToUtc(today.AddDays(-DemoCatalogSeeder.HistoryWeeks * 7), TimeSpan.Zero, zone);
+        var windowEnd = DemoCatalogSeeder.ToUtc(today.AddDays(-DemoCatalogSeeder.DaysBack), TimeSpan.Zero, zone);
+
+        var screenings = await db.Screenings.AsNoTracking()
+            .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
+                && s.Status == ScreeningStatus.Scheduled
+                && s.StartsAt >= windowStart
+                && s.StartsAt < windowEnd
+                && !db.Orders.Any(o => o.ScreeningId == s.Id)
+                && !db.SeatReservations.Any(r => r.ScreeningId == s.Id))
+            .OrderBy(s => s.StartsAt)
+            .Select(s => new Candidate(s.Id, s.StartsAt, s.Price))
+            .ToListAsync(ct);
+        var admin = (await users.FindByEmailAsync(AdminEmail))?.Id;
+        var filled = 0;
+        if (screenings.Count > 0)
+        {
+            var audience = await EnsureAudienceAsync(users, clock, ct);
+            var validator = (await users.FindByEmailAsync(ValidatorEmail))?.Id;
+            var pricing = await PricingPlan.LoadAsync(db, today, ct);
+            foreach (var screening in screenings)
+            {
+                if (await FillAsync(
+                    db, null, null, screening, audience, null, validator, pricing, now, zone,
+                    false, false, admin, ct, history: true))
+                {
+                    filled++;
+                }
+            }
+        }
+
+        if (admin is { } seller)
+        {
+            var customer = (await users.FindByEmailAsync(CustomerEmail))?.Id;
+            await ConvertPastFortnightToCounterAsync(db, seller, customer, now, windowStart, ct);
+        }
+
+        return filled;
+    }
+
+    /// <summary>
+    /// Gives the days the fortnight seeder filled (its past week, and on a long-lived database every day it filled
+    /// earlier) their counter sales: in each started screening that has seeded orders and no counter order, every
+    /// <see cref="HistoryCounterEvery"/>-th Paid seeded order (by id) without a refund, a coupon or <c>customer@</c>
+    /// becomes a whole counter order, cash and card in turn. Seats, tickets and revenue stay as they were; a later run
+    /// finds a counter order in each such screening and changes nothing.
+    /// </summary>
+    private static async Task ConvertPastFortnightToCounterAsync(
+        AppDbContext db, Guid sellerId, Guid? customerId, DateTimeOffset now, DateTimeOffset windowStart, CancellationToken ct)
+    {
+        var screeningIds = await db.Screenings.AsNoTracking()
+            .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
+                && s.StartsAt >= windowStart
+                && s.StartsAt < now
+                && db.Orders.Any(o => o.ScreeningId == s.Id && o.ProviderPaymentId!.StartsWith(PaymentIdPrefix))
+                && !db.Orders.Any(o => o.ScreeningId == s.Id && o.Provider == PaymentProviders.Counter))
+            .OrderBy(s => s.StartsAt)
+            .Select(s => s.Id)
+            .ToListAsync(ct);
+        var method = PaymentMethods.Cash;
+        foreach (var screeningId in screeningIds)
+        {
+            var orders = await db.Orders
+                .Where(o => o.ScreeningId == screeningId
+                    && o.Status == OrderStatus.Paid
+                    && o.Provider == PaymentProviders.Simulated
+                    && o.CouponId == null
+                    && o.UserId != customerId
+                    && o.ProviderPaymentId!.StartsWith(PaymentIdPrefix)
+                    && !db.Refunds.Any(r => r.OrderId == o.Id))
+                .OrderBy(o => o.Id)
+                .ToListAsync(ct);
+            var chosen = orders.Where((_, i) => (i + 1) % HistoryCounterEvery == 0).ToList();
+            if (chosen.Count == 0)
+            {
+                continue;
+            }
+
+            var holds = chosen.Select(o => o.HoldId).ToList();
+            var reservations = await db.SeatReservations.Where(r => holds.Contains(r.HoldId)).ToListAsync(ct);
+            foreach (var order in chosen)
+            {
+                order.SoldById = sellerId;
+                order.UserId = null;
+                order.CustomerEmail = null;
+                order.PaymentMethod = method;
+                order.Provider = PaymentProviders.Counter;
+                order.ProviderSessionId = null;
+                order.Language = OrderLanguages.Spanish;
+                method = method == PaymentMethods.Cash ? PaymentMethods.Card : PaymentMethods.Cash;
+            }
+
+            foreach (var reservation in reservations)
+            {
+                reservation.UserId = sellerId;
+            }
+
+            await db.SaveChangesAsync(ct);
+            db.ChangeTracker.Clear();
+        }
     }
 
     private static async Task<int> FillEligibleAsync(
@@ -260,8 +385,8 @@ public static class DemoSalesSeeder
 
     private static async Task<bool> FillAsync(
         AppDbContext db,
-        TicketDocuments documents,
-        TicketEmailComposer composer,
+        TicketDocuments? documents,
+        TicketEmailComposer? composer,
         Candidate screening,
         IReadOnlyList<Guid> audience,
         Guid? customerId,
@@ -272,7 +397,8 @@ public static class DemoSalesSeeder
         bool cancelOne,
         bool partlyCancelOne,
         Guid? counterSellerId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool history = false)
     {
         var snapshot = pricing.Snapshot();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -289,7 +415,7 @@ public static class DemoSalesSeeder
             var started = screening.StartsAt <= now;
             var plan = new SalePlan(screening, now, started, validatorId, pricing, new Random(Seed(screening.Id)));
             var target = (int)Math.Round(TargetFill(screening.Id, screening.StartsAt, zone) * HallSeats);
-            if (!started)
+            if (!started && !history)
             {
                 target = Math.Min(target, HallSeats - MinFreeSeatsUpcoming);
             }
@@ -297,11 +423,11 @@ public static class DemoSalesSeeder
             if (customerId is { } customer)
             {
                 var (order, tickets) = plan.Add(db, customer, ["F9", "F10"], OrderLanguages.Spanish, forceUsed: true, allowCoupon: false);
-                var document = await documents.ForIssuedAsync(order, tickets, ct);
-                db.OutgoingEmails.Add(composer.Compose(document, sendingEnabled: false, order.PaidAt!.Value));
+                var document = await documents!.ForIssuedAsync(order, tickets, ct);
+                db.OutgoingEmails.Add(composer!.Compose(document, sendingEnabled: false, order.PaidAt!.Value));
             }
 
-            if (counterSellerId is { } seller)
+            if (counterSellerId is { } seller && !history)
             {
                 foreach (var (method, email) in CounterSales)
                 {
@@ -315,6 +441,8 @@ public static class DemoSalesSeeder
                 }
             }
 
+            var orderNumber = 0;
+            var counterMethods = Seed(screening.Id) % 2 == 0 ? PaymentMethods.Cash : PaymentMethods.Card;
             while (plan.Sold < target)
             {
                 var size = Math.Min(plan.GroupSize(), target - plan.Sold);
@@ -329,16 +457,38 @@ public static class DemoSalesSeeder
                 cancelOne = false; // the first group of the screening is the one that cancels
                 var partly = partlyCancelOne && seats.Count >= 2; // the first group of two or more is the one
                 partlyCancelOne &= !partly;
+                if (history)
+                {
+                    // Whole orders: every HistoryCounterEvery-th one is sold at the counter, cash and card in turn.
+                    orderNumber++;
+                    var counterSale = counterSellerId is not null && orderNumber % HistoryCounterEvery == 0;
+                    var method = counterMethods;
+                    if (counterSale)
+                    {
+                        counterMethods = method == PaymentMethods.Cash ? PaymentMethods.Card : PaymentMethods.Cash;
+                    }
+
+                    plan.Add(
+                        db,
+                        counterSale ? counterSellerId!.Value : audience[plan.Random.Next(audience.Count)],
+                        seats,
+                        counterSale ? OrderLanguages.Spanish : language,
+                        forceUsed: true,
+                        allowCoupon: false,
+                        counter: counterSale ? new CounterSale(method, null) : null);
+                    continue;
+                }
+
                 var (order, tickets) = plan.Add(
                     db, audience[plan.Random.Next(audience.Count)], seats, language, forceUsed: false, allowCoupon: true,
                     cancelled, partly);
                 if (cancelled)
                 {
-                    await AddCancellationEmailsAsync(db, documents, composer, order, tickets, ct);
+                    await AddCancellationEmailsAsync(db, documents!, composer!, order, tickets, ct);
                 }
                 else if (partly)
                 {
-                    await AddPartialCancellationEmailAsync(db, documents, composer, order, tickets, ct);
+                    await AddPartialCancellationEmailAsync(db, documents!, composer!, order, tickets, ct);
                 }
             }
 

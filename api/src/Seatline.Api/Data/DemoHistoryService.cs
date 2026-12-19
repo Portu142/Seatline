@@ -1,0 +1,64 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
+
+namespace Seatline.Api.Data;
+
+/// <summary>
+/// Seeds the sixteen weeks of past demo sales (see <see cref="DemoSalesSeeder.SeedHistoryAsync"/>) once the host is
+/// up, so a first start on an empty database does not wait for it: the fortnight is seeded during startup, the
+/// history right after, in the background. Gated by the same <c>Seed:DemoCatalog</c> setting, uses its own scope,
+/// stops with the host and, like the other demo seeding, logs a failure instead of crashing (a later start resumes,
+/// because every screening is filled at most once).
+/// </summary>
+public sealed partial class DemoHistoryService(
+    IServiceScopeFactory scopes,
+    IConfiguration config,
+    TimeProvider clock,
+    IOptions<ScreeningOptions> screening,
+    ILogger<DemoHistoryService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var seed = config.GetSection(SeedOptions.SectionName).Get<SeedOptions>() ?? new SeedOptions();
+        if (!seed.DemoCatalog)
+        {
+            return;
+        }
+
+        await Task.Yield(); // never hold up the host start
+        try
+        {
+            await SeedAsync(stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception e) when (!stoppingToken.IsCancellationRequested)
+        {
+            LogSkipped(logger, e);
+        }
+    }
+
+    /// <summary>Creates the missing past screenings and fills them; exposed for tests.</summary>
+    public async Task<(int Created, int Filled)> SeedAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var created = await DemoCatalogSeeder.SeedHistoryAsync(db, clock, screening.Value, ct);
+        var filled = await DemoSalesSeeder.SeedHistoryAsync(
+            db, scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(), clock, screening.Value, ct);
+        LogSeeded(logger, created, filled);
+        return (created, filled);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Seeded demo history: {Created} past screenings created, {Filled} filled with sales")]
+    private static partial void LogSeeded(ILogger logger, int created, int filled);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Demo history seeding failed and was skipped; the API runs without the remaining past sales")]
+    private static partial void LogSkipped(ILogger logger, Exception exception);
+}

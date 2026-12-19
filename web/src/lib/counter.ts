@@ -30,7 +30,7 @@ export interface CounterSale {
 }
 
 /** How long the PDF's object URL stays valid after the tab is pointed at it. */
-const BLOB_URL_LIFETIME_MS = 60_000
+export const BLOB_URL_LIFETIME_MS = 60_000
 
 const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
 

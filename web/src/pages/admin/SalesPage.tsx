@@ -3,10 +3,9 @@ import { useCallback, useState } from 'react'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
+import { formatPercent } from '../../lib/overview'
 import { averageOccupancy, formatEuro, salesApi, salesKeys, type ScreeningSales } from '../../lib/sales'
 import { useOccupancyUpdates } from '../../lib/useOccupancyUpdates'
-
-const percent = (ratio: number) => `${Math.round(ratio * 100)}%`
 
 /** The seven days before today, today and the seven days after, as yyyy-MM-dd. */
 function salesDays(): string[] {
@@ -50,7 +49,7 @@ function ScreeningRow({ s }: { s: ScreeningSales }) {
         <p className="text-sm text-ink-soft tabular-nums">
           <strong className="font-semibold text-ink">{t.sales.ticketsOf(s.ticketsSold, s.capacity)}</strong>
           {' · '}
-          {percent(ratio)}
+          {formatPercent(ratio)}
         </p>
         <p className="text-sm text-ink-soft tabular-nums">
           {t.sales.channelSplit(s.ticketsSold - s.counterTicketsSold, s.counterTicketsSold)}
@@ -113,7 +112,7 @@ export function SalesPage() {
           <dl className="mt-6 grid gap-x-10 gap-y-4 sm:grid-cols-3">
             <Total label={t.sales.tickets} value={String(day.data.ticketsSold)} />
             <Total label={t.sales.revenue} value={formatEuro(day.data.revenue)} />
-            <Total label={t.sales.averageOccupancy} value={percent(averageOccupancy(day.data))} />
+            <Total label={t.sales.averageOccupancy} value={formatPercent(averageOccupancy(day.data))} />
           </dl>
           <p className="mt-3 text-sm text-ink-soft tabular-nums">
             {t.sales.channelSplit(day.data.ticketsSold - day.data.counterTicketsSold, day.data.counterTicketsSold)}

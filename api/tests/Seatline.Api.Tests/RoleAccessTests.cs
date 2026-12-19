@@ -99,7 +99,6 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
     {
         using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
 
-        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/api/admin/overview", Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync("/api/door/status", Ct)).StatusCode);
     }
 
