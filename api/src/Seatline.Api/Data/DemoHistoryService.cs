@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Emails;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Data;
 
@@ -51,7 +53,12 @@ public sealed partial class DemoHistoryService(
         var created = await DemoCatalogSeeder.SeedHistoryAsync(db, clock, screening.Value, ct);
         var filled = await DemoSalesSeeder.SeedHistoryAsync(
             db, scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(), clock, screening.Value, ct);
-        var entries = await DemoActivitySeeder.SeedAsync(db, clock.GetUtcNow(), ct);
+        var entries = await DemoActivitySeeder.SeedAsync(
+            db,
+            scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
+            scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
+            clock.GetUtcNow(),
+            ct);
         LogSeeded(logger, created, filled, entries);
         return (created, filled);
     }

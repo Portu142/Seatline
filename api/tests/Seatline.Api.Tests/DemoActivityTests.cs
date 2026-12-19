@@ -83,7 +83,12 @@ public sealed class DemoActivityTests(SeatlineApiFactory factory) : IAsyncLifeti
 
     private async Task<int> SeedAsync()
     {
-        var written = await DemoActivitySeeder.SeedAsync(_db, Now, Ct);
+        var written = await DemoActivitySeeder.SeedAsync(
+            _db,
+            _scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
+            _scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
+            Now,
+            Ct);
         _db.ChangeTracker.Clear();
         return written;
     }
@@ -125,9 +130,10 @@ public sealed class DemoActivityTests(SeatlineApiFactory factory) : IAsyncLifeti
             Assert.Equal(refund.Id, t.RefundId);
         });
 
-        // The screening is past: its seats stay as they were sold, like HandleEmailUndeliverableAsync leaves them.
-        Assert.Equal(order.Seats.Count == 0 ? tickets.Count : order.Seats.Count,
-            await _db.SeatReservations.CountAsync(r => r.HoldId == order.HoldId && r.Status == ReservationStatus.Sold, Ct));
+        // The failure came before the screening started: the seats went back on sale, like the live release does.
+        Assert.Equal(0, await _db.SeatReservations.CountAsync(r => r.HoldId == order.HoldId, Ct));
+        Assert.NotNull(email.Subject);
+        Assert.NotNull(email.HtmlBody);
 
         var entry = Assert.Single(await EntriesAsync(ActivityActions.OrderAutoCancelled));
         Assert.Equal(order.Id, entry.SubjectId);
@@ -137,6 +143,24 @@ public sealed class DemoActivityTests(SeatlineApiFactory factory) : IAsyncLifeti
         Assert.Equal(refund.CreatedAt, entry.At);
         Assert.Equal(order.ClosedAt, entry.At);
         Assert.Equal(order.Amount, JsonDocument.Parse(entry.Data).RootElement.GetProperty("amount").GetDecimal());
+    }
+
+    [Fact]
+    public async Task The_failed_confirmation_can_be_viewed_by_the_admin()
+    {
+        await SeedAsync();
+        var id = await _db.OutgoingEmails.Where(e => e.Status == OutgoingEmailStatus.Failed && e.Kind == OutgoingEmailKind.Confirmation)
+            .Select(e => e.Id).SingleAsync(Ct);
+
+        var view = await _scope.ServiceProvider.GetRequiredService<AdminEmailQueries>().ViewAsync(
+            id,
+            _scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
+            _scope.ServiceProvider.GetRequiredService<QrImages>(),
+            Ct);
+
+        Assert.NotNull(view);
+        Assert.False(string.IsNullOrWhiteSpace(view.Subject));
+        Assert.Contains("<img", view.Html);
     }
 
     [Fact]

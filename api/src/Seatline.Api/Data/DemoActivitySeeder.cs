@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Activity;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
+using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Data;
@@ -28,7 +29,8 @@ public static class DemoActivitySeeder
     private const string SmtpError = "550 5.1.1 Mailbox unavailable";
 
     /// <summary>Returns the number of activity entries written.</summary>
-    public static async Task<int> SeedAsync(AppDbContext db, DateTimeOffset now, CancellationToken ct)
+    public static async Task<int> SeedAsync(
+        AppDbContext db, TicketDocuments documents, TicketEmailComposer composer, DateTimeOffset now, CancellationToken ct)
     {
         if (await db.ActivityEntries.AnyAsync(ct))
         {
@@ -43,7 +45,7 @@ public static class DemoActivitySeeder
             .Select(u => new ActivityActor(u.Id, u.DisplayName))
             .FirstOrDefaultAsync(ct);
 
-        await FailConfirmationAsync(db, since, now, ct);
+        await FailConfirmationAsync(db, documents, composer, since, now, ct);
         await FailCancellationNoticeAsync(db, ct);
         var written = db.ChangeTracker.Entries<ActivityEntry>().Count();
 
@@ -65,7 +67,8 @@ public static class DemoActivitySeeder
     /// row and not <c>customer@</c>'s: its confirmation Failed after every attempt, and the order is left as
     /// <see cref="PaymentEventHandler.HandleEmailUndeliverableAsync"/> leaves a started screening's order.
     /// </summary>
-    private static async Task FailConfirmationAsync(AppDbContext db, DateTimeOffset since, DateTimeOffset now, CancellationToken ct)
+    private static async Task FailConfirmationAsync(
+        AppDbContext db, TicketDocuments documents, TicketEmailComposer composer, DateTimeOffset since, DateTimeOffset now, CancellationToken ct)
     {
         if (await db.OutgoingEmails.AnyAsync(
                 e => e.Status == OutgoingEmailStatus.Failed && e.Kind == OutgoingEmailKind.Confirmation, ct))
@@ -88,29 +91,21 @@ public static class DemoActivitySeeder
                 && !db.Tickets.Any(t => t.OrderId == o.Id && t.Status != TicketStatus.Valid))
             .OrderBy(o => o.Id)
             .FirstOrDefaultAsync(ct);
-        var address = order is null
-            ? null
-            : await db.Users.AsNoTracking().Where(u => u.Id == order.UserId).Select(u => u.Email).FirstOrDefaultAsync(ct);
-        if (order is null || address is null)
+        var document = order is null ? null : await documents.LoadAsync(order.Id, ct);
+        if (order is null || document?.CustomerEmail is null)
         {
             return;
         }
 
         // Six attempts, the first when it was paid, then the policy's delays: the last failure is the end of it.
         var failedAt = order.PaidAt!.Value + EmailRetry.Delays.Aggregate(TimeSpan.Zero, (sum, delay) => sum + delay);
-        db.OutgoingEmails.Add(new OutgoingEmail
-        {
-            Id = Guid.CreateVersion7(order.PaidAt.Value),
-            OrderId = order.Id,
-            Kind = OutgoingEmailKind.Confirmation,
-            To = address,
-            Language = order.Language,
-            Status = OutgoingEmailStatus.Failed,
-            Attempts = EmailRetry.MaxAttempts,
-            NextAttemptAt = failedAt,
-            LastError = SmtpError,
-            CreatedAt = order.PaidAt.Value,
-        });
+        // Rendered as the sender would have (a real Failed row always has its body), then marked as it ended.
+        var email = composer.Compose(document, sendingEnabled: true, order.PaidAt.Value);
+        email.Status = OutgoingEmailStatus.Failed;
+        email.Attempts = EmailRetry.MaxAttempts;
+        email.NextAttemptAt = failedAt;
+        email.LastError = SmtpError;
+        db.OutgoingEmails.Add(email);
 
         var refund = new Refund
         {
@@ -130,6 +125,11 @@ public static class DemoActivitySeeder
             .ExecuteUpdateAsync(
                 s => s.SetProperty(t => t.Status, TicketStatus.Cancelled).SetProperty(t => t.RefundId, (Guid?)refund.Id),
                 ct);
+
+        // The failure came before the screening started, so its seats went back on sale (ReleaseRefundSeatsAsync).
+        await db.SeatReservations
+            .Where(r => r.HoldId == order.HoldId && r.Status == ReservationStatus.Sold)
+            .ExecuteDeleteAsync(ct);
         order.Status = OrderStatus.Refunded;
         order.RefundReason = RefundReasons.EmailUndeliverable;
         order.ClosedAt = failedAt;
