@@ -155,6 +155,12 @@ function describeValue(value: ActivityChange['before'], t: Messages): string {
   if (typeof value === 'boolean') return value ? t.activity.yes : t.activity.no
   return String(value)
 }
+/** Coupon kinds arrive as the enum name; any other value is shown as logged. */
+function couponKind(value: ActivityChange['before'], t: Messages): ActivityChange['before'] {
+  if (value === 'Percent') return t.coupons.kindPercent
+  if (value === 'Amount') return t.coupons.kindAmount
+  return value
+}
 
 /** One edited field: "Title: Dune → Dune: Part Two", or "Changed the synopsis" when the values are not logged. */
 export function describeChange(change: ActivityChange, t: Messages): string {
@@ -162,7 +168,9 @@ export function describeChange(change: ActivityChange, t: Messages): string {
   if (change.before === null && change.after === null) {
     return t.activity.redacted[change.field] ?? t.activity.changedField(name)
   }
-  return `${name}: ${describeValue(change.before, t)} → ${describeValue(change.after, t)}`
+  const [before, after] =
+    change.field === 'kind' ? [couponKind(change.before, t), couponKind(change.after, t)] : [change.before, change.after]
+  return `${name}: ${describeValue(before, t)} → ${describeValue(after, t)}`
 }
 
 /** The changes of an `*.updated` entry; empty for any other or a malformed one. */

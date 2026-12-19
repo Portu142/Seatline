@@ -106,6 +106,10 @@ test('a changed value reads "field: before → after"', () => {
   )
   expect(describeChange({ field: 'durationMinutes', before: 155, after: 166 }, t)).toBe('Duration (minutes): 155 → 166')
   expect(describeChange({ field: 'requiresProof', before: false, after: true }, t)).toBe('Requires proof: no → yes')
+  expect(describeChange({ field: 'kind', before: 'Percent', after: 'Amount' }, t)).toBe(
+    `Kind: ${t.coupons.kindPercent} → ${t.coupons.kindAmount}`,
+  )
+  expect(describeChange({ field: 'kind', before: 'Mystery', after: 'Amount' }, t)).toContain('Mystery →')
   expect(describeChange({ field: 'expiresOn', before: null, after: '2027-01-31' }, t)).toBe(
     'Expiry date: none → 2027-01-31',
   )
