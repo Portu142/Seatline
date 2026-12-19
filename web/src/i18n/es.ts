@@ -386,7 +386,7 @@ export const es: Messages = {
     allKinds: 'Todos los tipos',
     kinds: {
       films: 'Películas',
-      screenings: 'Pases',
+      screenings: 'Sesiones',
       tariffs: 'Tarifas',
       coupons: 'Cupones',
       orders: 'Compras y ventas',
@@ -398,7 +398,7 @@ export const es: Messages = {
     loading: 'Cargando la actividad…',
     loadError: 'No se pudo cargar la actividad.',
     empty:
-      'Aún no hay nada registrado. Este registro recoge lo que hace el personal: películas, pases, tarifas, cupones, anulaciones, ventas en taquilla y reintentos de correo. Empieza cuando actúan.',
+      'Aún no hay nada registrado. Este registro recoge lo que hace el personal: películas, sesiones, tarifas, cupones, anulaciones, ventas en taquilla y reintentos de correo. Empieza cuando actúan.',
     noResults: 'Ninguna actividad coincide con estos filtros.',
     clearFilters: 'Quitar filtros',
     loadMore: 'Cargar más',
@@ -414,9 +414,9 @@ export const es: Messages = {
       'movie.updated': (a) => `${a.who} editó la película ${a.label}`,
       'movie.deleted': (a) => `${a.who} eliminó la película ${a.label}`,
       'screening.created': (a) =>
-        `${a.who} programó el pase de ${a.label} del ${a.date} a las ${a.time} en ${a.auditorium}`,
+        `${a.who} programó la sesión de ${a.label} del ${a.date} a las ${a.time} en ${a.auditorium}`,
       'screening.cancelled': (a) =>
-        `${a.who} canceló el pase de ${a.label} del ${a.date} a las ${a.time}: ${a.orders} ${a.orders === 1 ? 'compra' : 'compras'} por reembolsar, ${a.amount}`,
+        `${a.who} canceló la sesión de ${a.label} del ${a.date} a las ${a.time}: ${a.orders} ${a.orders === 1 ? 'compra' : 'compras'} por reembolsar, ${a.amount}`,
       'tariff.created': (a) => `${a.who} creó la tarifa ${a.label}`,
       'tariff.updated': (a) => `${a.who} editó la tarifa ${a.label}`,
       'tariff.activated': (a) => `${a.who} activó la tarifa ${a.label}`,
@@ -481,8 +481,8 @@ export const es: Messages = {
     showError: 'Ver el error completo',
     hideError: 'Ocultar el error completo',
     outcomes: {
-      refunded: 'La compra se anuló y se reembolsó porque este correo no se pudo entregar.',
-      kept: 'La compra sigue en pie; el cliente tiene sus entradas en su cuenta.',
+      refunded: 'La compra se anuló y se reembolsó.',
+      kept: 'El cliente tiene las entradas, pero no el correo.',
       notTold: 'El cliente no sabe que se canceló su compra.',
       retrying: (next: string | null) =>
         next ? `Se sigue intentando. Siguiente intento: ${next}` : 'Se sigue intentando.',

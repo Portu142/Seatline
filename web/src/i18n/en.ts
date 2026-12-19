@@ -1,4 +1,3 @@
-/** English copy. The shape of this object is the contract every other language must fill. */
 /** What a sentence of the activity log can mention; the entry's data, already formatted. */
 export interface ActivitySentence {
   who: string
@@ -16,6 +15,7 @@ export interface ActivitySentence {
   to: string
 }
 
+/** English copy. The shape of this object is the contract every other language must fill. */
 export const en = {
   meta: {
     title: 'Seatline · Cinema tickets',
@@ -493,8 +493,8 @@ export const en = {
     showError: 'Show full error',
     hideError: 'Hide full error',
     outcomes: {
-      refunded: 'The purchase was cancelled and refunded because this email could not be delivered.',
-      kept: 'The purchase stands; the customer has their tickets in their account.',
+      refunded: 'The purchase was cancelled and refunded.',
+      kept: 'The customer has the tickets but not the email.',
       notTold: 'The customer has not been told their purchase was cancelled.',
       retrying: (next: string | null) => (next ? `Still trying. Next attempt: ${next}` : 'Still trying.'),
     },

@@ -124,3 +124,18 @@ test('the box office chooses the seats to cancel, in both languages', () => {
   expect(es.adminOrders.refusals.ticket_used).toBe('Una de esas butacas ya se ha usado en la puerta.')
   expect(es.adminOrders.refusals.already_cancelled).toBe('Alguna de esas butacas ya estaba anulada.')
 })
+
+test('failed-confirmation outcomes claim no cause and no customer account', () => {
+  expect(en.emails.outcomes.refunded).toBe('The purchase was cancelled and refunded.')
+  expect(es.emails.outcomes.refunded).toBe('La compra se anuló y se reembolsó.')
+  expect(en.emails.outcomes.kept).toBe('The customer has the tickets but not the email.')
+  expect(es.emails.outcomes.kept).toBe('El cliente tiene las entradas, pero no el correo.')
+})
+test('Spanish calls a screening a sesión in the activity log', () => {
+  const sentences = Object.values(es.activity.sentences) as ((a: never) => string)[]
+  const a = { who: 'X', label: 'L', date: '19/12', time: '20:00', auditorium: 'Sala 1', orders: 1, seats: 2, amount: '1 €' }
+  expect(es.activity.sentences['screening.created'](a as never)).toContain('sesión')
+  expect(es.activity.sentences['screening.cancelled'](a as never)).toContain('sesión')
+  expect(sentences.map((f) => f(a as never)).join(' ')).not.toMatch(/\bpases?\b/i)
+  expect(es.activity.kinds.screenings).toBe('Sesiones')
+})

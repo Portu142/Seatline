@@ -63,7 +63,7 @@ test('the activity tab speaks Spanish: sentences, euro format and changes', asyn
   const text = kit.container.textContent ?? ''
   expect(kit.container.querySelector('h2')!.textContent).toBe('Actividad')
   expect(text).toContain(
-    'Daniel Ruiz canceló el pase de Dune del 20/12 a las 20:00: 34 compras por reembolsar, 412,50\u00a0€',
+    'Daniel Ruiz canceló la sesión de Dune del 20/12 a las 20:00: 34 compras por reembolsar, 412,50\u00a0€',
   )
   expect(text).toContain('Daniel Ruiz editó la película Dune')
   expect(text).toContain(
