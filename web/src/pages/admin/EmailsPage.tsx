@@ -162,7 +162,12 @@ export function EmailsPage() {
           onRetry={() => void query.refetch()}
         />
       )}
-      {query.data && emails.length === 0 && <p className="mt-6 text-ink-soft">{t.emails.empty}</p>}
+      {query.data && emails.length === 0 && (
+        <div className="mt-6 text-ink-soft">
+          <p className="font-medium text-ink">{t.emails.empty}</p>
+          <p>{t.emails.emptyHint}</p>
+        </div>
+      )}
       {emails.length > 0 && (
         <>
           <ul aria-label={t.emails.list} className="mt-6 divide-y divide-rule border-y border-rule">

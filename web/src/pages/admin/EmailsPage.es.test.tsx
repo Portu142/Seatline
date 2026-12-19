@@ -56,6 +56,9 @@ test('the emails tab speaks Spanish', async () => {
       </MemoryRouter>,
     )
   })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
   await vi.waitFor(() => expect(kit.container.textContent).toContain('ana@seatline.dev'))
   const text = kit.container.textContent ?? ''
   expect(kit.container.querySelector('h2')!.textContent).toBe('Correos')
@@ -68,4 +71,20 @@ test('the emails tab speaks Spanish', async () => {
   expect(text).toContain('El cliente no sabe que se canceló su compra')
   expect(text).toContain('Siguiente intento: 19 dic, 13:30')
   expect([...kit.container.querySelectorAll('button')].map((b) => b.textContent)).toContain('Reintentar')
+})
+
+test('the empty state speaks Spanish', async () => {
+  vi.mocked(adminEmailsApi.list).mockResolvedValue({ emails: [], next: null, failedNotices: 0 })
+  await act(async () => {
+    kit.render(
+      <MemoryRouter>
+        <EmailsPage />
+      </MemoryRouter>,
+    )
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  await vi.waitFor(() => expect(kit.container.textContent).toContain('Ningún correo ha fallado.'))
+  expect(kit.container.textContent).toContain('Lo que no se pueda entregar aparecerá aquí.')
 })

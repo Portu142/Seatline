@@ -226,6 +226,8 @@ describe('EmailsPage', () => {
     vi.spyOn(adminEmailsApi, 'list').mockResolvedValue(page([]))
     await open()
     expect(kit.container.textContent).toContain(t.emails.empty)
+    expect(kit.container.textContent).toContain(t.emails.emptyHint)
+    expect(t.emails.empty).toBe('No email has failed.')
     expect(rows()).toHaveLength(0)
   })
 
@@ -252,5 +254,19 @@ describe('EmailsPage', () => {
     await vi.waitFor(() => expect(rows()).toHaveLength(2))
     expect(list.mock.calls[1][0]).toBe('cursor-1')
     expect(() => button(kit.container, t.emails.loadMore)).toThrow()
+  })
+})
+
+describe('EmailsPage viewer on a 404', () => {
+  test('an email that was never rendered says so, without polling or the customer texts', async () => {
+    vi.spyOn(adminEmailsApi, 'list').mockResolvedValue(page([failedNotice]))
+    const view = vi.spyOn(adminEmailsApi, 'view').mockRejectedValue(new ApiError(404, 'Email not found.'))
+    await open()
+    await click(inRow(rows()[0], t.emails.view))
+    await vi.waitFor(() => expect(document.body.textContent).toContain(t.emails.neverRendered))
+    expect(document.body.textContent).not.toContain(t.emailViewer.preparing)
+    expect(document.body.textContent).not.toContain(t.emailViewer.notAvailableYet)
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    expect(view).toHaveBeenCalledTimes(1)
   })
 })

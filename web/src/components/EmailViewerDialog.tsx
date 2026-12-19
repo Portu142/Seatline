@@ -45,10 +45,11 @@ function EmailBody({ orderId, source }: { orderId: string; source?: EmailSource 
     // 404 means the body isn't stored yet (rendering is retried by the sender): ask again shortly, for a while.
     retry: (count, error) => !notStoredYet(error) && count < 2,
     refetchInterval: (query) =>
-      notStoredYet(query.state.error) && !gaveUp ? preparingPollInterval(startedAt, Date.now()) : false,
+      !source && notStoredYet(query.state.error) && !gaveUp ? preparingPollInterval(startedAt, Date.now()) : false,
   })
 
-  const preparing = email.isError && notStoredYet(email.error)
+  // Only the customer's copy is still being rendered; a 404 from another source is final.
+  const preparing = !source && email.isError && notStoredYet(email.error)
   useEffect(() => {
     if (!preparing) return
     const left = Math.max(0, EMAIL_PREPARING_LIMIT_MS - (Date.now() - startedAt))
@@ -64,6 +65,13 @@ function EmailBody({ orderId, source }: { orderId: string; source?: EmailSource 
     )
   }
   if (email.isError) {
+    if (source && notStoredYet(email.error)) {
+      return (
+        <p role="status" className="text-ink-soft">
+          {t.emails.neverRendered}
+        </p>
+      )
+    }
     return preparing ? (
       <p role="status" className="text-ink-soft">
         {gaveUp ? t.emailViewer.notAvailableYet : t.emailViewer.preparing}
