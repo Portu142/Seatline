@@ -81,6 +81,19 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
         Assert.Equal(expected, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("admin@seatline.dev", HttpStatusCode.OK)]
+    [InlineData("customer@seatline.dev", HttpStatusCode.Forbidden)]
+    [InlineData("validator@seatline.dev", HttpStatusCode.Forbidden)]
+    public async Task Activity_log_is_only_for_admins(string email, HttpStatusCode expected)
+    {
+        using var client = await factory.CreateClientAsAsync(email);
+
+        var response = await client.GetAsync("/api/admin/activity?from=2001-01-01&to=2001-01-02", Ct);
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
     [Fact]
     public async Task Protected_areas_require_a_token()
     {
@@ -89,6 +102,9 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(AdminArea, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await PostDoorAsync(client)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/orders?email=a@b.c", Ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await client.GetAsync("/api/admin/activity?from=2001-01-01&to=2001-01-02", Ct)).StatusCode);
         Assert.Equal(
             HttpStatusCode.Unauthorized,
             (await client.PostAsync($"/api/admin/orders/{Guid.NewGuid()}/cancel", null, Ct)).StatusCode);
