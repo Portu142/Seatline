@@ -542,7 +542,8 @@ email?".
 - **Emails tab.** Lists every email that is `Failed` and every one still `Pending` after at least one attempt, with the
   attempts, the last error, what happened to the purchase and the stored email when it was rendered. Its label shows
   how many failed notices there are. Retry exists only for a `Failed` **cancellation notice** (a confirmation that
-  fails has already cancelled and refunded the order), is refused with 409 `email_disabled` while sending is off
+  fails has already been settled by "no email, no charge": refunded, or kept when the screening had started or it
+  was a counter sale), is refused with 409 `email_disabled` while sending is off
   (`Email__Enabled=false`) and, when two admins press it together, succeeds once (the other gets `email_not_failed`).
   Each retry writes an `email.retried` entry.
 - **Demo content.** The seeded demo has two failed emails and a log built from the seeded sales, tariffs and coupons
