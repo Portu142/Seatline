@@ -158,6 +158,7 @@ services.AddScoped<OccupancyQueries>();
 services.AddScoped<SalesQueries>();
 services.AddScoped<OverviewQueries>();
 services.AddScoped<ActivityQueries>();
+services.AddScoped<AdminEmailQueries>();
 services.AddSingleton<IOccupancyNotifier, SignalROccupancyNotifier>();
 
 // --- Confirmation emails (transactional outbox) ------------------------------------------------
