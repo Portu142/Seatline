@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
@@ -118,7 +119,8 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
     public async Task<ActionResult<AdminOrderDto>> Cancel(
         Guid id, [FromBody] CancelOrderRequest? request, CancellationToken ct)
     {
-        var refusal = await payments.CancelByBoxOfficeAsync(id, request?.TicketIds, ct);
+        var actor = await ActivityLog.ActorAsync(db, User, ct);
+        var refusal = await payments.CancelByBoxOfficeAsync(id, request?.TicketIds, actor, ct);
         if (refusal == CancelRefusals.NotFound)
         {
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Order not found.");

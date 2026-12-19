@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
 using Seatline.Api.Controllers;
 using Seatline.Api.Emails;
@@ -92,7 +93,7 @@ public sealed class CounterRefundTests(SeatlineApiFactory factory)
     {
         await using var scope = host.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
-            .CancelByBoxOfficeAsync(orderId, ticketIds, Ct);
+            .CancelByBoxOfficeAsync(orderId, ticketIds, ActivityActor.System, Ct);
     }
 
     private Task<Order> OrderAsync(Guid orderId) =>

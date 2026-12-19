@@ -2,12 +2,14 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Door;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Controllers;
 
@@ -120,6 +122,14 @@ public sealed class AdminScreeningsController(
             CreatedAt = clock.GetUtcNow(),
         };
         db.Screenings.Add(screening);
+        ActivityLog.Add(
+            db,
+            await ActivityLog.ActorAsync(db, User, ct),
+            ActivityActions.ScreeningCreated,
+            screening.Id,
+            movie.Title,
+            new { startsAt = screening.StartsAt, auditorium = hall.Name },
+            screening.CreatedAt);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -202,6 +212,23 @@ public sealed class AdminScreeningsController(
                 .ToListAsync(ct);
 
             screening.Status = ScreeningStatus.Cancelled;
+
+            // The entry commits with the status change, so only the call that cancels writes it. Its snapshot is the
+            // Paid orders (online and counter) and what they still hold, read under the screening lock.
+            var paid = await db.Orders.AsNoTracking()
+                .Where(o => o.ScreeningId == id && o.Status == OrderStatus.Paid)
+                .Select(o => db.Tickets
+                    .Where(t => t.OrderId == o.Id && t.Status != TicketStatus.Cancelled)
+                    .Sum(t => (decimal?)t.PaidPrice) ?? 0m)
+                .ToListAsync(ct);
+            ActivityLog.Add(
+                db,
+                await ActivityLog.ActorAsync(db, User, ct),
+                ActivityActions.ScreeningCancelled,
+                screening.Id,
+                screening.Movie.Title,
+                new { startsAt = screening.StartsAt, orders = paid.Count, amount = paid.Sum() },
+                clock.GetUtcNow());
             await db.SaveChangesAsync(ct);
 
             // What staff must hand back at the desk, read under the screening lock before the commit: no sweeper run

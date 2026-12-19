@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
+using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
@@ -121,7 +122,7 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
         var handler = clock is null
             ? scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
             : ActivatorUtilities.CreateInstance<PaymentEventHandler>(scope.ServiceProvider, clock);
-        return await handler.CancelByBoxOfficeAsync(orderId, Ct);
+        return await handler.CancelByBoxOfficeAsync(orderId, ActivityActor.System, Ct);
     }
 
     private static async Task<string?> BoxOfficeCancelAsync(
@@ -129,7 +130,7 @@ public sealed class BoxOfficeOrderCancelTests(SeatlineApiFactory factory)
     {
         await using var scope = host.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
-            .CancelByBoxOfficeAsync(orderId, ticketIds, Ct);
+            .CancelByBoxOfficeAsync(orderId, ticketIds, ActivityActor.System, Ct);
     }
 
     private static async Task<string?> CustomerCancelAsync(WebApplicationFactory<Program> host, Purchase purchase)

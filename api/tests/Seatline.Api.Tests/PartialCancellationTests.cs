@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
@@ -99,7 +100,7 @@ public sealed class PartialCancellationTests(SeatlineApiFactory factory)
     {
         await using var scope = host.App.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
-            .CancelByBoxOfficeAsync(orderId, ticketIds, Ct);
+            .CancelByBoxOfficeAsync(orderId, ticketIds, ActivityActor.System, Ct);
     }
 
     private static async Task ResumeRefundsAsync(Host host)

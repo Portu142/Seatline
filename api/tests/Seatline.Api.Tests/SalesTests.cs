@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
@@ -171,7 +172,7 @@ public sealed class SalesTests(SeatlineApiFactory factory)
         await using (var scope = host.Services.CreateAsyncScope())
         {
             Assert.Null(await scope.ServiceProvider.GetRequiredService<PaymentEventHandler>()
-                .CancelByBoxOfficeAsync(orderId, [cancelled.Id], Ct));
+                .CancelByBoxOfficeAsync(orderId, [cancelled.Id], ActivityActor.System, Ct));
         }
 
         var day = await SalesAsync("2046-10-10");
