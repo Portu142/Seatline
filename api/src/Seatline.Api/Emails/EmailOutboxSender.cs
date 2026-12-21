@@ -97,9 +97,12 @@ public sealed partial class EmailOutboxSender(
         var stage = "Rendering";
         try
         {
-            var message = email.Kind == OutgoingEmailKind.Cancellation
-                ? await BuildCancellationAsync(services, email, r => rendered = r, ct)
-                : await BuildConfirmationAsync(services, email, r => rendered = r, ct);
+            var message = email.Kind switch
+            {
+                OutgoingEmailKind.Cancellation => await BuildCancellationAsync(services, email, r => rendered = r, ct),
+                OutgoingEmailKind.Rescheduled => await BuildRescheduledAsync(services, email, r => rendered = r, ct),
+                _ => await BuildConfirmationAsync(services, email, r => rendered = r, ct),
+            };
             stage = "Sending";
             await services.GetRequiredService<ISmtpSender>().SendAsync(message, ct);
         }
@@ -126,6 +129,29 @@ public sealed partial class EmailOutboxSender(
         }
 
         return services.GetRequiredService<TicketEmailMessageBuilder>().Build(email, doc, TicketPdf.Render(doc));
+    }
+
+    /// <summary>
+    /// A time-change notice carries the live tickets' QR images and the PDF like a confirmation, but it is its own
+    /// email: it is rendered from <see cref="OutgoingEmail.PreviousStartsAt"/> when it has no body yet, and its
+    /// failure never cancels the order.
+    /// </summary>
+    private static async Task<MimeMessage> BuildRescheduledAsync(
+        IServiceProvider services, OutgoingEmail email, Action<RenderedEmail> onRendered, CancellationToken ct)
+    {
+        var doc = await services.GetRequiredService<TicketDocuments>().LoadAsync(email.OrderId, ct)
+            ?? throw new InvalidOperationException($"Order {email.OrderId} does not exist.");
+        if (email.Subject is null || email.HtmlBody is null || email.TextBody is null)
+        {
+            var previous = email.PreviousStartsAt
+                ?? throw new InvalidOperationException($"Time-change email {email.Id} has no previous start.");
+            var rendered = services.GetRequiredService<IRescheduleEmailRenderer>().Render(doc, previous);
+            Apply(email, rendered);
+            onRendered(rendered);
+        }
+
+        var live = doc with { Tickets = [.. doc.Tickets.Where(t => t.Status != TicketStatus.Cancelled)] };
+        return services.GetRequiredService<TicketEmailMessageBuilder>().Build(email, live, TicketPdf.Render(live));
     }
 
     /// <summary>A cancellation notice carries no QR images and no PDF; it is rendered from its refund record when it has no body yet.</summary>
@@ -229,8 +255,9 @@ public sealed partial class EmailOutboxSender(
 
         if (email.Kind != OutgoingEmailKind.Confirmation)
         {
-            // Only a lost confirmation cancels and refunds the order; a lost cancellation notice changes nothing.
-            LogCancellationUndeliverable(logger, email.OrderId, exception);
+            // Only a lost confirmation cancels and refunds the order; a lost notice (cancellation or time change)
+            // changes nothing.
+            LogNoticeUndeliverable(logger, email.Kind, email.OrderId, exception);
             return;
         }
 
@@ -291,8 +318,8 @@ public sealed partial class EmailOutboxSender(
     private static partial void LogGaveUp(ILogger logger, Guid orderId, int attempts, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "The cancellation email of order {OrderId} could not be delivered.")]
-    private static partial void LogCancellationUndeliverable(ILogger logger, Guid orderId, Exception exception);
+        Message = "The {Kind} email of order {OrderId} could not be delivered.")]
+    private static partial void LogNoticeUndeliverable(ILogger logger, OutgoingEmailKind kind, Guid orderId, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Reporting the undeliverable confirmation email of order {OrderId} failed")]

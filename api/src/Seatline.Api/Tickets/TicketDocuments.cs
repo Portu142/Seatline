@@ -18,7 +18,8 @@ public sealed record TicketLine(
 /// <see cref="StartsAtLocal"/> is in the cinema's time zone (<c>Screenings:TimeZone</c>); <see cref="HallName"/> is
 /// the stored (English) name, localized by whoever shows it. <see cref="Discount"/> is the coupon's share of the order
 /// (0 without a coupon) and <see cref="CouponCode"/> the code that gave it. <see cref="CustomerEmail"/> is the
-/// account's address, or the one given at the counter (null when none was given).
+/// account's address, or the one given at the counter (null when none was given). <see cref="IsCounter"/> marks a
+/// counter sale (no account, so no online order page).
 /// </summary>
 public sealed record TicketDocument(
     Guid OrderId,
@@ -29,7 +30,8 @@ public sealed record TicketDocument(
     DateTimeOffset StartsAtLocal,
     IReadOnlyList<TicketLine> Tickets,
     decimal Discount,
-    string? CouponCode);
+    string? CouponCode,
+    bool IsCounter = false);
 
 /// <summary>Builds <see cref="TicketDocument"/>s. Scoped: it reads through the request's <see cref="AppDbContext"/>.</summary>
 public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions<ScreeningOptions> screeningOptions)
@@ -58,7 +60,7 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
         var header = await LoadHeaderAsync(
             order.Provider == PaymentProviders.Counter, order.UserId, order.CustomerEmail, order.ScreeningId, order.Language, ct);
         var pricing = await LoadPricingAsync(tickets, order.Discount, order.CouponId, order.Language, ct);
-        return Build(order.Id, order.Language, header, tickets, pricing);
+        return Build(order.Id, order.Language, header, tickets, pricing, order.Provider == PaymentProviders.Counter);
     }
 
     /// <summary>
@@ -98,11 +100,11 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
         var header = await LoadHeaderAsync(
             order.IsCounter, order.UserId, order.CustomerEmail, order.ScreeningId, order.Language, ct);
         var pricing = await LoadPricingAsync(tickets, order.Discount, order.CouponId, order.Language, ct);
-        return Build(order.Id, order.Language, header, tickets, pricing);
+        return Build(order.Id, order.Language, header, tickets, pricing, order.IsCounter);
     }
 
     private TicketDocument Build(
-        Guid orderId, string language, Header header, IEnumerable<Ticket> tickets, Pricing pricing)
+        Guid orderId, string language, Header header, IEnumerable<Ticket> tickets, Pricing pricing, bool counter)
     {
         var zone = TimeZoneInfo.FindSystemTimeZoneById(screeningOptions.Value.TimeZone);
         return new TicketDocument(
@@ -117,7 +119,8 @@ public sealed class TicketDocuments(AppDbContext db, TicketCodes codes, IOptions
                 .ThenBy(t => t.Number)
                 .Select(t => new TicketLine(t.Id, t.Row, t.Number, codes.Create(t.Id), t.Status, pricing.TypeNames.GetValueOrDefault(t.TicketTypeId, ""), t.PaidPrice))],
             pricing.Discount,
-            pricing.CouponCode);
+            pricing.CouponCode,
+            counter);
     }
 
     /// <summary>The names of the tickets' types in the order's language and the code of the order's coupon, if any.</summary>

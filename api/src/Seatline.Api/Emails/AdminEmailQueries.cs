@@ -21,7 +21,7 @@ public static class EmailRetryRefusals
 
 /// <summary>
 /// The admin side of the outbox: the emails that failed or are being retried, the viewer, and the retry of a failed
-/// cancellation notice. Scoped: it works through the request's <see cref="AppDbContext"/>.
+/// cancellation or time-change notice. Scoped: it works through the request's <see cref="AppDbContext"/>.
 /// </summary>
 public sealed class AdminEmailQueries(
     AppDbContext db, IOptions<EmailOptions> options, TimeProvider clock)
@@ -97,7 +97,7 @@ public sealed class AdminEmailQueries(
                 r.Id,
                 r.CreatedAt,
                 r.To,
-                r.Kind == OutgoingEmailKind.Cancellation ? "cancellation" : "confirmation",
+                KindName(r.Kind),
                 r.Status == OutgoingEmailStatus.Failed ? "failed" : "retrying",
                 r.Attempts,
                 EmailRetry.MaxAttempts,
@@ -110,17 +110,27 @@ public sealed class AdminEmailQueries(
             await FailedNoticesAsync(ct));
     }
 
+    private static string KindName(OutgoingEmailKind kind) => kind switch
+    {
+        OutgoingEmailKind.Cancellation => "cancellation",
+        OutgoingEmailKind.Rescheduled => "rescheduled",
+        _ => "confirmation",
+    };
+
     /// <summary>What a failed or retrying email means for the customer.</summary>
     private static string Outcome(OutgoingEmailKind kind, OutgoingEmailStatus status, OrderStatus order) =>
         status == OutgoingEmailStatus.Pending ? "retrying"
         : kind == OutgoingEmailKind.Cancellation ? "notTold"
+        : kind == OutgoingEmailKind.Rescheduled ? "notToldTime"
         : order is OrderStatus.Refunding or OrderStatus.Refunded ? "refunded"
         : "kept";
 
-    /// <summary>The cancellation notices that could not be delivered.</summary>
+    /// <summary>The cancellation and time-change notices that could not be delivered.</summary>
     public Task<int> FailedNoticesAsync(CancellationToken ct) =>
         db.OutgoingEmails.CountAsync(
-            e => e.Status == OutgoingEmailStatus.Failed && e.Kind == OutgoingEmailKind.Cancellation, ct);
+            e => e.Status == OutgoingEmailStatus.Failed
+                && (e.Kind == OutgoingEmailKind.Cancellation || e.Kind == OutgoingEmailKind.Rescheduled),
+            ct);
 
     /// <summary>The stored email with its QR images, or null when the row is unknown or has no rendered body.</summary>
     public async Task<OrderEmailDto?> ViewAsync(
@@ -141,7 +151,7 @@ public sealed class AdminEmailQueries(
     }
 
     /// <summary>
-    /// Puts a Failed cancellation notice back in the queue (attempts reset, due now) and records <c>email.retried</c>,
+    /// Puts a Failed cancellation or time-change notice back in the queue (attempts reset, due now) and records <c>email.retried</c>,
     /// in one transaction. Returns null on success, else the reason (<see cref="EmailRetryRefusals"/>). Of two parallel
     /// calls only one changes the row; the other finds it no longer Failed.
     /// </summary>
@@ -149,12 +159,13 @@ public sealed class AdminEmailQueries(
     {
         var failed = OutgoingEmailStatus.Failed;
         var cancellation = OutgoingEmailKind.Cancellation;
+        var rescheduled = OutgoingEmailKind.Rescheduled;
         var now = clock.GetUtcNow();
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var changed = options.Value.Enabled
             ? await db.OutgoingEmails
-                .Where(e => e.Id == id && e.Status == failed && e.Kind == cancellation)
+                .Where(e => e.Id == id && e.Status == failed && (e.Kind == cancellation || e.Kind == rescheduled))
                 .ExecuteUpdateAsync(
                     s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Pending)
                         .SetProperty(e => e.Attempts, 0)
@@ -171,7 +182,7 @@ public sealed class AdminEmailQueries(
                 .FirstOrDefaultAsync(ct);
             return row is null ? EmailRetryRefusals.NotFound
                 : row.Status != failed ? EmailRetryRefusals.NotFailed
-                : row.Kind != cancellation ? EmailRetryRefusals.NotACancellation
+                : row.Kind == OutgoingEmailKind.Confirmation ? EmailRetryRefusals.NotACancellation
                 : EmailRetryRefusals.Disabled;
         }
 

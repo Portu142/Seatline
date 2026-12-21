@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Seatline.Api.Catalog;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Tickets;
@@ -210,7 +212,7 @@ public sealed class CancellationEmailTests
     public void Compose_cancellation_sets_kind_status_and_refund(bool sendingEnabled, OutgoingEmailStatus expected)
     {
         var composer = new TicketEmailComposer(
-            new TicketEmailRenderer(), new CancellationEmailRenderer(), NullLogger<TicketEmailComposer>.Instance);
+            new TicketEmailRenderer(), new CancellationEmailRenderer(), new RescheduleEmailRenderer(Options.Create(new WebOptions()), Options.Create(new CancellationOptions()), Options.Create(new ScreeningOptions())), NullLogger<TicketEmailComposer>.Instance);
         var doc = Document("en", coupon: false);
         var refundId = Guid.CreateVersion7();
 

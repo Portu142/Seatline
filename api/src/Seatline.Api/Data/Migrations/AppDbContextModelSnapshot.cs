@@ -2091,6 +2091,9 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("PreviousStartsAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("RefundId")
                         .HasColumnType("uuid");
 
@@ -2122,7 +2125,8 @@ namespace Seatline.Api.Data.Migrations
                     b.HasIndex("RefundId");
 
                     b.HasIndex("OrderId", "Kind", "RefundId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"Kind\" IN ('Confirmation', 'Cancellation')");
 
                     NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("OrderId", "Kind", "RefundId"), false);
 

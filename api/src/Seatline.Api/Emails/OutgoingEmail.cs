@@ -28,11 +28,18 @@ public enum OutgoingEmailKind
     /// The cancellation notice, used both when the customer cancels the order and when a screening is cancelled.
     /// </summary>
     Cancellation,
+
+    /// <summary>
+    /// The time-change notice, written when an admin moves a screening that has buyers. An order may have several
+    /// (one per move not yet sent), so unlike the other kinds it is not unique per order.
+    /// </summary>
+    Rescheduled,
 }
 
 /// <summary>
 /// The transactional outbox row of an order's email: the confirmation, written in the same transaction that sets the
-/// order Paid, or the cancellation notice. One per order, <see cref="Kind"/> and <see cref="RefundId"/>. The HTML holds one
+/// order Paid, the cancellation notice, or a time-change notice. One confirmation per order and one cancellation per
+/// order and <see cref="RefundId"/>; any number of time-change notices. The HTML holds one
 /// <see cref="TicketEmailRenderer.QrPlaceholder"/> per ticket where its QR image goes; the sender and the viewer
 /// replace it.
 /// </summary>
@@ -46,6 +53,12 @@ public sealed class OutgoingEmail
 
     /// <summary>The refund a <see cref="OutgoingEmailKind.Cancellation"/> row reports; null for a confirmation.</summary>
     public Guid? RefundId { get; set; }
+
+    /// <summary>
+    /// For a <see cref="OutgoingEmailKind.Rescheduled"/> row, the start the customer last heard of (shown as the
+    /// "before" time of the notice); null for the other kinds.
+    /// </summary>
+    public DateTimeOffset? PreviousStartsAt { get; set; }
 
     public string To { get; set; } = "";
 
