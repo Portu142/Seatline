@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
 using Seatline.Api.Payments;
@@ -54,6 +55,8 @@ public sealed partial class AdminCouponsController(AppDbContext db, CouponRules 
         };
         Apply(coupon, terms, request);
         db.Coupons.Add(coupon);
+        ActivityLog.Add(
+            db, await ActivityLog.ActorAsync(db, User, ct), ActivityActions.CouponCreated, coupon.Id, coupon.Code, null, coupon.CreatedAt);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -98,7 +101,15 @@ public sealed partial class AdminCouponsController(AppDbContext db, CouponRules 
             return DuplicateProblem();
         }
 
+        var before = Snapshot(coupon);
         Apply(coupon, terms, request);
+        var changes = Diff(before, Snapshot(coupon));
+        if (changes.Count > 0)
+        {
+            ActivityLog.Add(
+                db, await ActivityLog.ActorAsync(db, User, ct), ActivityActions.CouponUpdated, coupon.Id, coupon.Code, new { changes }, clock.GetUtcNow());
+        }
+
         try
         {
             await db.SaveChangesAsync(ct);
@@ -130,6 +141,18 @@ public sealed partial class AdminCouponsController(AppDbContext db, CouponRules 
         }
 
         coupon.Active = active;
+        if (db.Entry(coupon).Property(c => c.Active).IsModified)
+        {
+            ActivityLog.Add(
+                db,
+                await ActivityLog.ActorAsync(db, User, ct),
+                active ? ActivityActions.CouponActivated : ActivityActions.CouponDeactivated,
+                coupon.Id,
+                coupon.Code,
+                null,
+                clock.GetUtcNow());
+        }
+
         await db.SaveChangesAsync(ct);
         return ToDto(coupon, await rules.ActiveUses(id).CountAsync(ct));
     }
@@ -178,6 +201,18 @@ public sealed partial class AdminCouponsController(AppDbContext db, CouponRules 
         "amount" => CouponKind.Amount,
         _ => null,
     };
+
+    private sealed record Fields(string Code, string Kind, decimal Value, int MaxUses, DateOnly? ExpiresOn);
+
+    private static Fields Snapshot(Coupon c) => new(c.Code, c.Kind.ToString(), c.Value, c.MaxUses, c.ExpiresOn);
+
+    private static IReadOnlyList<ActivityChange> Diff(Fields before, Fields after) =>
+        ActivityLog.Diff(
+            ("code", before.Code, after.Code, false),
+            ("kind", before.Kind, after.Kind, false),
+            ("value", before.Value, after.Value, false),
+            ("maxUses", before.MaxUses, after.MaxUses, false),
+            ("expiresOn", before.ExpiresOn?.ToString("yyyy-MM-dd"), after.ExpiresOn?.ToString("yyyy-MM-dd"), false));
 
     private static void Apply(Coupon coupon, Terms terms, CouponRequest request)
     {

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
@@ -39,6 +40,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<Refund> Refunds => Set<Refund>();
 
+    public DbSet<ActivityEntry> ActivityEntries => Set<ActivityEntry>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -70,6 +73,22 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         ConfigureRefunds(builder);
         ConfigureTickets(builder);
         ConfigureOutbox(builder);
+        ConfigureActivity(builder);
+    }
+
+    private static void ConfigureActivity(ModelBuilder builder)
+    {
+        builder.Entity<ActivityEntry>(entry =>
+        {
+            entry.ToTable("ActivityEntries");
+            entry.HasKey(e => e.Id);
+            entry.Property(e => e.ActorName).HasMaxLength(80).IsRequired();
+            entry.Property(e => e.Action).HasMaxLength(40).IsRequired();
+            entry.Property(e => e.SubjectLabel).HasMaxLength(200).IsRequired();
+            entry.Property(e => e.Data).HasColumnType("jsonb").IsRequired();
+            entry.HasIndex(e => e.At);
+            entry.HasIndex(e => new { e.ActorId, e.At });
+        });
     }
 
     private static void ConfigurePricing(ModelBuilder builder)

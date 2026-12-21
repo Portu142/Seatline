@@ -203,16 +203,7 @@ public sealed class OrdersController(
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Email not found.");
         }
 
-        var document = await documents.LoadAsync(id, ct);
-        if (document is not null)
-        {
-            foreach (var ticket in document.Tickets)
-            {
-                var image = $"data:image/png;base64,{Convert.ToBase64String(qr.Png(ticket.Code))}";
-                html = html.Replace(TicketEmailRenderer.QrPlaceholder(ticket.Id), image, StringComparison.Ordinal);
-            }
-        }
-
+        html = await EmailViewer.WithQrImagesAsync(html, id, documents, qr, ct);
         return new OrderEmailDto(email.To, subject, html, email.Status.ToString(), email.SentAt, TicketPdf.FileName(id));
     }
 }

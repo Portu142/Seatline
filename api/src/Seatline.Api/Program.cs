@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Controllers;
@@ -156,6 +157,8 @@ services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
 services.AddScoped<SalesQueries>();
 services.AddScoped<OverviewQueries>();
+services.AddScoped<ActivityQueries>();
+services.AddScoped<AdminEmailQueries>();
 services.AddSingleton<IOccupancyNotifier, SignalROccupancyNotifier>();
 
 // --- Confirmation emails (transactional outbox) ------------------------------------------------

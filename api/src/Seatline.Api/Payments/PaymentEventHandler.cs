@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Door;
@@ -138,7 +139,7 @@ public sealed class PaymentEventHandler(
         }
 
         var cancel = await CancelPaidAsync(
-            orderId, RefundReasons.EmailUndeliverable, ownerId: null, ticketIds: null, ct);
+            orderId, RefundReasons.EmailUndeliverable, ownerId: null, ticketIds: null, actor: null, ct);
         if (cancel.Refusal is not null)
         {
             return;
@@ -149,8 +150,8 @@ public sealed class PaymentEventHandler(
     }
 
     /// <summary>Box office cancel of every remaining Valid ticket (see the overload with tickets).</summary>
-    public Task<string?> CancelByBoxOfficeAsync(Guid orderId, CancellationToken ct) =>
-        CancelByBoxOfficeAsync(orderId, ticketIds: null, ct);
+    public Task<string?> CancelByBoxOfficeAsync(Guid orderId, ActivityActor actor, CancellationToken ct) =>
+        CancelByBoxOfficeAsync(orderId, ticketIds: null, actor, ct);
 
     /// <summary>
     /// The box office cancels tickets of any customer's Paid order (reason
@@ -160,9 +161,10 @@ public sealed class PaymentEventHandler(
     /// (<see cref="CancelRefusals.NotFound"/> for an unknown order) and nothing changed.
     /// </summary>
     public async Task<string?> CancelByBoxOfficeAsync(
-        Guid orderId, IReadOnlyCollection<Guid>? ticketIds, CancellationToken ct)
+        Guid orderId, IReadOnlyCollection<Guid>? ticketIds, ActivityActor actor, CancellationToken ct)
     {
-        var cancel = await CancelPaidAsync(orderId, RefundReasons.BoxOfficeCancelled, ownerId: null, ticketIds, ct);
+        var cancel = await CancelPaidAsync(
+            orderId, RefundReasons.BoxOfficeCancelled, ownerId: null, ticketIds, actor, ct);
         if (cancel.Refusal is not null)
         {
             return cancel.Refusal;
@@ -191,7 +193,7 @@ public sealed class PaymentEventHandler(
     public async Task<string?> CancelByCustomerAsync(
         Guid orderId, Guid userId, IReadOnlyCollection<Guid>? ticketIds, CancellationToken ct)
     {
-        var cancel = await CancelPaidAsync(orderId, RefundReasons.CustomerCancelled, userId, ticketIds, ct);
+        var cancel = await CancelPaidAsync(orderId, RefundReasons.CustomerCancelled, userId, ticketIds, actor: null, ct);
         if (cancel.Refusal is not null)
         {
             return cancel.Refusal;
@@ -218,7 +220,7 @@ public sealed class PaymentEventHandler(
     public async Task<bool> CancelForScreeningAsync(Guid orderId, CancellationToken ct)
     {
         var cancel = await CancelPaidAsync(
-            orderId, RefundReasons.ScreeningCancelled, ownerId: null, ticketIds: null, ct);
+            orderId, RefundReasons.ScreeningCancelled, ownerId: null, ticketIds: null, actor: null, ct);
         if (cancel.Refusal is not null)
         {
             return false;
@@ -419,7 +421,12 @@ public sealed class PaymentEventHandler(
     /// </para>
     /// </remarks>
     private async Task<CancelResult> CancelPaidAsync(
-        Guid orderId, string reason, Guid? ownerId, IReadOnlyCollection<Guid>? ticketIds, CancellationToken ct)
+        Guid orderId,
+        string reason,
+        Guid? ownerId,
+        IReadOnlyCollection<Guid>? ticketIds,
+        ActivityActor? actor,
+        CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
@@ -644,6 +651,31 @@ public sealed class PaymentEventHandler(
             }
         }
 
+        // Written with the cancel, once the order has left Paid. A screening cancel (including an undeliverable email
+        // rewritten to it above) is the screening's own entry, and a customer's cancel is not staff activity.
+        if (reason == RefundReasons.BoxOfficeCancelled)
+        {
+            ActivityLog.Add(
+                db,
+                actor ?? ActivityActor.System,
+                ActivityActions.OrderCancelled,
+                orderId,
+                OrderCode.For(orderId),
+                new { seats = cancelled, amount, whole = closes },
+                now);
+        }
+        else if (undeliverable)
+        {
+            ActivityLog.Add(
+                db,
+                ActivityActor.System,
+                ActivityActions.OrderAutoCancelled,
+                orderId,
+                OrderCode.For(orderId),
+                new { amount },
+                now);
+        }
+
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         if (undeliverable)
@@ -745,6 +777,19 @@ public sealed class PaymentEventHandler(
         if (failure is null)
         {
             await IssueTicketsAsync(order, now, uncancellable);
+
+            var seller = await db.Users.AsNoTracking()
+                .Where(u => u.Id == order.SoldById)
+                .Select(u => u.DisplayName)
+                .FirstOrDefaultAsync(uncancellable);
+            ActivityLog.Add(
+                db,
+                new ActivityActor(order.SoldById, seller ?? ""),
+                ActivityActions.CounterSold,
+                order.Id,
+                OrderCode.For(order.Id),
+                new { seats = order.Seats.Count, amount = order.Amount, method = order.PaymentMethod },
+                now);
         }
         else
         {

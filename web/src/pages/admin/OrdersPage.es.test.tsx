@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { AdminOrder } from '../../lib/adminOrders'
 
@@ -58,7 +59,11 @@ test('in Spanish the rows show 17,00 € and the dialog asks in Spanish', async 
     customer: { name: 'Ana', email: 'ana@seatline.dev' },
     orders: [order],
   })
-  kit.render(<OrdersPage />)
+  kit.render(
+    <MemoryRouter>
+      <OrdersPage />
+    </MemoryRouter>,
+  )
   setValue(field(kit.container, 'Correo del cliente'), 'ana@seatline.dev')
   await click(button(kit.container, 'Buscar'))
   const text = kit.container.textContent ?? ''
@@ -87,7 +92,11 @@ test('in Spanish a used seat is named, the dialog lists the seats and a partial 
     total: 25.5,
     refundedAmount: 8.5,
   })
-  kit.render(<OrdersPage />)
+  kit.render(
+    <MemoryRouter>
+      <OrdersPage />
+    </MemoryRouter>,
+  )
   setValue(field(kit.container, 'Correo del cliente'), 'ana@seatline.dev')
   await click(button(kit.container, 'Buscar'))
   expect(kit.container.textContent).toContain(t.adminOrders.seatState('J16', t.tickets.status.Used))
@@ -114,7 +123,11 @@ test('in Spanish a counter order says where the money goes back and how', async 
     tickets: [{ ...counter.tickets[0], status: 'Cancelled' }, counter.tickets[1]],
     refundedAmount: 8.5,
   })
-  kit.render(<OrdersPage />)
+  kit.render(
+    <MemoryRouter>
+      <OrdersPage />
+    </MemoryRouter>,
+  )
   setValue(field(kit.container, t.adminOrders.searchLabel), 'ana@seatline.dev')
   await click(button(kit.container, t.adminOrders.search))
   expect(kit.container.textContent).toContain('Taquilla · efectivo')

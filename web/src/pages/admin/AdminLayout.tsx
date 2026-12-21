@@ -1,5 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
 import { NavLink, Outlet } from 'react-router'
 import { t } from '../../i18n'
+import { adminEmailQueryKeys, adminEmailsApi } from '../../lib/adminEmails'
 
 const tabClass = ({ isActive }: { isActive: boolean }) =>
   `rounded px-3 py-2 text-sm whitespace-nowrap sm:px-3.5 font-medium transition-colors duration-200 ${
@@ -7,6 +9,14 @@ const tabClass = ({ isActive }: { isActive: boolean }) =>
   }`
 
 export function AdminLayout() {
+  // No polling: the badge is read on opening, on returning to the window and after a retry (the list invalidates it).
+  const notices = useQuery({
+    queryKey: adminEmailQueryKeys.count,
+    queryFn: adminEmailsApi.count,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  })
+  const failed = notices.data?.failedNotices ?? 0
   return (
     <div className="py-8 sm:py-12">
       <h1 className="font-display text-5xl sm:text-6xl">{t.admin.title}</h1>
@@ -31,6 +41,12 @@ export function AdminLayout() {
         </NavLink>
         <NavLink to="/admin/orders" className={tabClass}>
           {t.admin.orders}
+        </NavLink>
+        <NavLink to="/admin/activity" className={tabClass}>
+          {t.admin.activity}
+        </NavLink>
+        <NavLink to="/admin/emails" className={tabClass}>
+          {failed > 0 ? `${t.admin.emails} (${failed})` : t.admin.emails}
         </NavLink>
         <NavLink to="/admin/tariffs" className={tabClass}>
           {t.admin.tariffs}

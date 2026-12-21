@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -123,14 +125,21 @@ public sealed class ScreeningCancelRefundTests(SeatlineApiFactory factory)
         JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement;
 
     /// <summary>Calls the cancel action directly with <paramref name="clock"/> (a fake-clock host would break the sign-in).</summary>
-    private static async Task<IActionResult> CancelAtAsync(
+    private async Task<IActionResult> CancelAtAsync(
         WebApplicationFactory<Program> host, Guid screeningId, TimeProvider clock)
     {
+        var adminId = await factory.WithDbAsync(db =>
+            db.Users.Where(u => u.Email == "admin@seatline.dev").Select(u => u.Id).SingleAsync(Ct));
         await using var scope = host.Services.CreateAsyncScope();
         var controller = ActivatorUtilities.CreateInstance<AdminScreeningsController>(scope.ServiceProvider, clock);
         controller.ControllerContext = new ControllerContext
         {
-            HttpContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider },
+            HttpContext = new DefaultHttpContext
+            {
+                RequestServices = scope.ServiceProvider,
+                User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim(JwtRegisteredClaimNames.Sub, adminId.ToString())], "test")),
+            },
         };
         var result = await controller.Cancel(screeningId, Ct);
         return result.Result ?? new OkObjectResult(result.Value);

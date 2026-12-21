@@ -53,6 +53,10 @@ public static class DemoSalesSeeder
     /// <summary>One order in this many of the history is a counter sale (about 15 % of the tickets).</summary>
     public const int HistoryCounterEvery = 7;
 
+    /// <summary>Counter sales are paid between this many and <see cref="CounterLatest"/> minutes before the start.</summary>
+    private const int CounterLatest = 90;
+    private const int CounterEarliest = 50;
+
     private const string CustomerEmail = "customer@seatline.dev";
     private const string ValidatorEmail = "validator@seatline.dev";
     private const string AdminEmail = "admin@seatline.dev";
@@ -224,6 +228,9 @@ public static class DemoSalesSeeder
 
             var holds = chosen.Select(o => o.HoldId).ToList();
             var reservations = await db.SeatReservations.Where(r => holds.Contains(r.HoldId)).ToListAsync(ct);
+            var chosenIds = chosen.Select(o => o.Id).ToList();
+            var tickets = (await db.Tickets.Where(t => chosenIds.Contains(t.OrderId)).ToListAsync(ct)).ToLookup(t => t.OrderId);
+            var startsAt = await db.Screenings.AsNoTracking().Where(s => s.Id == screeningId).Select(s => s.StartsAt).SingleAsync(ct);
             foreach (var order in chosen)
             {
                 order.SoldById = sellerId;
@@ -233,12 +240,22 @@ public static class DemoSalesSeeder
                 order.Provider = PaymentProviders.Counter;
                 order.ProviderSessionId = null;
                 order.Language = OrderLanguages.Spanish;
+                // Paid at the box office just before the film, not at the hour the web order was placed.
+                var paidAt = CounterPaidAt(startsAt, now, (int)((uint)Seed(order.Id) >> 1));
+                order.PaidAt = paidAt;
+                order.CreatedAt = paidAt.AddMinutes(-(1 + (int)((uint)Seed(order.Id) >> 1) % 4));
+                foreach (var ticket in tickets[order.Id])
+                {
+                    ticket.CreatedAt = paidAt;
+                }
                 method = method == PaymentMethods.Cash ? PaymentMethods.Card : PaymentMethods.Cash;
             }
 
+            var createdById = chosen.ToDictionary(o => o.HoldId, o => o.CreatedAt);
             foreach (var reservation in reservations)
             {
                 reservation.UserId = sellerId;
+                reservation.CreatedAt = createdById[reservation.HoldId];
             }
 
             await db.SaveChangesAsync(ct);
@@ -684,6 +701,18 @@ public static class DemoSalesSeeder
         }
     }
 
+    /// <summary>
+    /// When a counter sale of a screening is paid: <see cref="CounterEarliest"/> to <see cref="CounterLatest"/> minutes
+    /// before it starts, picked by <paramref name="draw"/>, so the door never sees the ticket before it was bought
+    /// (arrivals begin 45 minutes before the start). A screening still ahead gets a sale made some time within the last
+    /// two hours instead: never in the future. <paramref name="draw"/> is not negative.
+    /// </summary>
+    private static DateTimeOffset CounterPaidAt(DateTimeOffset startsAt, DateTimeOffset now, int draw)
+    {
+        var paidAt = startsAt.AddMinutes(-(CounterEarliest + draw % (CounterLatest - CounterEarliest + 1)));
+        return paidAt <= now ? paidAt : now.AddMinutes(-(1 + draw % 120));
+    }
+
     /// <summary>A seed from every byte of the id (stable across runtimes, unlike <see cref="Guid.GetHashCode"/>).</summary>
     private static int Seed(Guid id)
     {
@@ -809,7 +838,9 @@ public static class DemoSalesSeeder
             CounterSale? counter = null)
         {
             var latest = new[] { now, screening.StartsAt.AddMinutes(-10) }.Min();
-            var paidAt = latest.AddMinutes(-Random.Next(0, 3 * 24 * 60));
+            var draw = Random.Next(0, 3 * 24 * 60);
+            // A counter sale happens at the box office just before the film, whatever the web orders' hours.
+            var paidAt = counter is null ? latest.AddMinutes(-draw) : CounterPaidAt(screening.StartsAt, now, draw);
             var createdAt = paidAt.AddMinutes(-Random.Next(1, 5));
             var orderId = Guid.CreateVersion7(createdAt);
             var holdId = Guid.CreateVersion7(createdAt);

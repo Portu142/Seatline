@@ -3,13 +3,16 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Emails;
+using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Data;
 
 /// <summary>
 /// Seeds the sixteen weeks of past demo sales (see <see cref="DemoSalesSeeder.SeedHistoryAsync"/>) once the host is
 /// up, so a first start on an empty database does not wait for it: the fortnight is seeded during startup, the
-/// history right after, in the background. Gated by the same <c>Seed:DemoCatalog</c> setting, uses its own scope,
+/// history right after, in the background, then the demo activity (<see cref="DemoActivitySeeder"/>). Gated by the
+/// same <c>Seed:DemoCatalog</c> setting, uses its own scope,
 /// stops with the host and, like the other demo seeding, logs a failure instead of crashing (a later start resumes,
 /// because every screening is filled at most once).
 /// </summary>
@@ -50,13 +53,19 @@ public sealed partial class DemoHistoryService(
         var created = await DemoCatalogSeeder.SeedHistoryAsync(db, clock, screening.Value, ct);
         var filled = await DemoSalesSeeder.SeedHistoryAsync(
             db, scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(), clock, screening.Value, ct);
-        LogSeeded(logger, created, filled);
+        var entries = await DemoActivitySeeder.SeedAsync(
+            db,
+            scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
+            scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
+            clock.GetUtcNow(),
+            ct);
+        LogSeeded(logger, created, filled, entries);
         return (created, filled);
     }
 
     [LoggerMessage(Level = LogLevel.Information,
-        Message = "Seeded demo history: {Created} past screenings created, {Filled} filled with sales")]
-    private static partial void LogSeeded(ILogger logger, int created, int filled);
+        Message = "Seeded demo history: {Created} past screenings created, {Filled} filled with sales, {Entries} activity entries")]
+    private static partial void LogSeeded(ILogger logger, int created, int filled, int entries);
 
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Demo history seeding failed and was skipped; the API runs without the remaining past sales")]

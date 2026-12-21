@@ -292,6 +292,32 @@ public sealed class DemoHistoryTests(SeatlineApiFactory factory) : IAsyncLifetim
     }
 
     [Fact]
+    public async Task Counter_sales_are_paid_shortly_before_their_screening_and_never_in_the_future()
+    {
+        await SeedFortnightAsync();
+        await SeedHistoryAsync();
+        var counter = await _db.Orders.AsNoTracking()
+            .Where(o => o.Provider == PaymentProviders.Counter)
+            .Join(_db.Screenings, o => o.ScreeningId, s => s.Id, (o, s) => new { Order = o, s.StartsAt })
+            .ToListAsync(Ct);
+        Assert.NotEmpty(counter);
+        Assert.Contains(counter, c => c.StartsAt < Now);
+        Assert.All(counter, c =>
+        {
+            var paidAt = c.Order.PaidAt!.Value;
+            Assert.True(paidAt <= Now, $"counter order {c.Order.Id} paid in the future");
+            if (c.StartsAt < Now)
+            {
+                Assert.InRange(paidAt, c.StartsAt.AddHours(-2), c.StartsAt.AddTicks(-1));
+            }
+            Assert.True(c.Order.CreatedAt <= paidAt);
+        });
+        var ids = counter.Select(c => c.Order.Id).ToList();
+        var paidById = counter.ToDictionary(c => c.Order.Id, c => c.Order.PaidAt!.Value);
+        var tickets = await _db.Tickets.AsNoTracking().Where(t => ids.Contains(t.OrderId)).ToListAsync(Ct);
+        Assert.All(tickets, t => Assert.Equal(paidById[t.OrderId], t.CreatedAt));
+    }
+    [Fact]
     public async Task A_second_history_run_converts_nothing()
     {
         await SeedFortnightAsync();
