@@ -81,10 +81,17 @@ public sealed record AdminScreeningDto(
     string Status,
     int HeldSeats,
     int SoldSeats,
-    int PaidOrders = 0);
+    int PaidOrders = 0,
+    int BuyersWithoutEmail = 0);
 
 public sealed record CreateScreeningRequest(
     Guid MovieId,
     Guid AuditoriumId,
+    DateTimeOffset StartsAt,
+    [Range(typeof(decimal), "0.50", "50.00")] decimal Price);
+
+/// <summary>The new details of a screening that has not started; the auditorium cannot change.</summary>
+public sealed record UpdateScreeningRequest(
+    Guid MovieId,
     DateTimeOffset StartsAt,
     [Range(typeof(decimal), "0.50", "50.00")] decimal Price);

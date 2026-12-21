@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Activity;
 using Seatline.Api.Auth;
@@ -21,6 +22,7 @@ public sealed class AdminScreeningsController(
     AppDbContext db,
     TimeProvider clock,
     IOptions<ScreeningOptions> options,
+    IOptions<CancellationOptions> cancellation,
     ISeatChangeNotifier notifier,
     IOccupancyNotifier occupancy,
     OrderLifecycle orders,
@@ -29,6 +31,7 @@ public sealed class AdminScreeningsController(
     ILogger<AdminScreeningsController> logger) : ControllerBase
 {
     private readonly ScreeningOptions _options = options.Value;
+    private readonly TimeSpan _window = cancellation.Value.Window;
     private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(options.Value.TimeZone);
 
     /// <summary>Screenings (including cancelled) starting on the given calendar day in the cinema time zone.</summary>
@@ -40,23 +43,49 @@ public sealed class AdminScreeningsController(
         var (from, to) = CinemaDays.Range(date ?? CinemaDays.Today(now, _zone), _zone);
         var spanish = RequestLanguage.IsSpanish(Request);
 
-        return await db.Screenings.AsNoTracking()
+        var rows = await db.Screenings.AsNoTracking()
             .Where(s => s.StartsAt >= from && s.StartsAt < to)
             .OrderBy(s => s.StartsAt)
-            .Select(s => new AdminScreeningDto(
+            .Select(s => new
+            {
                 s.Id,
                 s.MovieId,
-                spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
+                MovieTitle = spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
                 s.AuditoriumId,
                 s.StartsAt,
                 s.EndsAt,
                 s.Price,
-                s.Status.ToString(),
-                db.SeatReservations.Count(r =>
+                s.Status,
+                Held = db.SeatReservations.Count(r =>
                     r.ScreeningId == s.Id && r.Status == ReservationStatus.Held && r.ExpiresAt > now),
-                db.SeatReservations.Count(r => r.ScreeningId == s.Id && r.Status == ReservationStatus.Sold),
-                db.Orders.Count(o => o.ScreeningId == s.Id && o.Status == OrderStatus.Paid)))
+                Sold = db.SeatReservations.Count(r => r.ScreeningId == s.Id && r.Status == ReservationStatus.Sold),
+            })
             .ToListAsync(ct);
+
+        // Buyers come from the canonical query; counter buyers without an address are those the edit form must warn about.
+        var ids = rows.Select(r => r.Id).ToList();
+        var buyers = (await ScreeningBuyers.Of(db)
+                .Where(o => ids.Contains(o.ScreeningId))
+                .Select(o => new { o.ScreeningId, o.Provider, o.CustomerEmail })
+                .ToListAsync(ct))
+            .ToLookup(o => o.ScreeningId);
+
+        return rows
+            .Select(r => new AdminScreeningDto(
+                r.Id,
+                r.MovieId,
+                r.MovieTitle,
+                r.AuditoriumId,
+                r.StartsAt,
+                r.EndsAt,
+                r.Price,
+                r.Status.ToString(),
+                r.Held,
+                r.Sold,
+                buyers[r.Id].Count(),
+                buyers[r.Id].Count(o =>
+                    o.Provider == PaymentProviders.Counter && string.IsNullOrWhiteSpace(o.CustomerEmail))))
+            .ToList();
     }
 
     [HttpPost]
@@ -148,6 +177,173 @@ public sealed class AdminScreeningsController(
 
         return CreatedAtAction(
             nameof(ScreeningsController.Get), "Screenings", new { id = screening.Id }, ToDto(screening, movie.TitleIn(Spanish)));
+    }
+
+    /// <summary>
+    /// Edits a screening that has not started: its time and price, and its film while nothing is sold or held. With
+    /// buyers the time may only move when neither the current nor the new start is inside the cancellation window
+    /// (<see cref="CancelRules.IsTooLate"/>), so buyers keep their right to cancel online. Every rule is decided under
+    /// the locks, against the injected clock; a refusal is a 409 with a <c>reason</c> extension. An edit that changes
+    /// nothing is a 200 with no entry, so a double click writes once.
+    /// </summary>
+    [HttpPut("{id:guid}")]
+    [ProducesResponseType<ScreeningDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ScreeningDto>> Update(Guid id, UpdateScreeningRequest request, CancellationToken ct)
+    {
+        var movie = await db.Movies.AsNoTracking().FirstOrDefaultAsync(m => m.Id == request.MovieId, ct);
+        if (movie is null)
+        {
+            ModelState.AddModelError(nameof(UpdateScreeningRequest.MovieId), "Movie does not exist.");
+        }
+
+        var startsAt = request.StartsAt.ToUniversalTime();
+        if (startsAt <= clock.GetUtcNow())
+        {
+            ModelState.AddModelError(nameof(UpdateScreeningRequest.StartsAt), "StartsAt must be in the future.");
+        }
+
+        if (movie is null || !ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        // The auditorium never changes, so it can be read before the locks; everything else is read after them.
+        var hall = await db.Screenings.AsNoTracking()
+            .Where(s => s.Id == id)
+            .Join(db.Auditoriums, s => s.AuditoriumId, a => a.Id, (s, a) => new { a.Id, a.Name })
+            .FirstOrDefaultAsync(ct);
+        if (hall is null)
+        {
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.");
+        }
+
+        // Lock order: 1. the hall's schedule lock (advisory), 2. the screening row FOR UPDATE.
+        // No cycle with the other writers: holds, sales and releases take seat advisory locks (and their owner lock)
+        // and then the screening row FOR SHARE, and never the hall lock; create takes only the hall lock; cancel
+        // takes only the row. So nobody holds the row or a seat lock while waiting for the hall lock, and the only
+        // transactions that take both of ours (other edits) take them in this same order. Holding the row FOR UPDATE
+        // keeps new holds and the release of sold seats out until we commit, so "sales" is decided on a stable set.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.AuditoriumSchedule(hall.Id), ct);
+        await db.Database.ExecuteSqlAsync(
+            $"""SELECT 1 FROM "Screenings" WHERE "Id" = {id} FOR UPDATE""", ct);
+        var screening = await db.Screenings.Include(s => s.Movie).FirstOrDefaultAsync(s => s.Id == id, ct);
+        if (screening is null)
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.");
+        }
+
+        var now = clock.GetUtcNow();
+        if (screening.Status == ScreeningStatus.Cancelled)
+        {
+            return await RefuseAsync(
+                transaction, "screening_cancelled", "Screening is cancelled.", "A cancelled screening cannot be edited.");
+        }
+
+        if (now >= screening.StartsAt)
+        {
+            return await RefuseAsync(
+                transaction, "screening_started", "Screening has started.", "This screening has already started, so it cannot be edited.");
+        }
+
+        var movieChanged = screening.MovieId != movie.Id;
+        var timeChanged = screening.StartsAt != startsAt;
+        var priceChanged = screening.Price != request.Price;
+        if (!movieChanged && !timeChanged && !priceChanged)
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            return ToDto(screening, screening.Movie.TitleIn(Spanish));
+        }
+
+        // Any Sold or Held reservation, expired holds included (they hold their seats until the sweeper clears them).
+        if (movieChanged && await db.SeatReservations.AnyAsync(r => r.ScreeningId == id, ct))
+        {
+            return await RefuseAsync(
+                transaction, "has_sales", "Screening has sales.",
+                "It has sales or a purchase in progress, so its film cannot change.");
+        }
+
+        if (timeChanged
+            && (CancelRules.IsTooLate(screening.StartsAt, now, _window) || CancelRules.IsTooLate(startsAt, now, _window))
+            && await ScreeningBuyers.Of(db, id).AnyAsync(ct))
+        {
+            return await RefuseAsync(
+                transaction, "too_close", "Screening is too close to move.",
+                $"It has buyers, so it cannot move when it or its new time is less than {_window.TotalHours:0.##} hours away.");
+        }
+
+        var endsAt = startsAt.AddMinutes(movie.DurationMinutes + _options.CleaningMinutes);
+        if (timeChanged || movieChanged)
+        {
+            var clash = await db.Screenings.AsNoTracking()
+                .Where(s => s.AuditoriumId == hall.Id
+                    && s.Id != id
+                    && s.Status == ScreeningStatus.Scheduled
+                    && s.StartsAt < endsAt
+                    && s.EndsAt > startsAt)
+                .OrderBy(s => s.StartsAt)
+                .Select(s => new { s.StartsAt, s.EndsAt, s.Movie.Title })
+                .FirstOrDefaultAsync(ct);
+            if (clash is not null)
+            {
+                return await RefuseAsync(
+                    transaction, OverlapReason, OverlapTitle,
+                    $"{hall.Name} is busy from {Local(clash.StartsAt):HH:mm} to {Local(clash.EndsAt):HH:mm} with {clash.Title}.");
+            }
+        }
+
+        var changes = ActivityLog.Diff(
+            ("movie", screening.Movie.Title, movie.Title, false),
+            ("startsAt", screening.StartsAt, startsAt, false),
+            ("price", screening.Price, request.Price, false));
+        screening.MovieId = movie.Id;
+        screening.StartsAt = startsAt;
+        screening.EndsAt = endsAt;
+        screening.Price = request.Price;
+        ActivityLog.Add(
+            db,
+            await ActivityLog.ActorAsync(db, User, ct),
+            ActivityActions.ScreeningUpdated,
+            screening.Id,
+            movie.Title,
+            new { changes, notified = 0 },
+            now);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateException e) when (PostgresErrors.IsExclusionViolation(e))
+        {
+            // Backstop: another writer took the slot without the auditorium lock.
+            return Overlap($"{hall.Name} is already booked for that time.");
+        }
+        catch (Exception e) when (PostgresErrors.IsRetryableConflict(e))
+        {
+            return Overlap($"{hall.Name} is already booked for that time.");
+        }
+
+        return ToDto(screening, movie.TitleIn(Spanish));
+    }
+
+    /// <summary>Rolls the transaction back and answers 409 with the <c>reason</c> extension.</summary>
+    private async Task<ActionResult<ScreeningDto>> RefuseAsync(
+        IDbContextTransaction transaction, string reason, string title, string detail)
+    {
+        await transaction.RollbackAsync(CancellationToken.None);
+        return Conflict(reason, title, detail);
+    }
+
+    private ObjectResult Conflict(string reason, string title, string detail)
+    {
+        var problem = ProblemDetailsFactory.CreateProblemDetails(
+            HttpContext, StatusCodes.Status409Conflict, title, detail: detail);
+        problem.Extensions["reason"] = reason;
+        return new ObjectResult(problem) { StatusCode = StatusCodes.Status409Conflict };
     }
 
     /// <summary>
@@ -333,8 +529,10 @@ public sealed class AdminScreeningsController(
         }
     }
 
-    private ObjectResult Overlap(string detail) =>
-        Problem(statusCode: StatusCodes.Status409Conflict, title: "Screening overlaps another one.", detail: detail);
+    private const string OverlapReason = "overlap";
+    private const string OverlapTitle = "Screening overlaps another one.";
+
+    private ObjectResult Overlap(string detail) => Conflict(OverlapReason, OverlapTitle, detail);
 
     private bool Spanish => RequestLanguage.IsSpanish(Request);
 

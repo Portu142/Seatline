@@ -7,6 +7,7 @@ public static class ActivityActions
     public const string MovieUpdated = "movie.updated";
     public const string MovieDeleted = "movie.deleted";
     public const string ScreeningCreated = "screening.created";
+    public const string ScreeningUpdated = "screening.updated";
     public const string ScreeningCancelled = "screening.cancelled";
     public const string TariffCreated = "tariff.created";
     public const string TariffUpdated = "tariff.updated";
@@ -24,7 +25,7 @@ public static class ActivityActions
     private static readonly string[] All =
     [
         MovieCreated, MovieUpdated, MovieDeleted,
-        ScreeningCreated, ScreeningCancelled,
+        ScreeningCreated, ScreeningUpdated, ScreeningCancelled,
         TariffCreated, TariffUpdated, TariffActivated, TariffDeactivated,
         CouponCreated, CouponUpdated, CouponActivated, CouponDeactivated,
         OrderCancelled, CounterSold, OrderAutoCancelled,

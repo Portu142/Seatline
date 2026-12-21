@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Seatline.Api.Auth;
+using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Tests.Infrastructure;
 
@@ -69,6 +70,20 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
     }
 
     [Theory]
+    [InlineData("admin@seatline.dev", HttpStatusCode.BadRequest)]
+    [InlineData("customer@seatline.dev", HttpStatusCode.Forbidden)]
+    [InlineData("validator@seatline.dev", HttpStatusCode.Forbidden)]
+    public async Task Screening_edit_is_only_for_admins(string email, HttpStatusCode expected)
+    {
+        using var client = await factory.CreateClientAsAsync(email);
+
+        var response = await client.PutAsJsonAsync(
+            $"{AdminArea}/{Guid.NewGuid()}", new UpdateScreeningRequest(Guid.NewGuid(), factory.NextSlot(), 8.50m), Ct);
+
+        Assert.Equal(expected, response.StatusCode); // an admin gets past authorization: no such film
+    }
+
+    [Theory]
     [InlineData("admin@seatline.dev", HttpStatusCode.OK)]
     [InlineData("customer@seatline.dev", HttpStatusCode.Forbidden)]
     [InlineData("validator@seatline.dev", HttpStatusCode.Forbidden)]
@@ -116,6 +131,11 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(AdminArea, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await PostDoorAsync(client)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await client.PutAsJsonAsync(
+                $"{AdminArea}/{Guid.NewGuid()}", new UpdateScreeningRequest(Guid.NewGuid(), factory.NextSlot(), 8.50m), Ct))
+            .StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin/orders?email=a@b.c", Ct)).StatusCode);
         Assert.Equal(
             HttpStatusCode.Unauthorized,
