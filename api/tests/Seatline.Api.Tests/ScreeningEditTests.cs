@@ -496,4 +496,57 @@ public sealed class ScreeningEditTests(SeatlineApiFactory factory)
         Assert.Equal(8.50m, change.GetProperty("before").GetDecimal());
         Assert.Equal(9.25m, change.GetProperty("after").GetDecimal());
     }
+
+    // -- fix round 1 --------------------------------------------------------------------------------------
+
+    /// <summary>The state a sale leaves between confirming its seats (Sold) and the order becoming Paid.</summary>
+    private async Task SeatSoldWithoutPaidOrderAsync(Guid screeningId, string label)
+    {
+        var adminId = await factory.WithDbAsync(db =>
+            db.Users.Where(u => u.Email == AdminEmail).Select(u => u.Id).SingleAsync(Ct));
+        await factory.WithDbAsync(async db =>
+        {
+            db.SeatReservations.Add(new SeatReservation
+            {
+                Id = Guid.NewGuid(),
+                ScreeningId = screeningId,
+                SeatId = S(label),
+                UserId = adminId,
+                HoldId = Guid.NewGuid(),
+                Status = ReservationStatus.Sold,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+    }
+
+    [Fact]
+    public async Task A_time_change_while_a_sale_is_completing_is_refused_but_a_price_change_is_not()
+    {
+        var s = await NewScreeningAsync(Hour);
+        await SeatSoldWithoutPaidOrderAsync(s.Screening.Id, "C1");
+
+        // Far from the window and with no buyer yet: still refused, whatever the distance.
+        await ConflictAsync(await PutAsync(s, startsAt: s.Slot + 2 * Hour), "sale_in_progress");
+
+        var row = await RowAsync(s.Screening.Id);
+        Assert.Equal(s.Screening.StartsAt, row.StartsAt);
+        Assert.Equal(s.Screening.EndsAt, row.EndsAt);
+        Assert.Empty(await EntriesAsync(s.Screening.Id));
+
+        Assert.Equal(9.75m, (await OkAsync(await PutAsync(s, price: 9.75m))).Price);
+    }
+
+    [Fact]
+    public async Task A_price_only_edit_keeps_ends_at_when_the_film_duration_changed()
+    {
+        var s = await NewScreeningAsync();
+        await factory.WithDbAsync(db => db.Movies.Where(m => m.Id == s.Movie.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.DurationMinutes, 150), Ct));
+
+        var dto = await OkAsync(await PutAsync(s, price: 9.00m));
+
+        Assert.Equal(s.Screening.EndsAt, dto.EndsAt);
+        Assert.Equal(s.Screening.EndsAt, (await RowAsync(s.Screening.Id)).EndsAt);
+    }
 }

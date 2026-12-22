@@ -225,7 +225,9 @@ public sealed class AdminScreeningsController(
         // and then the screening row FOR SHARE, and never the hall lock; create takes only the hall lock; cancel
         // takes only the row. So nobody holds the row or a seat lock while waiting for the hall lock, and the only
         // transactions that take both of ours (other edits) take them in this same order. Holding the row FOR UPDATE
-        // keeps new holds and the release of sold seats out until we commit, so "sales" is decided on a stable set.
+        // keeps new holds, new sales (ConfirmHoldAsync takes the row FOR SHARE) and releases of sold seats out until
+        // we commit, so the reservations are a stable set. The Paid decision is not: it commits later on another
+        // connection, which is why a Sold seat without a Paid order refuses a move (sale_in_progress).
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.AuditoriumSchedule(hall.Id), ct);
         await db.Database.ExecuteSqlAsync(
@@ -235,6 +237,15 @@ public sealed class AdminScreeningsController(
         {
             await transaction.RollbackAsync(CancellationToken.None);
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.");
+        }
+
+        // The film is read again under the locks: it may have been deleted or its duration edited since the first read.
+        movie = await db.Movies.AsNoTracking().FirstOrDefaultAsync(m => m.Id == request.MovieId, ct);
+        if (movie is null)
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            ModelState.AddModelError(nameof(UpdateScreeningRequest.MovieId), "Movie does not exist.");
+            return ValidationProblem(ModelState);
         }
 
         var now = clock.GetUtcNow();
@@ -267,6 +278,25 @@ public sealed class AdminScreeningsController(
                 "It has sales or a purchase in progress, so its film cannot change.");
         }
 
+        // A sale commits in two steps: its seats become Sold (on their own connection, under the row FOR SHARE), and
+        // only later does the order become Paid with its tickets. Between them the seats are sold but there is no
+        // buyer yet, so the buyer rule below cannot see the sale. Moving then would skip the window check and, with
+        // notices, miss the buyer. Refuse any time change in that state; the order rows are never locked here (the
+        // Paid path would deadlock with us).
+        if (timeChanged && await db.SeatReservations.AnyAsync(
+                r => r.ScreeningId == id
+                    && r.Status == ReservationStatus.Sold
+                    && !db.Tickets.Any(t => t.ScreeningId == id
+                        && t.SeatId == r.SeatId
+                        && t.Status != TicketStatus.Cancelled
+                        && db.Orders.Any(o => o.Id == t.OrderId && o.Status == OrderStatus.Paid)),
+                ct))
+        {
+            return await RefuseAsync(
+                transaction, "sale_in_progress", "A sale is in progress.",
+                "A sale is being completed for this screening. Try again in a moment.");
+        }
+
         if (timeChanged
             && (CancelRules.IsTooLate(screening.StartsAt, now, _window) || CancelRules.IsTooLate(startsAt, now, _window))
             && await ScreeningBuyers.Of(db, id).AnyAsync(ct))
@@ -276,7 +306,11 @@ public sealed class AdminScreeningsController(
                 $"It has buyers, so it cannot move when it or its new time is less than {_window.TotalHours:0.##} hours away.");
         }
 
-        var endsAt = startsAt.AddMinutes(movie.DurationMinutes + _options.CleaningMinutes);
+        // EndsAt only moves with the time or the film: a price-only edit must not pick up a duration or cleaning
+        // change made since the screening was scheduled (that could create an overlap nobody checked).
+        var endsAt = timeChanged || movieChanged
+            ? startsAt.AddMinutes(movie.DurationMinutes + _options.CleaningMinutes)
+            : screening.EndsAt;
         if (timeChanged || movieChanged)
         {
             var clash = await db.Screenings.AsNoTracking()
