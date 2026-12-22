@@ -90,12 +90,14 @@ test('admin moves a screening with a buyer, who is emailed the new time', async 
   await openScreeningsOn(page, from)
   await page.getByRole('button', { name: new RegExp(`^Edit ${title} at `) }).click()
   // Moving a screening with buyers asks first; accept it.
+  let confirmation = ''
   page.once('dialog', (dialog) => {
-    expect(dialog.message()).toContain('1 seat is sold to 1 buyer')
+    confirmation = dialog.message()
     void dialog.accept()
   })
   await saveEdit(page, to, '8.50')
   await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toHaveText('Saved. 1 buyer will be told.')
+  expect(confirmation).toContain('1 seat is sold to 1 buyer')
 
   // The sender delivers the notice to Mailpit.
   const subject = `Your screening of ${title} has a new time`
@@ -103,9 +105,10 @@ test('admin moves a screening with a buyer, who is emailed the new time', async 
     .poll(async () => (await mailpitMessages(request, accounts.customer, subject)).length, { timeout: 60_000 })
     .toBe(1)
 
-  // The Emails tab has nothing failed, and the log says one buyer was notified.
+  // The Emails tab lists no failed email for this film, and the log says one buyer was notified.
   await page.getByRole('link', { name: 'Emails' }).click()
-  await expect(page.getByText('No email has failed.')).toBeVisible()
+  await expect(page).toHaveURL(/\/admin\/emails$/)
+  await expect(page.getByText(title)).toHaveCount(0)
   await page.getByRole('link', { name: 'Activity' }).click()
   await expect(page.getByText(`changed the screening of ${title}`)).toContainText('notified 1 buyer')
 })

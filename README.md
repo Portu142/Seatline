@@ -540,12 +540,14 @@ email?".
 - **Reading it.** Newest first, 50 per page, filtered by day range (cinema days, up to 366), person and kind. The web
   turns each entry into a sentence in Spanish or English and shows the edited fields on request.
 - **Emails tab.** Lists every email that is `Failed` and every one still `Pending` after at least one attempt, with the
-  attempts, the last error, what happened to the purchase and the stored email when it was rendered. Its label shows
-  how many failed notices there are. Retry exists only for a `Failed` **cancellation notice** (a confirmation that
-  fails has already been settled by "no email, no charge": refunded, or kept when the screening had started or it
-  was a counter sale), is refused with 409 `email_disabled` while sending is off
-  (`Email__Enabled=false`) and, when two admins press it together, succeeds once (the other gets `email_not_failed`).
-  Each retry writes an `email.retried` entry.
+  attempts, the last error, what happened to the purchase and the stored email when it was rendered. There are three
+  kinds: confirmation, cancellation notice and **time change notice**. Its label counts the failed cancellation and
+  time change notices. A failed time change notice reads "The customer has not been told the new time." (`notToldTime`).
+  Retry exists only for a `Failed` **cancellation notice** or **time change notice**; a confirmation that fails has
+  already been settled by "no email, no charge" (refunded, or kept when the screening had started or it was a counter
+  sale), so retrying it is refused with 409 `not_a_cancellation`. Retry is also refused with 409 `email_disabled` while
+  sending is off (`Email__Enabled=false`) and, when two admins press it together, succeeds once (the other gets
+  `email_not_failed`). Each retry writes an `email.retried` entry.
 - **Demo content.** The seeded demo has two failed emails and a log built from the seeded sales, tariffs and coupons
   (see [Developing](#developing)), so both tabs have something to show from the first start.
 
@@ -561,9 +563,13 @@ whether anyone has bought a seat (a Paid order with at least one live ticket, on
 | Started or cancelled | no | no | no |
 
 - **The 2 h rule.** With buyers, a screening moves only if neither its current start nor the new one is closer than
-  the cancellation window (2 hours, `Cancellation:Window`; exactly 2 h before is allowed). Every buyer is then still inside their own
-  cancellation window, so a customer who does not like the new time can still cancel online for a full refund.
-  The form shows the refusal; the API answers 409 `too_close`.
+  the cancellation window (2 hours, `Cancellation:Window`; exactly 2 h before is allowed). Every buyer is then still
+  inside their own cancellation window, so a customer who does not like the new time can still cancel online for a
+  full refund. The form shows the refusal; the API answers 409 `too_close`.
+- **Sales in progress.** A time change is refused (409 `sale_in_progress`) while a sale for that screening is being
+  completed; try again in a moment.
+- **Cinema time.** The Screenings list and the edit form show cinema time (Europe/Madrid), whatever the admin's device
+  uses, and saving unchanged sends the same instant.
 - **Time change notice.** Moving a screening with buyers writes one `Rescheduled` email per buyer who has an address,
   in the same transaction as the move: online buyers at their account address, counter buyers at the email left at the
   counter (none when they left none: the confirmation dialog counts them so the box office can tell them in person).
