@@ -21,6 +21,10 @@ public static class ActivityActions
     public const string CounterSold = "counter.sold";
     public const string OrderAutoCancelled = "order.auto_cancelled";
     public const string EmailRetried = "email.retried";
+    public const string UserCreated = "user.created";
+    public const string UserRoleChanged = "user.role_changed";
+    public const string UserDeactivated = "user.deactivated";
+    public const string UserActivated = "user.activated";
 
     private static readonly string[] All =
     [
@@ -30,6 +34,7 @@ public static class ActivityActions
         CouponCreated, CouponUpdated, CouponActivated, CouponDeactivated,
         OrderCancelled, CounterSold, OrderAutoCancelled,
         EmailRetried,
+        UserCreated, UserRoleChanged, UserDeactivated, UserActivated,
     ];
 
     /// <summary>The codes a category filter stands for, or null for an unknown category.</summary>
@@ -41,6 +46,7 @@ public static class ActivityActions
         "coupons" => Starting("coupon."),
         "orders" => Starting("order.", "counter."),
         "emails" => Starting("email."),
+        "users" => Starting("user."),
         _ => null,
     };
 

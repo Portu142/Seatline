@@ -124,6 +124,21 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
         Assert.Equal(byId, (await client.PostAsync($"/api/admin/emails/{id}/retry", null, Ct)).StatusCode);
     }
 
+    [Theory]
+    [InlineData("admin@seatline.dev", HttpStatusCode.BadRequest, HttpStatusCode.NotFound)]
+    [InlineData("customer@seatline.dev", HttpStatusCode.Forbidden, HttpStatusCode.Forbidden)]
+    [InlineData("validator@seatline.dev", HttpStatusCode.Forbidden, HttpStatusCode.Forbidden)]
+    public async Task Staff_changes_are_only_for_admins(string email, HttpStatusCode create, HttpStatusCode byId)
+    {
+        using var client = await factory.CreateClientAsAsync(email);
+        var user = $"/api/admin/users/{Guid.NewGuid()}";
+
+        Assert.Equal(create, (await client.PostAsJsonAsync("/api/admin/users", new { }, Ct)).StatusCode);
+        Assert.Equal(byId, (await client.PutAsJsonAsync($"{user}/role", new { role = Roles.Admin }, Ct)).StatusCode);
+        Assert.Equal(byId, (await client.PostAsync($"{user}/deactivate", null, Ct)).StatusCode);
+        Assert.Equal(byId, (await client.PostAsync($"{user}/activate", null, Ct)).StatusCode);
+    }
+
     [Fact]
     public async Task Protected_areas_require_a_token()
     {
@@ -143,6 +158,15 @@ public sealed class RoleAccessTests(SeatlineApiFactory factory)
         Assert.Equal(
             HttpStatusCode.Unauthorized,
             (await client.PostAsync($"/api/admin/orders/{Guid.NewGuid()}/cancel", null, Ct)).StatusCode);
+
+        var user = $"/api/admin/users/{Guid.NewGuid()}";
+        Assert.Equal(
+            HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/api/admin/users", new { }, Ct)).StatusCode);
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await client.PutAsJsonAsync($"{user}/role", new { role = Roles.Admin }, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync($"{user}/deactivate", null, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync($"{user}/activate", null, Ct)).StatusCode);
     }
 
     [Fact]

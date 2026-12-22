@@ -23,6 +23,7 @@ using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Sales;
 using Seatline.Api.Tickets;
+using Seatline.Api.Users;
 
 // QuestPDF draws the ticket PDFs; the Community licence covers this portfolio project.
 QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
@@ -115,6 +116,7 @@ services.AddAuthorizationBuilder()
     .AddPolicy(AuthPolicies.Door, policy => policy.RequireRole(Roles.Validator, Roles.Admin));
 
 services.AddScoped<TokenService>();
+services.AddScoped<StaffAccounts>();
 services.AddScoped<SeatReservationService>();
 services.AddSignalR();
 services.AddSingleton<ISeatChangeNotifier, SignalRSeatChangeNotifier>();
