@@ -122,7 +122,7 @@ export function EmailsPage() {
       setNotice(null)
       setProblem(null)
     },
-    onSuccess: (_, email) => setNotice(t.emails.retryQueued(email.orderCode)),
+    onSuccess: (_, email) => setNotice(t.emails.retryQueued(email.orderCode, email.kind)),
     onError: (error) => {
       const refusal = retryRefusal(error)
       setProblem(

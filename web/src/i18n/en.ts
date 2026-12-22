@@ -432,7 +432,7 @@ export const en = {
       'screening.cancelled': (a) =>
         `${a.who} cancelled the ${a.date} ${a.time} screening of ${a.label}: ${a.orders} ${a.orders === 1 ? 'order' : 'orders'} to refund, ${a.amount}`,
       'screening.updated': (a) =>
-        `${a.who} changed the screening of ${a.label}${a.date ? ` on ${a.date}` : ''}${a.notified > 0 ? ` and notified ${a.notified} ${a.notified === 1 ? 'buyer' : 'buyers'}` : ''}`,
+        `${a.who} changed the screening of ${a.label}${a.date === '—' ? '' : ` on ${a.date} at ${a.time}`}${a.notified > 0 ? ` and notified ${a.notified} ${a.notified === 1 ? 'buyer' : 'buyers'}` : ''}`,
       'tariff.created': (a) => `${a.who} created the tariff ${a.label}`,
       'tariff.updated': (a) => `${a.who} edited the tariff ${a.label}`,
       'tariff.activated': (a) => `${a.who} activated the tariff ${a.label}`,
@@ -508,7 +508,8 @@ export const en = {
     view: 'View email',
     retry: 'Retry',
     retrying: 'Retrying…',
-    retryQueued: (code: string) => `The cancellation notice of order ${code} will be sent again.`,
+    retryQueued: (code: string, kind: string) =>
+      `The ${kind === 'rescheduled' ? 'time change' : 'cancellation'} notice of order ${code} will be sent again.`,
     disabled: 'This installation does not send email, so there is nothing to retry.',
     alreadyRetried: 'Someone already retried this notice.',
     viewerTitle: 'Stored email',

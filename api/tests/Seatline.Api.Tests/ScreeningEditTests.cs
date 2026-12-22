@@ -472,6 +472,7 @@ public sealed class ScreeningEditTests(SeatlineApiFactory factory)
         Assert.False(string.IsNullOrEmpty(entry.ActorName));
         var data = JsonDocument.Parse(entry.Data).RootElement;
         Assert.Equal(0, data.GetProperty("notified").GetInt32());
+        Assert.Equal(s.Screening.StartsAt, data.GetProperty("startsAt").GetDateTimeOffset());
         var changes = data.GetProperty("changes").EnumerateArray().ToDictionary(c => c.GetProperty("field").GetString()!);
         Assert.Equal(["movie", "startsAt"], changes.Keys.Order());
         Assert.Equal(s.Movie.Title, changes["movie"].GetProperty("before").GetString());
@@ -491,6 +492,7 @@ public sealed class ScreeningEditTests(SeatlineApiFactory factory)
         var entry = Assert.Single(await EntriesAsync(s.Screening.Id));
         var data = JsonDocument.Parse(entry.Data).RootElement;
         Assert.Equal(0, data.GetProperty("notified").GetInt32());
+        Assert.Equal(s.Screening.StartsAt, data.GetProperty("startsAt").GetDateTimeOffset());
         var change = Assert.Single(data.GetProperty("changes").EnumerateArray());
         Assert.Equal("price", change.GetProperty("field").GetString());
         Assert.Equal(8.50m, change.GetProperty("before").GetDecimal());

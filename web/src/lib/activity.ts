@@ -129,12 +129,6 @@ export function entryChanges(entry: ActivityEntry): ActivityChange[] {
   return Array.isArray(changes) ? (changes as ActivityChange[]) : []
 }
 
-/** A screening edit only knows the start it moved to; with no time change there is no date to name. */
-function editedStartDate(entry: ActivityEntry, zone: string): string {
-  const moved = entryChanges(entry).find((change) => change.field === 'startsAt')
-  return moved ? dateAndTime(moved.after, zone).date : ''
-}
-
 /**
  * The entry as one sentence in the interface language, times in `zone`. A code this build does not know gets a
  * neutral sentence (who, code, label) so a newer API never breaks the page.
@@ -154,7 +148,6 @@ export function describeEntry(
     who,
     label: entry.subjectLabel,
     ...dateAndTime(data.startsAt, zone),
-    ...(entry.action === SCREENING_UPDATED ? { date: editedStartDate(entry, zone) } : {}),
     notified: count(data, 'notified'),
     auditorium: text(data, 'auditorium'),
     orders: count(data, 'orders'),
@@ -203,7 +196,7 @@ export function describeChange(
   zone: string = CINEMA_ZONE,
   loc: string = locale,
 ): string {
-  if (action === SCREENING_UPDATED && change.field in t.activity.screeningFields) {
+  if (action === SCREENING_UPDATED && Object.hasOwn(t.activity.screeningFields, change.field)) {
     const name = t.activity.screeningFields[change.field]
     return `${name}: ${describeScreeningValue(change.field, change.before, t, zone, loc)} → ${describeScreeningValue(change.field, change.after, t, zone, loc)}`
   }

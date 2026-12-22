@@ -38,40 +38,42 @@ test('a cancelled screening names the local start, the orders to refund and the 
   ).toBe('Daniel Ruiz cancelled the 20/12 20:00 screening of Dune: 1 order to refund, €8.50')
 })
 
-test('an edited screening names the new date and the buyers told, singular and plural', () => {
-  const moved = (notified: number) =>
+test('an edited screening names the old start and the buyers told, singular and plural', () => {
+  const edited = (notified: number) =>
     entry('screening.updated', 'Dune', {
+      startsAt: '2026-12-20T19:00:00Z',
       changes: [{ field: 'startsAt', before: '2026-12-20T19:00:00Z', after: '2026-12-21T19:00:00Z' }],
       notified,
     })
-  expect(sentence(moved(0))).toBe('Daniel Ruiz changed the screening of Dune on 21/12')
-  expect(sentence(moved(1))).toBe('Daniel Ruiz changed the screening of Dune on 21/12 and notified 1 buyer')
-  expect(sentence(moved(34))).toBe('Daniel Ruiz changed the screening of Dune on 21/12 and notified 34 buyers')
-  expect(describeEntry(moved(0), es, ZONE, 'es-ES')).toBe('Daniel Ruiz cambió la sesión de Dune del 21/12')
-  expect(describeEntry(moved(1), es, ZONE, 'es-ES')).toBe(
-    'Daniel Ruiz cambió la sesión de Dune del 21/12 y avisó a 1 comprador',
+  expect(sentence(edited(0))).toBe('Daniel Ruiz changed the screening of Dune on 20/12 at 20:00')
+  expect(sentence(edited(1))).toBe('Daniel Ruiz changed the screening of Dune on 20/12 at 20:00 and notified 1 buyer')
+  expect(sentence(edited(34))).toBe(
+    'Daniel Ruiz changed the screening of Dune on 20/12 at 20:00 and notified 34 buyers',
   )
-  expect(describeEntry(moved(34), es, ZONE, 'es-ES')).toBe(
-    'Daniel Ruiz cambió la sesión de Dune del 21/12 y avisó a 34 compradores',
+  expect(describeEntry(edited(0), es, ZONE, 'es-ES')).toBe('Daniel Ruiz cambió la sesión de Dune del 20/12 a las 20:00')
+  expect(describeEntry(edited(1), es, ZONE, 'es-ES')).toBe(
+    'Daniel Ruiz cambió la sesión de Dune del 20/12 a las 20:00 y avisó a 1 comprador',
+  )
+  expect(describeEntry(edited(34), es, ZONE, 'es-ES')).toBe(
+    'Daniel Ruiz cambió la sesión de Dune del 20/12 a las 20:00 y avisó a 34 compradores',
   )
 })
 
-test('an edited screening with no time change leaves the date out', () => {
+test('a price-only edit still names the screening, in cinema time', () => {
+  // 23:30 UTC on 20 December is 00:30 on 21 December in Madrid.
   const priced = entry('screening.updated', 'Dune', {
+    startsAt: '2026-12-20T23:30:00Z',
     changes: [{ field: 'price', before: 8, after: 9.5 }],
     notified: 0,
   })
-  expect(sentence(priced)).toBe('Daniel Ruiz changed the screening of Dune')
-  expect(describeEntry(priced, es, ZONE, 'es-ES')).toBe('Daniel Ruiz cambió la sesión de Dune')
-  expect(sentence(entry('screening.updated', 'Dune'))).toBe('Daniel Ruiz changed the screening of Dune')
+  expect(sentence(priced)).toBe('Daniel Ruiz changed the screening of Dune on 21/12 at 00:30')
 })
 
-test('the new date of an edited screening is in cinema time', () => {
-  // 23:30 UTC on 20 December is 00:30 on 21 December in Madrid.
-  const e = entry('screening.updated', 'Dune', {
-    changes: [{ field: 'startsAt', before: '2026-12-19T19:00:00Z', after: '2026-12-20T23:30:00Z' }],
-  })
-  expect(sentence(e)).toBe('Daniel Ruiz changed the screening of Dune on 21/12')
+test('an older edit entry without the start reads without a date', () => {
+  const old = entry('screening.updated', 'Dune', { changes: [{ field: 'price', before: 8, after: 9.5 }], notified: 0 })
+  expect(sentence(old)).toBe('Daniel Ruiz changed the screening of Dune')
+  expect(describeEntry(old, es, ZONE, 'es-ES')).toBe('Daniel Ruiz cambió la sesión de Dune')
+  expect(sentence(entry('screening.updated', 'Dune'))).toBe('Daniel Ruiz changed the screening of Dune')
 })
 
 test('the rows of a screening edit show cinema time, euros and titles with their own labels', () => {

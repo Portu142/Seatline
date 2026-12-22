@@ -133,7 +133,16 @@ test('failed-confirmation outcomes claim no cause and no customer account', () =
 })
 test('Spanish calls a screening a sesión in the activity log', () => {
   const sentences = Object.values(es.activity.sentences) as ((a: never) => string)[]
-  const a = { who: 'X', label: 'L', date: '19/12', time: '20:00', auditorium: 'Sala 1', orders: 1, seats: 2, amount: '1 €' }
+  const a = {
+    who: 'X',
+    label: 'L',
+    date: '19/12',
+    time: '20:00',
+    auditorium: 'Sala 1',
+    orders: 1,
+    seats: 2,
+    amount: '1 €',
+  }
   expect(es.activity.sentences['screening.created'](a as never)).toContain('sesión')
   expect(es.activity.sentences['screening.cancelled'](a as never)).toContain('sesión')
   expect(sentences.map((f) => f(a as never)).join(' ')).not.toMatch(/\bpases?\b/i)

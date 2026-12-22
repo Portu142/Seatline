@@ -418,7 +418,7 @@ export const es: Messages = {
       'screening.cancelled': (a) =>
         `${a.who} canceló la sesión de ${a.label} del ${a.date} a las ${a.time}: ${a.orders} ${a.orders === 1 ? 'compra' : 'compras'} por reembolsar, ${a.amount}`,
       'screening.updated': (a) =>
-        `${a.who} cambió la sesión de ${a.label}${a.date ? ` del ${a.date}` : ''}${a.notified > 0 ? ` y avisó a ${a.notified} ${a.notified === 1 ? 'comprador' : 'compradores'}` : ''}`,
+        `${a.who} cambió la sesión de ${a.label}${a.date === '—' ? '' : ` del ${a.date} a las ${a.time}`}${a.notified > 0 ? ` y avisó a ${a.notified} ${a.notified === 1 ? 'comprador' : 'compradores'}` : ''}`,
       'tariff.created': (a) => `${a.who} creó la tarifa ${a.label}`,
       'tariff.updated': (a) => `${a.who} editó la tarifa ${a.label}`,
       'tariff.activated': (a) => `${a.who} activó la tarifa ${a.label}`,
@@ -498,7 +498,8 @@ export const es: Messages = {
     view: 'Ver correo',
     retry: 'Reintentar',
     retrying: 'Reintentando…',
-    retryQueued: (code: string) => `El aviso de cancelación de la compra ${code} se volverá a enviar.`,
+    retryQueued: (code: string, kind: string) =>
+      `El aviso de ${kind === 'rescheduled' ? 'cambio de hora' : 'cancelación'} de la compra ${code} se volverá a enviar.`,
     disabled: 'Esta instalación no envía correos, así que no hay nada que reintentar.',
     alreadyRetried: 'Alguien ya reintentó este aviso.',
     viewerTitle: 'Correo guardado',

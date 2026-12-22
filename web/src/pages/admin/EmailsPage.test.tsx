@@ -158,6 +158,12 @@ describe('EmailsPage', () => {
     expect(text).toContain('The customer has not been told the new time.')
     await click(inRow(rows()[0], t.emails.retry))
     expect(retry).toHaveBeenCalledWith('e9')
+    expect(kit.container.querySelector('[role="status"]')!.textContent).toBe(
+      'The time change notice of order A1B2C3D4 will be sent again.',
+    )
+    expect(t.emails.retryQueued('A1B2C3D4', 'cancellation')).toBe(
+      'The cancellation notice of order A1B2C3D4 will be sent again.',
+    )
   })
 
   test('a retrying time change notice has no Retry button', async () => {
@@ -182,7 +188,9 @@ describe('EmailsPage', () => {
     expect(kit.client.getQueryState(['admin', 'emails', 'count'])!.isInvalidated).toBe(true)
     await vi.waitFor(() => expect(rows()[0].textContent).toContain(t.emails.states.retrying))
     expect(() => inRow(rows()[0], t.emails.retry)).toThrow()
-    expect(kit.container.querySelector('[role="status"]')!.textContent).toContain(t.emails.retryQueued('A1B2C3D4'))
+    expect(kit.container.querySelector('[role="status"]')!.textContent).toContain(
+      t.emails.retryQueued('A1B2C3D4', 'cancellation'),
+    )
   })
 
   test('a 409 email_disabled says this installation does not send email', async () => {

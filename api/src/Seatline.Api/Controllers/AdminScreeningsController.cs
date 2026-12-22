@@ -356,7 +356,7 @@ public sealed class AdminScreeningsController(
                 ActivityActions.ScreeningUpdated,
                 screening.Id,
                 movie.Title,
-                new { changes, notified },
+                new { startsAt = previousStartsAt, changes, notified },
                 now);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
