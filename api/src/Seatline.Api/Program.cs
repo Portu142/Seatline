@@ -150,6 +150,7 @@ services.AddSingleton<IValidateOptions<DemoOptions>, DemoOptionsValidator>();
 services.AddOptions<DemoOptions>()
     .BindConfiguration(DemoOptions.SectionName)
     .ValidateOnStart();
+services.AddSingleton<DemoPrivacy>();
 services.AddSingleton<DemoPause>();
 services.AddSingleton<DemoReset>();
 services.AddHostedService<DemoResetService>();

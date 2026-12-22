@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Users;
@@ -32,6 +33,7 @@ public sealed class StaffAccounts(
     UserManager<AppUser> userManager,
     TokenService tokens,
     IConfiguration configuration,
+    DemoPrivacy privacy,
     TimeProvider clock)
 {
     /// <summary>Highest first. An account with several roles counts as the first of them listed here.</summary>
@@ -41,7 +43,7 @@ public sealed class StaffAccounts(
     public AdminUserDto ToDto(Guid actorId, AppUser user, IEnumerable<string> roles) => new(
         user.Id,
         user.DisplayName,
-        user.Email ?? string.Empty,
+        privacy.Show(user.Email) ?? string.Empty,
         RolesByRank.FirstOrDefault(roles.Contains) ?? Roles.Customer,
         user.DeactivatedAt is null,
         user.CreatedAt,
@@ -66,6 +68,12 @@ public sealed class StaffAccounts(
             actorId,
             async actor =>
             {
+                // A demo address is taken even while its account is missing.
+                if (privacy.Public && DemoPrivacy.IsDemoAccount(request.Email))
+                {
+                    return new StaffResult(Refusal: StaffRefusal.EmailTaken);
+                }
+
                 var user = new AppUser
                 {
                     UserName = request.Email,

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 
 namespace Seatline.Api.Controllers;
 
@@ -14,6 +15,7 @@ public sealed class AuthController(
     UserManager<AppUser> userManager,
     SignInManager<AppUser> signInManager,
     TokenService tokens,
+    DemoPrivacy privacy,
     TimeProvider clock) : ControllerBase
 {
     /// <summary>Creates a customer account and signs it in.</summary>
@@ -25,6 +27,12 @@ public sealed class AuthController(
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Register(RegisterRequest request, CancellationToken ct)
     {
+        // A demo address is taken even while its account is missing.
+        if (privacy.Public && DemoPrivacy.IsDemoAccount(request.Email))
+        {
+            return AlreadyRegistered();
+        }
+
         var user = new AppUser
         {
             UserName = request.Email,
@@ -38,10 +46,7 @@ public sealed class AuthController(
         {
             if (result.Errors.Any(e => e.Code is "DuplicateUserName" or "DuplicateEmail"))
             {
-                return Problem(
-                    statusCode: StatusCodes.Status409Conflict,
-                    title: "Email already registered",
-                    detail: "An account with this email already exists.");
+                return AlreadyRegistered();
             }
 
             foreach (var error in result.Errors)
@@ -58,7 +63,10 @@ public sealed class AuthController(
         return Created("/api/auth/me", response);
     }
 
-    /// <summary>Signs in with email and password. Five failed attempts lock the account for 5 minutes.</summary>
+    /// <summary>
+    /// Signs in with email and password. Five failed attempts lock the account for 5 minutes, except a demo account in a
+    /// public demo.
+    /// </summary>
     [HttpPost("login")]
     [AllowAnonymous]
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]
@@ -72,7 +80,9 @@ public sealed class AuthController(
             return InvalidCredentials();
         }
 
-        var check = await signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true);
+        // The demo passwords are public, so locking would let anyone keep the others out.
+        var lockable = !(privacy.Public && DemoPrivacy.IsDemoAccount(user.Email));
+        var check = await signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: lockable);
         if (check.IsLockedOut)
         {
             return Problem(
@@ -138,6 +148,11 @@ public sealed class AuthController(
         var roles = await userManager.GetRolesAsync(user);
         return Ok(new UserDto(user.Id, user.Email ?? string.Empty, user.DisplayName, [.. roles.Order()]));
     }
+
+    private ObjectResult AlreadyRegistered() => Problem(
+        statusCode: StatusCodes.Status409Conflict,
+        title: "Email already registered",
+        detail: "An account with this email already exists.");
 
     private ObjectResult InvalidCredentials() => Problem(
         statusCode: StatusCodes.Status401Unauthorized,
