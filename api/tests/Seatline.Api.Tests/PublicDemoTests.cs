@@ -303,6 +303,54 @@ public sealed class PublicDemoTests(SeatlineApiFactory factory) : IAsyncLifetime
         Assert.True(await CountAsync("Orders") > 0);
     }
 
+    private Task<List<string>> RolesAsync() => QueryAsync(
+        """
+        SELECT u."Email" || ' ' || r."Name" FROM "AspNetUsers" u
+        JOIN "AspNetUserRoles" ur ON ur."UserId" = u."Id" JOIN "AspNetRoles" r ON r."Id" = ur."RoleId"
+        WHERE u."Email" LIKE '%@seatline.dev' ORDER BY u."Email"
+        """,
+        r => r.GetString(0));
+
+    private static readonly string[] DemoRoles =
+        [.. DatabaseInitializer.DemoAccounts.Select(a => $"{a.Email} {a.Role}").Order(StringComparer.Ordinal)];
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_demo_account_is_never_left_without_its_role(bool publicDemo)
+    {
+        await MigrateAsync();
+        await ExecuteAsync(
+            """
+            CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql
+                AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+            CREATE TRIGGER test_refuse BEFORE INSERT ON "AspNetUserRoles" FOR EACH ROW EXECUTE FUNCTION test_refuse();
+            """);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(publicDemo ? PublicHost() : Host()));
+
+        Assert.Equal(0, await CountAsync("AspNetUsers"));
+        await ExecuteAsync("DROP FUNCTION test_refuse() CASCADE");
+        await StartAsync(publicDemo ? PublicHost() : Host());
+        Assert.Equal(DemoRoles, await RolesAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_a_public_demo_gives_a_demo_account_its_missing_role_back(bool publicDemo)
+    {
+        await StartAsync(publicDemo ? PublicHost() : Host());
+        await ExecuteAsync(
+            """
+            DELETE FROM "AspNetUserRoles" WHERE "UserId" = (SELECT "Id" FROM "AspNetUsers" WHERE "Email" = 'admin@seatline.dev')
+            """);
+
+        await StartAsync(publicDemo ? PublicHost() : Host());
+
+        Assert.Equal(publicDemo ? DemoRoles : DemoRoles.Where(r => !r.StartsWith("admin@")), await RolesAsync());
+    }
+
     /// <summary>
     /// What the startup backfill repairs, so a start that gets that far shows in the row counts. The demo customer also
     /// gets back the old name that the demo user seeding replaces.

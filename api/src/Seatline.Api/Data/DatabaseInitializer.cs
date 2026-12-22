@@ -127,6 +127,7 @@ public static partial class DatabaseInitializer
         {
             LastResetAt = sp.GetRequiredService<TimeProvider>().GetUtcNow(),
             SeedingPending = true,
+            HistoryPending = true,
         });
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
@@ -134,9 +135,11 @@ public static partial class DatabaseInitializer
 
     /// <summary>
     /// The demo accounts, the demo catalogue and its sales, each as far as the Seed settings ask for them. False when
-    /// the catalogue or the sales failed and were skipped.
+    /// the catalogue or the sales failed and were skipped. <paramref name="restoreMissing"/> is for a public demo whose
+    /// seeding is pending (see <see cref="DemoCatalogSeeder.SeedAsync"/>).
     /// </summary>
-    public static async Task<bool> SeedDemoAsync(IServiceProvider sp, CancellationToken ct)
+    public static async Task<bool> SeedDemoAsync(
+        IServiceProvider sp, CancellationToken ct, bool restoreMissing = false)
     {
         var config = sp.GetRequiredService<IConfiguration>();
         var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseInitializer));
@@ -144,7 +147,7 @@ public static partial class DatabaseInitializer
         var clock = sp.GetRequiredService<TimeProvider>();
         if (seed.DemoUsers)
         {
-            await SeedDemoUsersAsync(sp, logger, clock, seed);
+            await SeedDemoUsersAsync(sp, logger, clock, seed, ct);
         }
 
         var complete = true;
@@ -159,7 +162,8 @@ public static partial class DatabaseInitializer
                     db,
                     clock,
                     sp.GetRequiredService<IOptions<ScreeningOptions>>().Value,
-                    ct);
+                    ct,
+                    restoreMissing);
                 LogSeededCatalog(logger, result.MoviesCreated, result.ScreeningsCreated);
             }
             catch (DbUpdateException e)
@@ -194,7 +198,7 @@ public static partial class DatabaseInitializer
     }
 
     private static async Task SeedDemoUsersAsync(
-        IServiceProvider sp, ILogger logger, TimeProvider clock, SeedOptions seed)
+        IServiceProvider sp, ILogger logger, TimeProvider clock, SeedOptions seed, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(seed.DemoPassword))
         {
@@ -202,6 +206,8 @@ public static partial class DatabaseInitializer
         }
 
         var userManager = sp.GetRequiredService<UserManager<AppUser>>();
+        var db = sp.GetRequiredService<AppDbContext>();
+        var publicDemo = sp.GetRequiredService<IOptions<DemoOptions>>().Value.Public;
         foreach (var (email, displayName, role) in DemoAccounts)
         {
             if (await userManager.FindByEmailAsync(email) is { } existing)
@@ -211,6 +217,11 @@ public static partial class DatabaseInitializer
                 {
                     existing.DisplayName = displayName;
                     await userManager.UpdateAsync(existing);
+                }
+
+                if (publicDemo && !await userManager.IsInRoleAsync(existing, role))
+                {
+                    Check(await userManager.AddToRoleAsync(existing, role), email);
                 }
 
                 continue;
@@ -225,15 +236,21 @@ public static partial class DatabaseInitializer
                 CreatedAt = clock.GetUtcNow(),
             };
 
-            var result = await userManager.CreateAsync(user, seed.DemoPassword);
+            // Both or neither: an account that already exists is not looked at again outside a public demo.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            Check(await userManager.CreateAsync(user, seed.DemoPassword), email);
+            Check(await userManager.AddToRoleAsync(user, role), email);
+            await transaction.CommitAsync(ct);
+            LogSeededUser(logger, email, role);
+        }
+
+        static void Check(IdentityResult result, string email)
+        {
             if (!result.Succeeded)
             {
                 throw new InvalidOperationException(
                     $"Could not seed {email}: {string.Join("; ", result.Errors.Select(e => e.Description))}");
             }
-
-            await userManager.AddToRoleAsync(user, role);
-            LogSeededUser(logger, email, role);
         }
     }
 

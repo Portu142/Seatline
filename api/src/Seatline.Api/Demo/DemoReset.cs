@@ -59,13 +59,16 @@ public sealed partial class DemoReset(
     /// <summary>A reset on demand that has not erased yet, so the timer retries it. Read and written under the lock.</summary>
     private bool _owed;
 
+    public bool IsPublic => options.Value.Public;
+
     /// <summary>
     /// Resets the demo when its time has come (or a reset on demand failed before erasing), or else finishes a seeding
-    /// that did not. Returns whether it erased. Does nothing without the mark or with the mode off.
+    /// that did not. Returns whether it erased. When only the history is unfinished it asks for it again, without pausing
+    /// requests. Does nothing without the mark or with the mode off.
     /// </summary>
     public async Task<bool> RunIfDueAsync(CancellationToken ct)
     {
-        if (!options.Value.Public)
+        if (!IsPublic)
         {
             return false;
         }
@@ -83,6 +86,11 @@ public sealed partial class DemoReset(
                 var due = _owed || IsDue(mark);
                 if (!due && !mark.SeedingPending)
                 {
+                    if (mark.HistoryPending)
+                    {
+                        _historyWanted.Writer.TryWrite(true);
+                    }
+
                     return false;
                 }
 
@@ -170,11 +178,11 @@ public sealed partial class DemoReset(
 
     /// <summary>Waits for a reset whose history is still to be seeded. False when there will never be one.</summary>
     public async Task<bool> WaitUntilHistoryWantedAsync(CancellationToken ct) =>
-        options.Value.Public && await _historyWanted.Reader.ReadAsync(ct);
+        IsPublic && await _historyWanted.Reader.ReadAsync(ct);
 
     private void ThrowIfOff()
     {
-        if (!options.Value.Public)
+        if (!IsPublic)
         {
             throw new InvalidOperationException("Demo:Public is false, so nothing is erased.");
         }
@@ -233,24 +241,26 @@ public sealed partial class DemoReset(
         db.TicketTypes.AddRange(DefaultTicketTypes.All());
         mark.LastResetAt = clock.GetUtcNow();
         mark.SeedingPending = true;
+        mark.HistoryPending = true;
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         LogErased(logger);
         return true;
     }
 
-    /// <summary>Seeds what a first start seeds. Seeding stays pending unless all of it worked.</summary>
+    /// <summary>
+    /// Seeds what a first start seeds, or tops it up. Seeding is pending afterwards unless all of it worked, so the timer
+    /// completes it. Only while it was pending are missing seeded films and coupons added: at any other time a visitor
+    /// removed or renamed them.
+    /// </summary>
     private async Task<bool> SeedAsync(CancellationToken ct)
     {
+        var pending = await ReadMarkAsync(ct) is { SeedingPending: true };
         await using var scope = scopes.CreateAsyncScope();
-        if (!await DatabaseInitializer.SeedDemoAsync(scope.ServiceProvider, ct))
-        {
-            return false;
-        }
-
+        var complete = await DatabaseInitializer.SeedDemoAsync(scope.ServiceProvider, ct, restoreMissing: pending);
         await scope.ServiceProvider.GetRequiredService<AppDbContext>().DemoStates
-            .ExecuteUpdateAsync(state => state.SetProperty(x => x.SeedingPending, false), ct);
-        return true;
+            .ExecuteUpdateAsync(state => state.SetProperty(x => x.SeedingPending, !complete), ct);
+        return complete;
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Public demo erased; seeding it again")]

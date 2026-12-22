@@ -2067,6 +2067,9 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<int>("Id")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("HistoryPending")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset>("LastResetAt")
                         .HasColumnType("timestamp with time zone");
 

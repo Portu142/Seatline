@@ -14,7 +14,13 @@ public sealed class DemoState
 
     /// <summary>
     /// True from the moment the mark is written or the demo is erased until its accounts, films, screenings and sales
-    /// have all been seeded. The background history is not part of it.
+    /// have all been seeded, and from a later top-up at start that failed until it is completed.
     /// </summary>
     public bool SeedingPending { get; set; }
+
+    /// <summary>
+    /// True from the moment the mark is written or the demo is erased until the background history, its sales and the
+    /// activity log have all been seeded.
+    /// </summary>
+    public bool HistoryPending { get; set; }
 }

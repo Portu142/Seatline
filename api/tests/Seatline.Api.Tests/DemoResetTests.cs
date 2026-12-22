@@ -16,11 +16,13 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
+using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Controllers;
 using Seatline.Api.Data;
 using Seatline.Api.Demo;
+using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
@@ -164,7 +166,41 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         CREATE TRIGGER test_refuse BEFORE INSERT ON "{table}" FOR EACH ROW EXECUTE FUNCTION test_refuse();
         """);
 
-    private Task StopFailingAsync() => ExecuteAsync("DROP FUNCTION IF EXISTS test_refuse() CASCADE");
+    private Task StopFailingAsync() => ExecuteAsync(
+        "DROP FUNCTION IF EXISTS test_refuse() CASCADE; DROP FUNCTION IF EXISTS test_visitor() CASCADE");
+
+    /// <summary>Whether the background history is still owed.</summary>
+    private Task<bool> HistoryPendingAsync() => WithDbAsync(async db => (await db.Database.SqlQueryRaw<bool>(
+        """SELECT coalesce((to_jsonb(d) ->> 'HistoryPending')::boolean, false) AS "Value" FROM "DemoState" d""")
+        .ToListAsync(Ct))[0]);
+
+    /// <summary>A transaction of someone else that holds a table until the result is disposed.</summary>
+    private async Task<NpgsqlConnection> HoldTableAsync(string table, string mode)
+    {
+        var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(demo.ConnectionString)
+        {
+            Pooling = false,
+        }.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand($"BEGIN; LOCK TABLE \"{table}\" IN {mode} MODE", connection);
+        await command.ExecuteNonQueryAsync(Ct);
+        return connection;
+    }
+
+    /// <summary>How many sessions of this database wait for a lock that matches the condition.</summary>
+    private async Task<long> WaitingAsync(string condition)
+    {
+        await using var connection = new NpgsqlConnection(demo.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT count(*) FROM pg_locks
+            WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                AND {condition}
+            """,
+            connection);
+        return (long)(await command.ExecuteScalarAsync(Ct))!;
+    }
 
     private Task AddVisitorFilmAsync() => WithDbAsync(db =>
     {
@@ -373,6 +409,120 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
     }
 
     [Fact]
+    public async Task What_a_visitor_does_before_the_history_ends_is_logged_once_and_the_activity_is_still_seeded()
+    {
+        await Reset.RunNowAsync(Ct);
+        Assert.True(await HistoryPendingAsync());
+        using var admin = await SignInAsync("admin@seatline.dev");
+        using var customer = await SignInAsync("customer@seatline.dev");
+        await OkAsync(admin.PostAsJsonAsync(
+            "/api/admin/coupons", new CouponRequest("VISITOR1", "Percent", 20m, 5, null), Ct));
+        await OkAsync(admin.PostAsJsonAsync(
+            "/api/admin/ticket-types", new TicketTypeRequest("Students", "Estudiantes", 40, true, 3), Ct));
+        await OkAsync(admin.PostAsJsonAsync(
+            "/api/admin/movies", new MovieRequest(VisitorFilm, "Synopsis", 100, "12", null), Ct));
+        var screening = (await UpcomingScreeningsAsync())[1];
+        var held = await admin.PostAsJsonAsync(
+            $"/api/screenings/{screening}/holds", new CreateHoldRequest([(await FreeSeatsAsync(screening))[0]]), Ct);
+        var hold = (await held.Content.ReadFromJsonAsync<HoldDto>(Ct))!;
+        var sale = await admin.PostAsJsonAsync(
+            "/api/admin/counter-sales", new CounterSaleRequest(hold.HoldId, [], null, PaymentMethods.Cash, null, null), Ct);
+        var sold = (await sale.Content.ReadFromJsonAsync<CounterSaleDto>(Ct))!.OrderId;
+        var customerId = await WithDbAsync(db => db.Users
+            .Where(u => u.Email == "customer@seatline.dev").Select(u => u.Id).SingleAsync(Ct));
+        Task<Guid> SeededOrderAsync(bool ofCustomer) => WithDbAsync(db => db.Orders
+            .Where(o => o.Status == OrderStatus.Paid && o.Provider == PaymentProviders.Simulated
+                && (o.UserId == customerId) == ofCustomer
+                && !db.Refunds.Any(r => r.OrderId == o.Id)
+                && db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt > demo.Now.AddDays(1)))
+            .OrderBy(o => o.Id).Select(o => o.Id).FirstAsync(Ct));
+        var cancelled = await SeededOrderAsync(ofCustomer: false);
+        var byCustomer = await SeededOrderAsync(ofCustomer: true);
+        await OkAsync(admin.PostAsJsonAsync($"/api/admin/orders/{cancelled}/cancel", new CancelOrderRequest(null), Ct));
+        await OkAsync(customer.PostAsJsonAsync($"/api/orders/{byCustomer}/cancel", new CancelOrderRequest(null), Ct));
+
+        using var history = ActivatorUtilities.CreateInstance<DemoHistoryService>(demo.Host.Services);
+        await history.SeedAsync(Ct);
+
+        var entries = await WithDbAsync(db => db.ActivityEntries.AsNoTracking().ToListAsync(Ct));
+        Assert.All(entries.GroupBy(e => (e.Action, e.SubjectId)), g => Assert.Single(g));
+        Assert.Single(entries, e => e.Action == ActivityActions.CouponCreated && e.SubjectLabel == "VISITOR1");
+        Assert.Single(entries, e => e.Action == ActivityActions.TariffCreated && e.SubjectLabel == "Students");
+        Assert.Single(entries, e => e.Action == ActivityActions.MovieCreated && e.SubjectLabel == VisitorFilm);
+        Assert.Single(entries, e => e.Action == ActivityActions.CounterSold && e.SubjectId == sold);
+        Assert.Single(entries, e => e.Action == ActivityActions.OrderCancelled && e.SubjectId == cancelled);
+        Assert.Single(entries, e => e.Action == ActivityActions.CouponCreated && e.SubjectLabel == DemoCatalogSeeder.DemoCouponCode);
+        Assert.Equal(3, entries.Count(e => e.Action == ActivityActions.TariffCreated));
+        Assert.True(entries.Count(e => e.Action == ActivityActions.CounterSold) > 5);
+        Assert.Single(entries, e => e.Action == ActivityActions.OrderAutoCancelled);
+        var failed = await WithDbAsync(db => db.OutgoingEmails.AsNoTracking()
+            .Where(e => e.Status == OutgoingEmailStatus.Failed)
+            .Join(db.Orders, e => e.OrderId, o => o.Id, (e, o) => new { e.Kind, o.UserId })
+            .ToListAsync(Ct));
+        Assert.Equal(
+            [OutgoingEmailKind.Cancellation, OutgoingEmailKind.Confirmation], failed.Select(f => f.Kind).OrderBy(k => k.ToString()));
+        Assert.All(failed, f => Assert.NotEqual(customerId, f.UserId));
+        Assert.False(await HistoryPendingAsync());
+
+        await history.SeedAsync(Ct); // as on a restart: nothing is owed, so nothing more is logged
+        Assert.Equal(entries.Count, await WithDbAsync(db => db.ActivityEntries.CountAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task A_history_that_failed_is_retried_without_pausing_requests()
+    {
+        await Reset.RunNowAsync(Ct);
+        await FailInsertsAsync("Screenings");
+        var logs = new LogCapture();
+        using var history = ActivatorUtilities.CreateInstance<DemoHistoryService>(
+            demo.Host.Services, new Logger<DemoHistoryService>(new LoggerFactory([logs])));
+        await history.StartAsync(Ct);
+        // The start and the reset each ask for the history once; let both fail before anything is repaired.
+        await UntilAsync(() => Task.FromResult(logs.Entries.Count >= 2), "the history has failed");
+        Assert.True(await HistoryPendingAsync());
+        await StopFailingAsync();
+
+        Assert.False(await Reset.RunIfDueAsync(Ct));
+
+        await UntilAsync(
+            async () =>
+            {
+                Assert.False(Pause.IsOn);
+                return !await HistoryPendingAsync();
+            },
+            "the history has been retried");
+        Assert.True(await WithDbAsync(db => db.ActivityEntries.AnyAsync(Ct)));
+        Assert.True(await WithDbAsync(db => db.Orders.AnyAsync(
+            o => db.Screenings.Any(s => s.Id == o.ScreeningId && s.StartsAt < demo.Now.AddDays(-100)), Ct)));
+        await history.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_reset_waits_for_the_history_seeding_before_it_pauses_anything()
+    {
+        using var history = ActivatorUtilities.CreateInstance<DemoHistoryService>(demo.Host.Services);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        Task seeding, reset;
+        await using (await HoldTableAsync("Movies", "ACCESS EXCLUSIVE"))
+        {
+            seeding = history.SeedAsync(stop.Token); // stuck reading the films, so it is certainly running
+            await UntilAsync(
+                async () => await WaitingAsync("""relation = '"Movies"'::regclass""") == 1, "the history seeding is stuck");
+
+            reset = Reset.RunNowAsync(Ct);
+            await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+
+            Assert.False(Pause.IsOn);
+            Assert.False(reset.IsCompleted);
+            await stop.CancelAsync();
+        }
+
+        await Assert.ThrowsAnyAsync<Exception>(() => seeding);
+        await reset.WaitAsync(Patience, Ct);
+        await AssertCleanDemoAsync();
+    }
+
+    [Fact]
     public async Task Old_sessions_end()
     {
         using var customer = await SignInAsync("customer@seatline.dev");
@@ -385,6 +535,53 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
     }
 
     // --- When ----------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_film_and_a_coupon_that_slip_in_after_the_erase_do_not_replace_the_seeded_ones()
+    {
+        // Written in the erase itself, which is what a request that was waiting for its locks amounts to.
+        await ExecuteAsync(
+            $"""
+            CREATE FUNCTION test_visitor() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+                INSERT INTO "Movies" ("Id", "Title", "Synopsis", "DurationMinutes", "AgeRating", "CreatedAt")
+                    VALUES (gen_random_uuid(), 'A visitor''s film', 'Synopsis', 100, '12', now());
+                INSERT INTO "Coupons" ("Id", "Code", "Kind", "Value", "MaxUses", "Active", "CreatedAt")
+                    VALUES (gen_random_uuid(), 'VISITOR1', 'Percent', 5, 1, true, now());
+                RETURN NULL;
+            END $$;
+            CREATE TRIGGER test_visitor AFTER TRUNCATE ON "Movies" FOR EACH STATEMENT EXECUTE FUNCTION test_visitor();
+            """);
+
+        await Reset.RunNowAsync(Ct);
+
+        Assert.Equal(
+            OriginalTitles.Append(VisitorFilm).Order(StringComparer.Ordinal),
+            (await TitlesAsync()).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            [DemoCatalogSeeder.DemoCouponCode, "VISITOR1"],
+            await WithDbAsync(db => db.Coupons.OrderBy(c => c.Code).Select(c => c.Code).ToListAsync(Ct)));
+        Assert.Equal(
+            OriginalTitles,
+            (await WithDbAsync(db => db.Screenings.Select(s => s.Movie.Title).Distinct().ToListAsync(Ct)))
+                .Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_film_and_a_coupon_a_visitor_renamed_do_not_come_back_at_a_restart()
+    {
+        await ExecuteAsync(
+            $"""
+            UPDATE "Movies" SET "Title" = 'Renamed' WHERE "Title" = '{OriginalTitles[0]}';
+            UPDATE "Coupons" SET "Code" = 'RENAMED';
+            """);
+
+        await using var host = demo.NewHost();
+        using var client = host.CreateClient();
+
+        Assert.DoesNotContain(OriginalTitles[0], await TitlesAsync());
+        Assert.Equal(6, (await TitlesAsync()).Count);
+        Assert.Equal(["RENAMED"], await WithDbAsync(db => db.Coupons.Select(c => c.Code).ToListAsync(Ct)));
+    }
 
     [Fact]
     public async Task Nothing_happens_before_it_is_due()
@@ -501,6 +698,36 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         await ExecuteAsync("""UPDATE "DemoState" SET "SeedingPending" = true"""); // so the next test starts clean
     }
 
+    [Fact]
+    public async Task A_top_up_that_failed_at_an_ordinary_start_is_completed_by_the_next_run()
+    {
+        // The end of the week is missing, as after some days without a start.
+        var from = demo.Now.AddDays(DemoCatalogSeeder.DaysAhead - 3);
+        Task<int> ScreeningsAheadAsync() => WithDbAsync(db => db.Screenings.CountAsync(s => s.StartsAt > from, Ct));
+        await ExecuteAsync(
+            $"""
+            DELETE FROM "Orders" WHERE "ScreeningId" IN (SELECT "Id" FROM "Screenings" WHERE "StartsAt" > '{from:O}');
+            DELETE FROM "Screenings" WHERE "StartsAt" > '{from:O}';
+            """);
+        await FailInsertsAsync("Screenings");
+        var lastReset = (await MarkAsync())!.LastResetAt;
+        await using (var host = demo.NewHost())
+        {
+            using var client = host.CreateClient();
+        }
+
+        Assert.True((await MarkAsync())!.SeedingPending);
+        Assert.Equal(0, await ScreeningsAheadAsync());
+        await StopFailingAsync();
+
+        Assert.False(await Reset.RunIfDueAsync(Ct));
+
+        Assert.True(await ScreeningsAheadAsync() > 0);
+        var mark = (await MarkAsync())!;
+        Assert.False(mark.SeedingPending);
+        Assert.Equal(lastReset, mark.LastResetAt);
+    }
+
     [Theory]
     [InlineData("Screenings")]
     [InlineData("Orders")]
@@ -599,7 +826,20 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
     {
         await AddVisitorFilmAsync();
 
-        await Task.WhenAll(Reset.RunNowAsync(Ct), Reset.RunNowAsync(Ct)).WaitAsync(Patience, Ct);
+        Task first, second;
+        await using (await HoldTableAsync("Movies", "ROW EXCLUSIVE"))
+        {
+            first = Reset.RunNowAsync(Ct);
+            second = Reset.RunNowAsync(Ct);
+            await UntilAsync(
+                async () => await WaitingAsync("""relation = '"Movies"'::regclass""") == 1, "one of them is erasing");
+            await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+
+            // The other has not even reached the database, where it would be waiting for the advisory lock.
+            Assert.Equal(0, await WaitingAsync("locktype = 'advisory'"));
+        }
+
+        await Task.WhenAll(first, second).WaitAsync(Patience, Ct);
 
         await AssertCleanDemoAsync();
         Assert.False(Pause.IsOn);
@@ -639,8 +879,21 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         }, Ct)).ToList();
         await UntilAsync(() => Task.FromResult(answers.Count >= Buyers), "people are buying");
 
-        Volatile.Write(ref resetting, true);
-        await Reset.RunNowAsync(Ct).WaitAsync(Patience, Ct);
+        // The erase takes the accounts last, so it stays half-way until a purchase has run into it: turned away by the
+        // pause, or waiting for a table the erase has already locked.
+        Task reset;
+        await using (await HoldTableAsync("AspNetUsers", "ROW EXCLUSIVE"))
+        {
+            Volatile.Write(ref resetting, true);
+            reset = Reset.RunNowAsync(Ct);
+            await UntilAsync(
+                async () => answers.Contains(HttpStatusCode.ServiceUnavailable)
+                    || await WaitingAsync("""relation = '"SeatReservations"'::regclass AND mode <> 'AccessExclusiveLock'""") > 0,
+                "a purchase has run into the reset");
+            Assert.False(reset.IsCompleted);
+        }
+
+        await reset.WaitAsync(Patience, Ct);
         await Task.WhenAll(buying).WaitAsync(Patience, Ct);
 
         Assert.Contains(HttpStatusCode.Created, answers);

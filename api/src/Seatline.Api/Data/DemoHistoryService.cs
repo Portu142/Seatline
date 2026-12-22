@@ -16,7 +16,7 @@ namespace Seatline.Api.Data;
 /// same <c>Seed:DemoCatalog</c> setting, uses its own scope,
 /// stops with the host and, like the other demo seeding, logs a failure instead of crashing (a later start resumes,
 /// because every screening is filled at most once). In a public demo it seeds again after every reset, and never while
-/// one is running (<see cref="DemoReset"/>).
+/// one is running (<see cref="DemoReset"/>), which also asks for it again while it has not finished.
 /// </summary>
 public sealed partial class DemoHistoryService(
     IServiceScopeFactory scopes,
@@ -63,15 +63,25 @@ public sealed partial class DemoHistoryService(
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var publicDemo = reset is { IsPublic: true };
+        var mark = publicDemo ? await db.DemoStates.AsNoTracking().SingleOrDefaultAsync(ct) : null;
+        if (mark is { SeedingPending: true })
+        {
+            return (0, 0); // there is no complete demo to build on yet; the run that completes it asks for the history
+        }
+
         var created = await DemoCatalogSeeder.SeedHistoryAsync(db, clock, screening.Value, ct);
         var filled = await DemoSalesSeeder.SeedHistoryAsync(
             db, scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(), clock, screening.Value, ct);
-        var entries = await DemoActivitySeeder.SeedAsync(
-            db,
-            scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
-            scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
-            clock.GetUtcNow(),
-            ct);
+        var entries = publicDemo && mark is not { HistoryPending: true }
+            ? 0
+            : await DemoActivitySeeder.SeedAsync(
+                db,
+                scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
+                scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
+                clock.GetUtcNow(),
+                ct,
+                publicDemo);
         LogSeeded(logger, created, filled, entries);
         return (created, filled);
     }
