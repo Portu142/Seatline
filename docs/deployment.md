@@ -60,8 +60,11 @@ routes) and caches the hashed files under `/assets/` for a year, like the nginx 
 To move to real staff:
 
 1. Create your own box office account: **Users → Add staff member** (role *Box office*).
-2. Set `Seed__DemoUsers=false` and restart the API. The demo accounts stay in the database, no longer locked.
+2. Set `Seed__DemoUsers=false` and restart the API. If you deploy with `render.yaml`, change it there too: the file
+   sets it to `"true"`. The demo accounts stay in the database, no longer locked.
 3. Sign in with your own account and deactivate the three demo accounts.
+4. In the **Users** tab, filter by *Box office* and then by *Door staff*, and deactivate every account you do not
+   recognise: visitors may have created or promoted accounts while demo users were on.
 
 ## Payments (Stripe test mode)
 
