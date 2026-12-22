@@ -1,5 +1,5 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
@@ -11,6 +11,7 @@ import {
   invalidateAccounts,
   userErrorMessage,
   userQueryKeys,
+  userSaveKey,
   usersApi,
   type AdminUser,
 } from '../../lib/users'
@@ -29,6 +30,8 @@ export function UsersPage() {
   const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<Editing>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const saving = useIsMutating({ mutationKey: userSaveKey }) > 0
 
   useEffect(() => {
     const value = typed.trim()
@@ -71,6 +74,8 @@ export function UsersPage() {
     setSearch('')
     setRole('')
     setPage(1)
+    // The button that was pressed is about to disappear.
+    searchRef.current?.focus()
   }
 
   const actionClass = 'rounded-md px-2 py-1 text-sm font-medium hover:text-ink'
@@ -112,6 +117,9 @@ export function UsersPage() {
 
   const statusText = (user: AdminUser) => (user.active ? t.users.active : t.users.inactive)
   const rows = users.data?.users ?? []
+  const total = users.data?.total
+  // The account as the list has it now; the one the dialog was opened with once the list no longer holds it.
+  const roleUser = editing?.kind === 'role' ? (rows.find((user) => user.id === editing.user.id) ?? editing.user) : null
 
   return (
     <section aria-labelledby="users-heading">
@@ -130,12 +138,13 @@ export function UsersPage() {
             {t.users.search}
           </label>
           <input
+            ref={searchRef}
             id="users-search"
             type="search"
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
             autoComplete="off"
-            className="field"
+            className="field h-11"
           />
         </div>
         <div className="w-full sm:w-56">
@@ -149,7 +158,7 @@ export function UsersPage() {
               setRole(event.target.value as Role | '')
               setPage(1)
             }}
-            className="field"
+            className="field h-11"
           >
             <option value="">{t.users.allRoles}</option>
             {ACCOUNT_ROLES.map((option) => (
@@ -175,19 +184,18 @@ export function UsersPage() {
       {users.isError && (
         <LoadError className="mt-6 text-alert" error={users.error} onRetry={() => void users.refetch()} />
       )}
-      {users.data && users.data.total === 0 && (
-        <div className="mt-6 text-ink-soft">
-          <p role="status">{t.users.noResults}</p>
-          {(search || role) && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="mt-2 text-sm font-medium underline underline-offset-4"
-            >
-              {t.users.clearFilters}
-            </button>
-          )}
-        </div>
+      {/* Always mounted, so a screen reader hears each new result; only the empty message is also shown. */}
+      <p data-testid="users-summary" role="status" className={total === 0 ? 'mt-6 text-ink-soft' : 'sr-only'}>
+        {total === undefined ? '' : total === 0 ? t.users.noResults : t.users.count(total)}
+      </p>
+      {total === 0 && (search || role) && (
+        <button
+          type="button"
+          onClick={clearFilters}
+          className="mt-2 text-sm font-medium text-ink-soft underline underline-offset-4"
+        >
+          {t.users.clearFilters}
+        </button>
       )}
       {rows.length > 0 && (
         <>
@@ -272,12 +280,11 @@ export function UsersPage() {
       <Dialog
         open={editing !== null}
         onClose={() => setEditing(null)}
+        locked={saving}
         title={editing?.kind === 'role' ? t.roleForm.title : t.users.add}
       >
         {editing?.kind === 'new' && <StaffForm onDone={() => setEditing(null)} />}
-        {editing?.kind === 'role' && (
-          <RoleForm key={editing.user.id} user={editing.user} onDone={() => setEditing(null)} />
-        )}
+        {roleUser && <RoleForm key={roleUser.id} user={roleUser} onDone={() => setEditing(null)} />}
       </Dialog>
     </section>
   )

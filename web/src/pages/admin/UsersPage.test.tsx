@@ -194,6 +194,101 @@ describe('the list', () => {
     expect(alertText()).toContain(t.errors.server)
     expect(button(kit.container, t.errors.retry)).toBeTruthy()
   })
+
+  test('one status region, there from the start, says how many accounts there are or that none match', async () => {
+    let answer!: (value: AdminUserPage) => void
+    const list = vi.spyOn(usersApi, 'list').mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    kit.render(<UsersPage />)
+    const region = kit.container.querySelector('[data-testid="users-summary"]')!
+    expect(region.getAttribute('role')).toBe('status')
+    expect(region.textContent).toBe('')
+
+    await act(async () => answer(page([ana, me])))
+    await settle()
+    expect(region.textContent).toBe('2 accounts')
+
+    list.mockImplementation(async (params) => (params.role === 'customer' ? page([]) : page([ana])))
+    setValue(field(kit.container, t.users.role), 'validator')
+    await settle()
+    expect(region.textContent).toBe('1 account')
+    setValue(field(kit.container, t.users.role), 'customer')
+    await settle()
+    expect(region.textContent).toBe(t.users.noResults)
+    expect(region.isConnected).toBe(true)
+  })
+
+  test('clearing the filters leaves the focus in the search field', async () => {
+    await renderPage((params) => (params.role ? page([]) : page([ana])))
+    setValue(field(kit.container, t.users.role), 'customer')
+    await settle()
+    const clear = button(kit.container, t.users.clearFilters)
+    clear.focus()
+    await click(clear)
+    expect(document.activeElement).toBe(field(kit.container, t.users.search))
+  })
+})
+
+describe('while a save is in flight', () => {
+  /** Escape on a native dialog fires `cancel`; preventing it keeps the dialog open. */
+  const escapeIsRefused = () => {
+    const event = new Event('cancel', { cancelable: true })
+    act(() => {
+      dialog()!.dispatchEvent(event)
+    })
+    return event.defaultPrevented
+  }
+  /**
+   * Chromium stops asking (`cancel`) after repeated presses, so the key itself must be held back. It is pressed on the
+   * body: that is where focus goes when the button that had it is disabled.
+   */
+  const escapeKeyIsHeld = () => {
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    act(() => {
+      document.body.dispatchEvent(event)
+    })
+    return event.defaultPrevented
+  }
+  const expectLocked = () => {
+    expect(button(dialog()!, t.admin.cancel).disabled).toBe(true)
+    expect(button(dialog()!, t.dialog.close).disabled).toBe(true)
+    expect(escapeIsRefused()).toBe(true)
+    expect(escapeKeyIsHeld()).toBe(true)
+  }
+
+  test('the role dialog cannot be dismissed, so a late refusal still has where to show', async () => {
+    let refuse!: (reason: unknown) => void
+    vi.spyOn(usersApi, 'changeRole').mockReturnValue(new Promise((_, reject) => (refuse = reject)))
+    await renderPage(page([ana]))
+    await click(button(kit.container, t.users.changeRoleLabel('Ana García')))
+    setValue(field(dialog()!, t.roleForm.role), 'customer')
+    await click(button(dialog()!, t.roleForm.save))
+    await settle()
+    expectLocked()
+
+    await act(async () => refuse(new ApiError(409, 'no', { reason: 'demo_account' })))
+    await settle()
+    expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe(t.users.refusals.demo_account)
+    expect(button(dialog()!, t.admin.cancel).disabled).toBe(false)
+    expect(escapeIsRefused()).toBe(false)
+    expect(escapeKeyIsHeld()).toBe(false)
+  })
+
+  test('the staff dialog cannot be dismissed', async () => {
+    let finish!: (value: AdminUser) => void
+    vi.spyOn(usersApi, 'create').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    await renderPage(page([ana]))
+    await click(button(kit.container, t.users.add))
+    setValue(field(dialog()!, t.staffForm.name), 'Eva Sanz')
+    setValue(field(dialog()!, t.staffForm.email), 'eva@cine.es')
+    setValue(field(dialog()!, t.staffForm.password), 'Secreta1')
+    await click(dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!)
+    await settle()
+    expectLocked()
+
+    await act(async () => finish(ana))
+    await settle()
+    expect(dialog()).toBeNull()
+  })
 })
 
 describe('adding staff', () => {
@@ -306,6 +401,34 @@ describe('changing a role', () => {
     await settle()
     expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe(t.users.refusals.demo_account)
     expect(list).toHaveBeenCalledTimes(1)
+  })
+  test('the open dialog follows the account as the list is read again', async () => {
+    vi.spyOn(usersApi, 'changeRole').mockRejectedValue(new ApiError(500, 'boom'))
+    const list = await openRole()
+    setValue(select(), 'customer')
+    // Someone else made Ana a customer meanwhile: the reread after the failure says so.
+    list.mockResolvedValue(page([{ ...ana, role: 'customer' }]))
+    await click(button(dialog()!, t.roleForm.save))
+    await settle()
+    expect(button(dialog()!, t.roleForm.save).disabled).toBe(true)
+    setValue(select(), 'validator')
+    expect(button(dialog()!, t.roleForm.save).disabled).toBe(false)
+  })
+
+  test('the open dialog stays when the account leaves the list', async () => {
+    vi.spyOn(usersApi, 'changeRole').mockRejectedValue(new ApiError(500, 'boom'))
+    const list = await openRole()
+    setValue(select(), 'customer')
+    list.mockResolvedValue(page([]))
+    await click(button(dialog()!, t.roleForm.save))
+    await settle()
+    expect(dialog()!.textContent).toContain(t.roleForm.signOutWarning('Ana García'))
+  })
+
+  test('the button that opens it is named after the words it shows', async () => {
+    await renderPage(page([ana]))
+    const open = button(kit.container, 'Change role of Ana García')
+    expect(open.textContent).toBe('Change role')
   })
 })
 

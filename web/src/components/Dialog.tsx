@@ -29,6 +29,17 @@ export function Dialog({ open, onClose, title, children, size = 'normal', locked
     }
   }, [open])
 
+  // `cancel` alone is not enough: Chromium ignores preventDefault on it after repeated Escape presses. Listening on
+  // the window because focus leaves the dialog when the button that had it is disabled.
+  useEffect(() => {
+    if (!open || !locked) return
+    const holdEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') event.preventDefault()
+    }
+    window.addEventListener('keydown', holdEscape, true)
+    return () => window.removeEventListener('keydown', holdEscape, true)
+  }, [open, locked])
+
   if (!open) return null
 
   return (

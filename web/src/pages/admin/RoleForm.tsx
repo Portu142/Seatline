@@ -2,7 +2,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type SyntheticEvent } from 'react'
 import { t } from '../../i18n'
 import type { Role } from '../../lib/api'
-import { ACCOUNT_ROLES, invalidateAccounts, userErrorMessage, usersApi, type AdminUser } from '../../lib/users'
+import {
+  ACCOUNT_ROLES,
+  invalidateAccounts,
+  userErrorMessage,
+  userSaveKey,
+  usersApi,
+  type AdminUser,
+} from '../../lib/users'
 
 interface RoleFormProps {
   user: AdminUser
@@ -11,11 +18,14 @@ interface RoleFormProps {
 
 export function RoleForm({ user, onDone }: RoleFormProps) {
   const queryClient = useQueryClient()
-  const [role, setRole] = useState<Role>(user.role)
+  const [chosen, setChosen] = useState<Role | null>(null)
+  // Until a role is picked the select follows the account, which a reread may have changed.
+  const role = chosen ?? user.role
   const [serverError, setServerError] = useState<string | null>(null)
   const uid = useId()
 
   const save = useMutation({
+    mutationKey: userSaveKey,
     mutationFn: () => usersApi.changeRole(user.id, role),
     onSuccess: async () => {
       await invalidateAccounts(queryClient)
@@ -43,7 +53,7 @@ export function RoleForm({ user, onDone }: RoleFormProps) {
         <select
           id={`${uid}-role`}
           value={role}
-          onChange={(event) => setRole(event.target.value as Role)}
+          onChange={(event) => setChosen(event.target.value as Role)}
           className="field"
           aria-describedby={`${uid}-warning`}
         >
@@ -65,7 +75,7 @@ export function RoleForm({ user, onDone }: RoleFormProps) {
       )}
 
       <div className="flex justify-end gap-3 pt-2">
-        <button type="button" onClick={onDone} className="btn-secondary">
+        <button type="button" onClick={onDone} disabled={save.isPending} className="btn-secondary">
           {t.admin.cancel}
         </button>
         <button type="submit" disabled={save.isPending || role === user.role} className="btn-primary">

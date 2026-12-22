@@ -8,6 +8,7 @@ import {
   STAFF_ROLES,
   staffSchema,
   userErrorMessage,
+  userSaveKey,
   usersApi,
   type StaffInput,
 } from '../../lib/users'
@@ -28,6 +29,7 @@ export function StaffForm({ onDone }: { onDone: () => void }) {
   })
 
   const create = useMutation({
+    mutationKey: userSaveKey,
     mutationFn: (input: StaffInput) => usersApi.create(input),
     // The variables hold the password: drop them from the cache as soon as the form is gone.
     gcTime: 0,
@@ -138,7 +140,7 @@ export function StaffForm({ onDone }: { onDone: () => void }) {
       )}
 
       <div className="flex justify-end gap-3 pt-2">
-        <button type="button" onClick={onDone} className="btn-secondary">
+        <button type="button" onClick={onDone} disabled={create.isPending} className="btn-secondary">
           {t.admin.cancel}
         </button>
         <button type="submit" disabled={create.isPending} className="btn-primary">

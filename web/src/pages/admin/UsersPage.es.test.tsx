@@ -76,3 +76,9 @@ test('in Spanish a taken email says where to find the account', async () => {
     'Ya hay una cuenta con ese email. Búscala en la lista y cámbiale el rol.',
   )
 })
+
+test('in Spanish the count and the role button read naturally', () => {
+  expect(kit.container.querySelector('[data-testid="users-summary"]')?.textContent).toBe('3 cuentas')
+  expect(button(kit.container, 'Cambiar rol de Ana García').textContent).toBe('Cambiar rol')
+  expect(t.users.count(1)).toBe('1 cuenta')
+})

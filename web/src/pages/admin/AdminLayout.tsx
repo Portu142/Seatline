@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { NavLink, Outlet } from 'react-router'
+import { useEffect, useRef } from 'react'
+import { NavLink, Outlet, useLocation } from 'react-router'
 import { t } from '../../i18n'
 import { adminEmailQueryKeys, adminEmailsApi } from '../../lib/adminEmails'
 
@@ -17,10 +18,22 @@ export function AdminLayout() {
     refetchOnWindowFocus: true,
   })
   const failed = notices.data?.failedNotices ?? 0
+  const nav = useRef<HTMLElement>(null)
+  const { pathname } = useLocation()
+  // The tabs can be wider than the page. Only the nav is scrolled: scrollIntoView would move the page too.
+  // `failed` widens the Emails tab, which pushes the ones after it.
+  useEffect(() => {
+    const active = nav.current?.querySelector('[aria-current="page"]')
+    if (!nav.current || !active) return
+    const frame = nav.current.getBoundingClientRect()
+    const tab = active.getBoundingClientRect()
+    if (tab.left < frame.left) nav.current.scrollLeft -= frame.left - tab.left
+    else if (tab.right > frame.right) nav.current.scrollLeft += tab.right - frame.right
+  }, [pathname, failed])
   return (
     <div className="py-8 sm:py-12">
       <h1 className="font-display text-5xl sm:text-6xl">{t.admin.title}</h1>
-      <nav aria-label={t.admin.sections} className="mt-4 flex gap-1 overflow-x-auto sm:mt-6">
+      <nav ref={nav} aria-label={t.admin.sections} className="mt-4 flex gap-1 overflow-x-auto sm:mt-6">
         <NavLink to="/admin/overview" className={tabClass}>
           {t.admin.overview}
         </NavLink>

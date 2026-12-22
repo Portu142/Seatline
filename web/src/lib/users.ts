@@ -57,6 +57,9 @@ export const userQueryKeys = {
   list: (params: UserListParams) => ['admin', 'users', params.search, params.role, params.page] as const,
 }
 
+/** Shared by the dialog forms, so the page can keep their dialog open while a save is in flight. */
+export const userSaveKey = ['admin', 'users', 'save'] as const
+
 const json = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
