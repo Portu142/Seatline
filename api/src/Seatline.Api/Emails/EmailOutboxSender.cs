@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using MimeKit;
 using Seatline.Api.Data;
+using Seatline.Api.Payments;
 using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Emails;
@@ -93,6 +94,11 @@ public sealed partial class EmailOutboxSender(
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
+        if (email.Kind == OutgoingEmailKind.Rescheduled && await WithdrawIfOrderClosedAsync(services, email))
+        {
+            return false;
+        }
+
         RenderedEmail? rendered = null;
         var stage = "Rendering";
         try
@@ -113,6 +119,28 @@ public sealed partial class EmailOutboxSender(
         }
 
         await RecordSentAsync(services, email, rendered);
+        return true;
+    }
+
+    /// <summary>
+    /// A time-change notice is only worth sending while the order is Paid: a cancel that committed after the move
+    /// wrote it closed the order (Paid never comes back), and its QR codes no longer work. Such a row is withdrawn
+    /// (only while this sender still holds its lease) and not sent. True when it was.
+    /// </summary>
+    private async Task<bool> WithdrawIfOrderClosedAsync(IServiceProvider services, OutgoingEmail email)
+    {
+        var db = services.GetRequiredService<AppDbContext>();
+        var status = await db.Orders.AsNoTracking()
+            .Where(o => o.Id == email.OrderId).Select(o => (OrderStatus?)o.Status).FirstOrDefaultAsync(CancellationToken.None);
+        if (status == OrderStatus.Paid)
+        {
+            return false;
+        }
+
+        await Leased(db, email).ExecuteUpdateAsync(
+            set => set.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn)
+                .SetProperty(e => e.LeaseUntil, (DateTimeOffset?)null),
+            CancellationToken.None);
         return true;
     }
 

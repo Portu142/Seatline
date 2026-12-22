@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Time.Testing;
 using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
 using Seatline.Api.Controllers;
@@ -431,6 +433,101 @@ public sealed class ScreeningRescheduleTests(SeatlineApiFactory factory)
         Assert.Equal(OutgoingEmailStatus.Withdrawn, Assert.Single(await NoticesAsync(purchase.OrderId)).Status);
     }
 
+    // -- races with the sender and with cancels -----------------------------------------------------------
+
+    [Fact]
+    public async Task A_notice_of_an_order_that_is_no_longer_paid_is_withdrawn_not_sent()
+    {
+        await using var host = NewHost();
+        var s = await NewScreeningAsync(Hour);
+        var purchase = await BuyOnlineAsync(host, s.Screening.Id, "en", "A1");
+        // The sender runs on a fake clock at its own instant in the past, so it only finds the row written for it.
+        var clock = new FakeTimeProvider(EmailSenderTests.NextEpoch(new DateTimeOffset(2020, 1, 1, 12, 0, 0, TimeSpan.Zero)));
+        var smtp = new EmailSenderTests.RecordingSmtpSender();
+        await using var sending = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Email:Enabled", "true");
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton<TimeProvider>(clock);
+                services.RemoveAll<IPaymentGateway>();
+                services.AddSingleton<IPaymentGateway>(new RecordingPaymentGateway());
+                services.RemoveAll<ISmtpSender>();
+                services.AddSingleton<ISmtpSender>(smtp);
+            });
+        });
+        var noticeId = Guid.CreateVersion7();
+        await factory.WithDbAsync(async db =>
+        {
+            db.OutgoingEmails.Add(new OutgoingEmail
+            {
+                Id = noticeId,
+                OrderId = purchase.OrderId,
+                Kind = OutgoingEmailKind.Rescheduled,
+                PreviousStartsAt = s.Screening.StartsAt,
+                To = "someone@test.seatline.dev",
+                Subject = "s",
+                HtmlBody = "<p>h</p>",
+                TextBody = "t",
+                Language = "en",
+                Status = OutgoingEmailStatus.Pending,
+                NextAttemptAt = clock.GetUtcNow(),
+                CreatedAt = clock.GetUtcNow(),
+            });
+            await db.SaveChangesAsync(Ct);
+            await db.Orders.Where(o => o.Id == purchase.OrderId)
+                .ExecuteUpdateAsync(o => o.SetProperty(x => x.Status, OrderStatus.Refunding), Ct);
+        });
+
+        var worker = sending.Services.GetServices<IHostedService>().OfType<EmailOutboxSender>().Single();
+        await worker.SendDueAsync(Ct);
+
+        Assert.Empty(smtp.Sent);
+        var row = await factory.WithDbAsync(db => db.OutgoingEmails.AsNoTracking().SingleAsync(e => e.Id == noticeId, Ct));
+        Assert.Equal(OutgoingEmailStatus.Withdrawn, row.Status);
+        Assert.Null(row.LeaseUntil);
+    }
+
+    [Fact]
+    public async Task A_notice_the_sender_is_sending_is_not_withdrawn_and_counts_as_heard_of()
+    {
+        await using var host = NewHost();
+        var s = await NewScreeningAsync(Hour);
+        var purchase = await BuyOnlineAsync(host, s.Screening.Id, "en", "A1");
+        await MoveAsync(host, s, s.Slot + 2 * Hour);
+        await factory.WithDbAsync(db => db.OutgoingEmails
+            .Where(e => e.OrderId == purchase.OrderId && e.Kind == OutgoingEmailKind.Rescheduled)
+            .ExecuteUpdateAsync(e => e.SetProperty(x => x.LeaseUntil, DateTimeOffset.UtcNow.AddHours(1)), Ct));
+
+        await MoveAsync(host, s, s.Slot + 3 * Hour);
+
+        var notices = await NoticesAsync(purchase.OrderId);
+        Assert.Equal(2, notices.Count);
+        Assert.Equal(OutgoingEmailStatus.Pending, notices[0].Status);
+        Assert.Equal(OutgoingEmailStatus.Pending, notices[1].Status);
+        Assert.Equal(s.Slot + 2 * Hour, notices[1].PreviousStartsAt);
+    }
+
+    [Fact]
+    public async Task A_confirmation_the_sender_is_sending_keeps_its_body()
+    {
+        await using var host = NewHost();
+        var s = await NewScreeningAsync(Hour);
+        var purchase = await BuyOnlineAsync(host, s.Screening.Id, "en", "A1");
+        await factory.WithDbAsync(db => db.OutgoingEmails
+            .Where(e => e.OrderId == purchase.OrderId && e.Kind == OutgoingEmailKind.Confirmation)
+            .ExecuteUpdateAsync(e => e.SetProperty(x => x.LeaseUntil, DateTimeOffset.UtcNow.AddHours(1)), Ct));
+        var before = await ConfirmationAsync(purchase.OrderId);
+
+        await MoveAsync(host, s, s.Slot + 2 * Hour);
+
+        var after = await ConfirmationAsync(purchase.OrderId);
+        Assert.Equal(before.TextBody, after.TextBody);
+        Assert.Equal(before.HtmlBody, after.HtmlBody);
+        Assert.Single(await NoticesAsync(purchase.OrderId));
+    }
+
     // -- time zones ---------------------------------------------------------------------------------------
 
     [Fact]
@@ -439,12 +536,12 @@ public sealed class ScreeningRescheduleTests(SeatlineApiFactory factory)
         await using var host = NewHost();
         using var admin = await factory.CreateClientAsAsync(AdminEmail);
         var movie = await CatalogApi.CreateMovieAsync(admin, 60);
-        // Saturday 29 March 2031, 22:00 UTC = 23:00 in Madrid (winter time); the last Sunday of March is the 30th.
-        var original = new DateTimeOffset(2031, 3, 29, 22, 0, 0, TimeSpan.Zero);
+        // Saturday 29 March 2042, 22:00 UTC = 23:00 in Madrid (winter time); the last Sunday of March is the 30th.
+        var original = new DateTimeOffset(2042, 3, 29, 22, 0, 0, TimeSpan.Zero);
         var screening = await CatalogApi.CreateScreeningAsync(admin, movie.Id, original);
         var s = new Setup(screening, movie, original);
         var purchase = await BuyOnlineAsync(host, screening.Id, "en", "A1");
-        var moved = new DateTimeOffset(2031, 3, 30, 12, 0, 0, TimeSpan.Zero); // 14:00 in Madrid (summer time)
+        var moved = new DateTimeOffset(2042, 3, 30, 12, 0, 0, TimeSpan.Zero); // 14:00 in Madrid (summer time)
 
         await MoveAsync(host, s, moved);
 
@@ -453,8 +550,8 @@ public sealed class ScreeningRescheduleTests(SeatlineApiFactory factory)
         Assert.Equal(screening.EndsAt - screening.StartsAt, row.EndsAt - row.StartsAt);
         var notice = Assert.Single(await NoticesAsync(purchase.OrderId));
         Assert.Equal(original, notice.PreviousStartsAt);
-        Assert.Contains("Saturday 29 March 2031 · 23:00", notice.TextBody);
-        Assert.Contains("Sunday 30 March 2031 · 14:00", notice.TextBody);
+        Assert.Contains("Saturday 29 March 2042 · 23:00", notice.TextBody);
+        Assert.Contains("Sunday 30 March 2042 · 14:00", notice.TextBody);
     }
 
     private static DateTimeOffset Local(DateTimeOffset instant) =>

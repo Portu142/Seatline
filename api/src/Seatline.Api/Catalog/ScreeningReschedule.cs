@@ -37,17 +37,26 @@ public sealed class ScreeningReschedule(
             }
 
             // The customer last heard of the earliest time an unsent notice still carried; each notice replaces it.
+            // A notice the sender holds a lease on is being sent right now: it is left alone and counts as heard of,
+            // so the new notice starts from this move's old time.
             var unsent = await db.OutgoingEmails.AsNoTracking()
                 .Where(e => e.OrderId == orderId).PendingNotices()
                 .OrderBy(e => e.CreatedAt).ThenBy(e => e.Id)
-                .Select(e => new { e.Id, e.PreviousStartsAt })
+                .Select(e => new { e.Id, e.PreviousStartsAt, e.LeaseUntil })
                 .ToListAsync(ct);
-            var previous = unsent.Select(e => e.PreviousStartsAt).FirstOrDefault(p => p is not null) ?? previousStartsAt;
-            if (unsent.Count > 0)
+            var free = unsent.Where(e => e.LeaseUntil is null || e.LeaseUntil <= now).ToList();
+            var previous = previousStartsAt;
+            if (free.Count > 0)
             {
-                var ids = unsent.Select(e => e.Id).ToList();
-                await db.OutgoingEmails.Where(e => ids.Contains(e.Id))
+                var ids = free.Select(e => e.Id).ToList();
+                var withdrawn = await db.OutgoingEmails
+                    .Where(e => ids.Contains(e.Id) && e.Status == OutgoingEmailStatus.Pending
+                        && (e.LeaseUntil == null || e.LeaseUntil <= now))
                     .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn), ct);
+                if (unsent.Count == free.Count && withdrawn == free.Count)
+                {
+                    previous = free.Select(e => e.PreviousStartsAt).FirstOrDefault(p => p is not null) ?? previousStartsAt;
+                }
             }
 
             db.OutgoingEmails.Add(composer.ComposeRescheduled(document, previous, sendingEnabled, now));
@@ -59,13 +68,14 @@ public sealed class ScreeningReschedule(
         return written;
     }
 
-    /// <summary>A confirmation not sent yet must carry the new time; a Failed or sent one is left as it is.</summary>
+    /// <summary>A confirmation not sent yet must carry the new time; a Failed or sent one, or one being sent right now (leased), is left as it is.</summary>
     private async Task RenderPendingConfirmationAsync(
         Guid orderId, TicketDocument document, bool sendingEnabled, DateTimeOffset now, CancellationToken ct)
     {
         var confirmation = await db.OutgoingEmails.FirstOrDefaultAsync(
             e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation
-                && e.Status == OutgoingEmailStatus.Pending, ct);
+                && e.Status == OutgoingEmailStatus.Pending
+                && (e.LeaseUntil == null || e.LeaseUntil <= now), ct);
         if (confirmation is null)
         {
             return;
