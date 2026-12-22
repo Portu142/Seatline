@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { currentAccessToken, refreshSession, tokens, type AuthResponse } from './api'
+import { apiFetch, currentAccessToken, refreshSession, tokens, type AuthResponse } from './api'
 
 function memoryStorage(): Storage {
   const items = new Map<string, string>()
@@ -62,5 +62,13 @@ describe('refreshSession', () => {
     expect(tokens.refreshToken).toBeNull()
     expect(sessionChanges).toEqual([null])
     expect(await currentAccessToken()).toBeNull()
+  })
+
+  test('a request answered 401 whose refresh is also rejected signs out (role changed or account turned off)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(null, { status: 401 })))
+
+    await expect(apiFetch('/api/admin/users')).rejects.toMatchObject({ status: 401 })
+    expect(tokens.refreshToken).toBeNull()
+    expect(sessionChanges).toEqual([null])
   })
 })

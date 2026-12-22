@@ -54,6 +54,9 @@ export function AdminLayout() {
         <NavLink to="/admin/coupons" className={tabClass}>
           {t.admin.coupons}
         </NavLink>
+        <NavLink to="/admin/users" className={tabClass}>
+          {t.admin.users}
+        </NavLink>
       </nav>
       <div className="mt-6 sm:mt-10">
         <Outlet />

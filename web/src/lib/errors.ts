@@ -10,6 +10,7 @@ const KNOWN_TITLES: Record<string, string> = {
   'Ticket not found.': t.errors.notFound,
   'Email not found.': t.errors.notFound,
   'Movie not found.': t.errors.notFound,
+  'Account not found.': t.errors.notFound,
   'Screening is not on sale.': t.errors.notOnSale,
   'Account locked': t.errors.locked,
   'Account deactivated': t.errors.deactivated,
