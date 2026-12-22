@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -27,6 +29,7 @@ public sealed class TokenService(
         var (refreshToken, refreshEntity) = NewRefreshToken(user.Id, now);
         db.RefreshTokens.Add(refreshEntity);
         await db.SaveChangesAsync(ct);
+        await RecordLastSeenAsync(user.Id, now, ct);
 
         return BuildResponse(user, roles, now, refreshToken, refreshEntity.ExpiresAt);
     }
@@ -55,7 +58,7 @@ public sealed class TokenService(
             return null;
         }
 
-        if (stored.ExpiresAt <= now || stored.User.LockoutEnd > now)
+        if (stored.ExpiresAt <= now || stored.User.LockoutEnd > now || stored.User.DeactivatedAt is not null)
         {
             return null;
         }
@@ -64,8 +67,20 @@ public sealed class TokenService(
         stored.RevokedAt = now;
         stored.ReplacedByTokenHash = newEntity.TokenHash;
         db.RefreshTokens.Add(newEntity);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The sessions were closed, and this token deleted, while it was being rotated.
+            return null;
+        }
 
+        await RecordLastSeenAsync(stored.UserId, now, ct);
+
+        // stored.User was loaded before the roles: a change in between yields a rejected token, never an old role
+        // with the new session version.
         var roles = await userManager.GetRolesAsync(stored.User);
         return BuildResponse(stored.User, roles, now, newToken, newEntity.ExpiresAt);
     }
@@ -81,6 +96,50 @@ public sealed class TokenService(
             await db.SaveChangesAsync(ct);
         }
     }
+
+    /// <summary>
+    /// Ends every session of the account at once: raises the session version, so issued access tokens stop working,
+    /// and deletes its refresh tokens. They are not marked revoked, because an old device presenting a revoked token
+    /// would count as theft and end the person's next session too. Joins the caller's transaction, if there is one.
+    /// </summary>
+    public async Task CloseSessionsAsync(Guid userId, CancellationToken ct)
+    {
+        await using var transaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(ct)
+            : null;
+
+        // A new concurrency stamp makes a write of an already loaded user fail instead of restoring the old version.
+        var stamp = Guid.NewGuid().ToString();
+        await db.Users
+            .Where(u => u.Id == userId)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(u => u.SessionVersion, u => u.SessionVersion + 1)
+                    .SetProperty(u => u.ConcurrencyStamp, stamp),
+                ct);
+        await db.RefreshTokens.Where(t => t.UserId == userId).ExecuteDeleteAsync(ct);
+
+        // ExecuteUpdate bypasses the change tracker: bring a tracked user up to date so the caller can still save it.
+        if (db.Users.Local.FindEntry(userId) is { } tracked)
+        {
+            var version = await db.Users.Where(u => u.Id == userId).Select(u => u.SessionVersion).SingleAsync(ct);
+            Refresh(tracked.Property(u => u.SessionVersion), version);
+            Refresh(tracked.Property(u => u.ConcurrencyStamp), stamp);
+        }
+
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(ct);
+        }
+
+        static void Refresh<T>(PropertyEntry<AppUser, T> property, T value)
+        {
+            property.OriginalValue = value;
+            property.CurrentValue = value;
+        }
+    }
+
+    private Task RecordLastSeenAsync(Guid userId, DateTimeOffset now, CancellationToken ct) =>
+        db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s.SetProperty(u => u.LastSeenAt, now), ct);
 
     private async Task RevokeAllAsync(Guid userId, DateTimeOffset now, CancellationToken ct) =>
         await db.RefreshTokens
@@ -98,6 +157,8 @@ public sealed class TokenService(
             new(JwtRegisteredClaimNames.Email, user.Email ?? string.Empty),
             new(JwtRegisteredClaimNames.Name, user.DisplayName),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new(AuthConstants.SessionVersionClaim,
+                user.SessionVersion.ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer32),
         };
         claims.AddRange(roles.Select(role => new Claim(AuthConstants.RoleClaim, role)));
 

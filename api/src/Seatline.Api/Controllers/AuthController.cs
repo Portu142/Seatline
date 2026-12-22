@@ -86,6 +86,15 @@ public sealed class AuthController(
             return InvalidCredentials();
         }
 
+        // Only after the password matched, so the state of an account is not revealed to anyone else.
+        if (user.DeactivatedAt is not null)
+        {
+            return Problem(
+                statusCode: StatusCodes.Status401Unauthorized,
+                title: "Account deactivated",
+                detail: "This account has been deactivated.");
+        }
+
         return Ok(await tokens.IssueAsync(user, ct));
     }
 

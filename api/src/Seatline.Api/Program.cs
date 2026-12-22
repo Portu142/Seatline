@@ -98,6 +98,15 @@ services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
 
                 return Task.CompletedTask;
             },
+            // A valid signature is not enough: the session may have been closed since the token was issued.
+            OnTokenValidated = async context =>
+            {
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                if (!await SessionValidator.IsCurrentAsync(db, context.Principal!, context.HttpContext.RequestAborted))
+                {
+                    context.Fail("The session is no longer valid.");
+                }
+            },
         };
     });
 

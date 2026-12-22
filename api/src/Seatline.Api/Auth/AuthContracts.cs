@@ -7,6 +7,9 @@ public static class AuthConstants
     /// <summary>Claim type used for roles inside our JWTs (short name instead of the long WS-* URI).</summary>
     public const string RoleClaim = "role";
 
+    /// <summary>Claim with the account's session version at the time the token was issued.</summary>
+    public const string SessionVersionClaim = "sv";
+
     public const string AuthRateLimitPolicy = "auth";
 }
 
