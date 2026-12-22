@@ -549,6 +549,40 @@ email?".
 - **Demo content.** The seeded demo has two failed emails and a log built from the seeded sales, tariffs and coupons
   (see [Developing](#developing)), so both tabs have something to show from the first start.
 
+## Editing screenings
+
+The **Screenings** tab has an **Edit** button on every screening that has not started. What can change depends on
+whether anyone has bought a seat (a Paid order with at least one live ticket, online or at the counter) or holds one:
+
+| Screening | Film | Time | Price |
+|---|---|---|---|
+| Not started, nothing sold or held | yes | yes (new start in the future) | yes |
+| Not started, with buyers | no (cancel it and create a new one) | yes, under the 2 h rule | yes |
+| Started or cancelled | no | no | no |
+
+- **The 2 h rule.** With buyers, a screening moves only if neither its current start nor the new one is closer than
+  the cancellation window (2 hours, `Cancellation:Window`; exactly 2 h before is allowed). Every buyer is then still inside their own
+  cancellation window, so a customer who does not like the new time can still cancel online for a full refund.
+  The form shows the refusal; the API answers 409 `too_close`.
+- **Time change notice.** Moving a screening with buyers writes one `Rescheduled` email per buyer who has an address,
+  in the same transaction as the move: online buyers at their account address, counter buyers at the email left at the
+  counter (none when they left none: the confirmation dialog counts them so the box office can tell them in person).
+  The email shows the old and new time in cinema time, the hall, the live tickets with their QR codes and, for online
+  buyers, the deadline for a full refund. The buyer keeps the normal right to cancel; nothing is cancelled or refunded
+  automatically, and a failed notice never undoes the move.
+- **Withdrawals.** A move withdraws the order's notices that are still pending, so a customer who has not yet been told
+  about move A hears only about the final time, and the "before" in that email is the time they last knew. A
+  whole-order cancel withdraws pending notices too; cancelling some of the seats does not. A pending confirmation is
+  re-rendered with the new time.
+- **Retry.** A notice that cannot be delivered shows up in the **Emails** tab as a "Time change notice" and can be
+  retried there, like a cancellation notice.
+- **Price.** A price change applies to new sales only; tickets already sold keep the price they were sold at.
+- **Activity.** Each real change writes a `screening.updated` entry with the fields that changed and how many buyers
+  were told. Saving without changing anything writes nothing and sends nothing, so a double click is harmless.
+- **Try it against the demo.** In the Screenings tab pick a screening with sales more than 2 hours away, change its
+  time, accept the confirmation ("Saved. N buyers will be told."), then open Mailpit at http://localhost:8025 for the
+  emails and the **Emails** and **Activity** tabs of the box office for the rest.
+
 ## Deploy your own
 
 There is no public demo: Seatline runs on your machine with the command above, and payments stay simulated unless you
@@ -598,7 +632,7 @@ docker-compose.e2e.yml  Override for the end-to-end run: own project and volume,
 - [ ] **10. Admin panel** (in progress)
   - [x] **10a. Overview** (done 18/12/2026): headline figures with previous-period deltas, three hand-written SVG charts and a CSV export of sales, over 16 weeks of seeded demo history
   - [x] **10b. Activity log and emails** (done 19/12/2026): an append-only log of what staff do, written in the same transaction as each change, an Activity tab with filters and an Emails tab that lists failed emails and retries failed cancellation notices, with demo content
-  - [ ] 10c: editing screenings
+  - [x] **10c. Editing screenings** (done 22/12/2026): admins edit the time and price of a screening, and the film while nothing is sold, with the 2 h rule and a time change email for every buyer
   - [ ] 10d: users and roles
 
 ### Next (phase 2 and later)
