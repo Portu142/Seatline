@@ -12,6 +12,7 @@ using Npgsql;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 using Seatline.Api.Payments;
 using Seatline.Api.Pricing;
 using Seatline.Api.Tests.Infrastructure;
@@ -205,6 +206,101 @@ public sealed class PublicDemoTests(SeatlineApiFactory factory) : IAsyncLifetime
         Assert.Contains("Demo:Public", refused.ToString());
         Assert.Equal(before, await SnapshotAsync());
         Assert.Empty(await MarksAsync());
+    }
+
+    /// <summary>A migrated database with no users, films or orders, as a start with every seed off leaves it.</summary>
+    private Task MigrateAsync() => StartAsync(Host(("Seed:DemoUsers", "false")));
+
+    private async Task ExecuteAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    private const string InsertFilm =
+        """
+        INSERT INTO "Movies" ("Id", "Title", "Synopsis", "DurationMinutes", "AgeRating", "CreatedAt")
+        VALUES (gen_random_uuid(), 'A real film', 'Synopsis', 100, '12', now())
+        """;
+
+    private const string InsertUser =
+        """
+        INSERT INTO "AspNetUsers" ("Id", "DisplayName", "CreatedAt", "Email", "EmailConfirmed", "PhoneNumberConfirmed",
+            "TwoFactorEnabled", "LockoutEnabled", "AccessFailedCount")
+        VALUES (gen_random_uuid(), 'Ana', now(), 'ana@example.com', true, false, false, true, 0)
+        """;
+
+    [Theory]
+    [InlineData(InsertFilm)]
+    [InlineData(InsertUser)]
+    public async Task A_database_holding_only_films_or_only_a_user_is_refused(string insert)
+    {
+        await MigrateAsync();
+        await ExecuteAsync(insert);
+        var before = await SnapshotAsync();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(PublicHost()));
+
+        Assert.Contains("Demo:Public", refused.ToString());
+        Assert.Equal(before, await SnapshotAsync());
+        Assert.Empty(await MarksAsync());
+    }
+
+    [Fact]
+    public async Task A_film_being_added_while_the_database_is_checked_is_seen()
+    {
+        await MigrateAsync();
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using (var insert = new NpgsqlCommand(InsertFilm, connection))
+        {
+            await insert.ExecuteNonQueryAsync(Ct);
+        }
+
+        var start = Task.Run(() => StartAsync(PublicHost()), Ct);
+        var waiting = 0L;
+        for (var i = 0; i < 400 && waiting == 0 && !start.IsCompleted; i++)
+        {
+            await Task.Delay(50, Ct);
+            waiting = (await QueryAsync(
+                "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = '\"Movies\"'::regclass",
+                r => r.GetInt64(0)))[0];
+        }
+
+        await transaction.CommitAsync(Ct);
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => start);
+        Assert.Contains("Demo:Public", refused.ToString());
+        Assert.Empty(await MarksAsync());
+        Assert.Equal(1, await CountAsync("Movies"));
+        Assert.Equal(0, await CountAsync("AspNetUsers"));
+    }
+
+    [Fact]
+    public async Task A_start_whose_catalogue_fails_serves_and_stays_pending_until_a_later_run_completes_it()
+    {
+        await MigrateAsync();
+        await ExecuteAsync(
+            """
+            CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql
+                AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+            CREATE TRIGGER test_refuse BEFORE INSERT ON "Movies" FOR EACH ROW EXECUTE FUNCTION test_refuse();
+            """);
+        await StartAsync(Host(("Seed:DemoCatalog", "true"))); // not a public demo: logged, and it goes on
+        await ExecuteAsync("""TRUNCATE "AspNetUsers" CASCADE""");
+
+        await using var host = PublicHost();
+        using var client = host.CreateClient();
+
+        Assert.True(Assert.Single(await MarksAsync()).SeedingPending);
+        await ExecuteAsync("DROP FUNCTION test_refuse() CASCADE");
+        Assert.False(await host.Services.GetRequiredService<DemoReset>().RunIfDueAsync(Ct));
+        Assert.Equal(new Mark(1, Now, false), Assert.Single(await MarksAsync()));
+        Assert.Equal(6, await CountAsync("Movies"));
+        Assert.True(await CountAsync("Orders") > 0);
     }
 
     /// <summary>

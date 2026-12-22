@@ -78,12 +78,13 @@ public static partial class DatabaseInitializer
             }
         }
 
-        await SeedDemoAsync(sp, ct);
-
         if (demo.Public)
         {
-            await sp.GetRequiredService<AppDbContext>().DemoStates
-                .ExecuteUpdateAsync(state => state.SetProperty(x => x.SeedingPending, false), ct);
+            await sp.GetRequiredService<DemoReset>().StartAsync(ct);
+        }
+        else
+        {
+            await SeedDemoAsync(sp, ct);
         }
     }
 
@@ -105,6 +106,15 @@ public static partial class DatabaseInitializer
             return;
         }
 
+        // Checked and marked under locks that stop writers, so nothing can be added between the two.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync(
+            """LOCK TABLE "AspNetUsers", "Movies", "Orders" IN SHARE ROW EXCLUSIVE MODE""", ct);
+        if (await db.DemoStates.AnyAsync(ct))
+        {
+            return; // another instance marked it while this one waited
+        }
+
         if (await db.Users.AnyAsync(ct) || await db.Movies.AnyAsync(ct) || await db.Orders.AnyAsync(ct))
         {
             throw new InvalidOperationException(
@@ -119,10 +129,14 @@ public static partial class DatabaseInitializer
             SeedingPending = true,
         });
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
     }
 
-    /// <summary>The demo accounts, the demo catalogue and its sales, each as far as the Seed settings ask for them.</summary>
-    public static async Task SeedDemoAsync(IServiceProvider sp, CancellationToken ct)
+    /// <summary>
+    /// The demo accounts, the demo catalogue and its sales, each as far as the Seed settings ask for them. False when
+    /// the catalogue or the sales failed and were skipped.
+    /// </summary>
+    public static async Task<bool> SeedDemoAsync(IServiceProvider sp, CancellationToken ct)
     {
         var config = sp.GetRequiredService<IConfiguration>();
         var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseInitializer));
@@ -133,6 +147,7 @@ public static partial class DatabaseInitializer
             await SeedDemoUsersAsync(sp, logger, clock, seed);
         }
 
+        var complete = true;
         if (seed.DemoCatalog)
         {
             // Demo data must never block startup: a constraint violation here (e.g. another instance seeding
@@ -151,6 +166,7 @@ public static partial class DatabaseInitializer
             {
                 db.ChangeTracker.Clear();
                 LogDemoCatalogSkipped(logger, e);
+                complete = false;
             }
 
             // Same rule for the seeded sales (each screening is its own transaction, so a failure keeps the others).
@@ -170,8 +186,11 @@ public static partial class DatabaseInitializer
             {
                 db.ChangeTracker.Clear();
                 LogDemoSalesSkipped(logger, e);
+                complete = false;
             }
         }
+
+        return complete;
     }
 
     private static async Task SeedDemoUsersAsync(
@@ -230,14 +249,14 @@ public static partial class DatabaseInitializer
     private static partial void LogSeededCatalog(ILogger logger, int movies, int screenings);
 
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "Demo catalog seeding failed and was skipped; the API starts without the new demo screenings")]
+        Message = "Demo catalog seeding failed and was skipped; the API runs without the new demo screenings")]
     private static partial void LogDemoCatalogSkipped(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo sales into {Screenings} screenings")]
     private static partial void LogSeededSales(ILogger logger, int screenings);
 
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "Demo sales seeding failed and was skipped; the API starts without the remaining demo sales")]
+        Message = "Demo sales seeding failed and was skipped; the API runs without the remaining demo sales")]
     private static partial void LogDemoSalesSkipped(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo user {Email} with role {Role}")]

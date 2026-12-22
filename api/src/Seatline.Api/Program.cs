@@ -150,6 +150,9 @@ services.AddSingleton<IValidateOptions<DemoOptions>, DemoOptionsValidator>();
 services.AddOptions<DemoOptions>()
     .BindConfiguration(DemoOptions.SectionName)
     .ValidateOnStart();
+services.AddSingleton<DemoPause>();
+services.AddSingleton<DemoReset>();
+services.AddHostedService<DemoResetService>();
 
 // --- Payments ---------------------------------------------------------------------------------
 services.AddPayments();
@@ -291,6 +294,7 @@ if (app.Configuration.GetValue("Swagger:Enabled", true))
 }
 
 app.UseCors();
+app.UseMiddleware<DemoPauseMiddleware>();
 app.UseAuthentication();
 app.UseRateLimiter(); // after authentication so the "holds" policy can partition by the sub claim
 app.UseAuthorization();

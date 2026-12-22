@@ -12,6 +12,9 @@ public sealed class DemoState
 
     public DateTimeOffset LastResetAt { get; set; }
 
-    /// <summary>True from the moment the demo data is due until seeding it has finished.</summary>
+    /// <summary>
+    /// True from the moment the mark is written or the demo is erased until its accounts, films, screenings and sales
+    /// have all been seeded. The background history is not part of it.
+    /// </summary>
     public bool SeedingPending { get; set; }
 }

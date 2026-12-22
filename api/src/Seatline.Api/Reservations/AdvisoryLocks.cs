@@ -42,6 +42,9 @@ public static class AdvisoryLocks
     /// <summary>One account change at a time, so the actor reread under it cannot be out of date.</summary>
     public static long StaffChanges() => Key("staff-changes", Guid.Empty, Guid.Empty);
 
+    /// <summary>One reset of the public demo at a time, across API instances.</summary>
+    public static long DemoReset() => Key("demo-reset", Guid.Empty, Guid.Empty);
+
     /// <summary>Waits for the lock; it is released when the current transaction ends.</summary>
     public static async Task AcquireAsync(AppDbContext db, long key, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({key})", ct);
