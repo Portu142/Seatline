@@ -105,10 +105,13 @@ test('admin moves a screening with a buyer, who is emailed the new time', async 
     .poll(async () => (await mailpitMessages(request, accounts.customer, subject)).length, { timeout: 60_000 })
     .toBe(1)
 
-  // The Emails tab lists no failed email for this film, and the log says one buyer was notified.
+  // The Emails tab lists failed or retrying emails only (it shows no film titles): once it has loaded, no time
+  // change notice is among them, so this delivery did not fail. The Mailpit poll above is the proof of delivery.
   await page.getByRole('link', { name: 'Emails' }).click()
   await expect(page).toHaveURL(/\/admin\/emails$/)
-  await expect(page.getByText(title)).toHaveCount(0)
+  const loaded = page.getByText('No email has failed.').or(page.getByRole('list', { name: 'Failed and retrying emails' }))
+  await expect(loaded).toBeVisible()
+  await expect(page.getByText('Time change notice')).toHaveCount(0)
   await page.getByRole('link', { name: 'Activity' }).click()
   await expect(page.getByText(`changed the screening of ${title}`)).toContainText('notified 1 buyer')
 })

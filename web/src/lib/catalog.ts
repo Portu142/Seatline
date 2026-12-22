@@ -76,6 +76,19 @@ export interface CancelledScreening extends Screening {
   counterRefunds: CounterRefunds
 }
 
+/** A screening as an edit answers it: `notified` is how many time change notices the edit wrote. */
+export interface UpdatedScreening extends Screening {
+  notified?: number
+}
+
+/** What an edit sends: the auditorium never changes, so it is not part of it. */
+export interface UpdateScreeningInput {
+  movieId: string
+  /** ISO UTC instant. */
+  startsAt: string
+  price: number
+}
+
 export interface CreateScreeningInput {
   movieId: string
   auditoriumId: string
@@ -161,7 +174,7 @@ export const catalogApi = {
   adminScreenings: (date: string) =>
     apiFetch<AdminScreening[]>(`/api/admin/screenings?date=${encodeURIComponent(date)}`),
   createScreening: (input: CreateScreeningInput) => apiFetch<Screening>('/api/admin/screenings', json('POST', input)),
-  updateScreening: (id: string, input: CreateScreeningInput) =>
-    apiFetch<Screening>(`/api/admin/screenings/${id}`, json('PUT', input)),
+  updateScreening: (id: string, input: UpdateScreeningInput) =>
+    apiFetch<UpdatedScreening>(`/api/admin/screenings/${id}`, json('PUT', input)),
   cancelScreening: (id: string) => apiFetch<CancelledScreening>(`/api/admin/screenings/${id}/cancel`, json('POST')),
 }

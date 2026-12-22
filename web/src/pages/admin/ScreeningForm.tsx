@@ -12,7 +12,10 @@ import { cinemaDays, cinemaFields, cinemaToUtcIso } from '../../lib/dates'
 
 const CLEANING_GAP_MINUTES = 15
 
-/** With sales, a screening moves only while it and its new time are at least this far away; the server decides. */
+/**
+ * With sales, a screening moves only while it and its new time are at least this far away; the server decides.
+ * Mirrors the server's `Cancellation:Window` (2 hours) and the copy says 2 hours: change them together.
+ */
 const MOVE_WINDOW_MS = 2 * 3_600_000
 
 const formErrors = t.screeningForm.errors
@@ -109,16 +112,23 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
   const toTell = screening ? screening.paidOrders - screening.buyersWithoutEmail : 0
 
   const save = useMutation({
-    mutationFn: (input: Parameters<typeof catalogApi.createScreening>[0]) =>
-      screening ? catalogApi.updateScreening(screening.id, input) : catalogApi.createScreening(input),
-    onSuccess: async (_data, input) => {
+    mutationFn: (input: Parameters<typeof catalogApi.createScreening>[0]) => {
+      if (!screening) return catalogApi.createScreening(input)
+      const { movieId, startsAt, price } = input
+      return catalogApi.updateScreening(screening.id, { movieId, startsAt, price })
+    },
+    onSuccess: async (data, input) => {
       const dates = new Set([defaultDate, cinemaFields(input.startsAt).date])
       if (screening) dates.add(cinemaFields(screening.startsAt).date)
       await Promise.all(
         [...dates].map((d) => queryClient.invalidateQueries({ queryKey: queryKeys.adminScreenings(d) })),
       )
       if (!screening) onDone()
-      else onDone(timeChanged && toTell > 0 ? t.screenings.savedTold(toTell) : t.screenings.saved)
+      else {
+        // The server counts the notices it wrote; the list snapshot is only the fallback.
+        const told = 'notified' in data && typeof data.notified === 'number' ? data.notified : toTell
+        onDone(timeChanged && told > 0 ? t.screenings.savedTold(told) : t.screenings.saved)
+      }
     },
     onError: async (error) => {
       if (error instanceof ApiError && error.status === 409) {

@@ -87,7 +87,7 @@ describe('ScreeningForm in edit mode', () => {
     const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
     open(screening())
     await click(save())
-    expect(update).toHaveBeenCalledWith('s1', { movieId: 'm1', auditoriumId: 'a1', startsAt: FAR, price: 8.5 })
+    expect(update).toHaveBeenCalledWith('s1', { movieId: 'm1', startsAt: FAR, price: 8.5 })
     expect(onDone).toHaveBeenCalledWith(t.screenings.saved)
   })
 
@@ -170,6 +170,24 @@ describe('ScreeningForm in edit mode', () => {
     setValue(timeInput(), '20:30')
     await click(save())
     expect(onDone).toHaveBeenCalledWith('Saved. 3 buyers will be told.')
+  })
+
+  test('the status counts the notices the server wrote, not the list snapshot', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue({ ...screening(), notified: 2 })
+    open(screening({ soldSeats: 6, paidOrders: 4, buyersWithoutEmail: 1 }))
+    setValue(timeInput(), '20:30')
+    await click(save())
+    expect(onDone).toHaveBeenCalledWith('Saved. 2 buyers will be told.')
+  })
+
+  test('moving back to a time the customers already know says nothing about notices', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue({ ...screening(), notified: 0 })
+    open(screening({ soldSeats: 6, paidOrders: 4, buyersWithoutEmail: 1 }))
+    setValue(timeInput(), '20:30')
+    await click(save())
+    expect(onDone).toHaveBeenCalledWith(t.screenings.saved)
   })
 
   test('with buyers, a new time within 2 hours of now is refused before saving', async () => {

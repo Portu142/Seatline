@@ -185,14 +185,15 @@ public sealed class AdminScreeningsController(
     /// buyers the time may only move when neither the current nor the new start is inside the cancellation window
     /// (<see cref="CancelRules.IsTooLate"/>), so buyers keep their right to cancel online. Every rule is decided under
     /// the locks, against the injected clock; a refusal is a 409 with a <c>reason</c> extension. An edit that changes
-    /// nothing is a 200 with no entry, so a double click writes once.
+    /// nothing is a 200 with no entry, so a double click writes once. The 200 is the screening plus <c>notified</c>,
+    /// the number of time-change notices this edit wrote.
     /// </summary>
     [HttpPut("{id:guid}")]
-    [ProducesResponseType<ScreeningDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<UpdatedScreeningDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<ScreeningDto>> Update(Guid id, UpdateScreeningRequest request, CancellationToken ct)
+    public async Task<ActionResult<UpdatedScreeningDto>> Update(Guid id, UpdateScreeningRequest request, CancellationToken ct)
     {
         var movie = await db.Movies.AsNoTracking().FirstOrDefaultAsync(m => m.Id == request.MovieId, ct);
         if (movie is null)
@@ -268,7 +269,7 @@ public sealed class AdminScreeningsController(
         if (!movieChanged && !timeChanged && !priceChanged)
         {
             await transaction.RollbackAsync(CancellationToken.None);
-            return ToDto(screening, screening.Movie.TitleIn(Spanish));
+            return ToUpdatedDto(screening, screening.Movie.TitleIn(Spanish), 0);
         }
 
         // Any Sold or Held reservation, expired holds included (they hold their seats until the sweeper clears them).
@@ -284,18 +285,29 @@ public sealed class AdminScreeningsController(
         // buyer yet, so the buyer rule below cannot see the sale. Moving then would skip the window check and, with
         // notices, miss the buyer. Refuse any time change in that state; the order rows are never locked here (the
         // Paid path would deadlock with us).
-        if (timeChanged && await db.SeatReservations.AnyAsync(
-                r => r.ScreeningId == id
+        if (timeChanged)
+        {
+            var unpaid = await db.SeatReservations.AsNoTracking()
+                .Where(r => r.ScreeningId == id
                     && r.Status == ReservationStatus.Sold
                     && !db.Tickets.Any(t => t.ScreeningId == id
                         && t.SeatId == r.SeatId
                         && t.Status != TicketStatus.Cancelled
-                        && db.Orders.Any(o => o.Id == t.OrderId && o.Status == OrderStatus.Paid)),
-                ct))
-        {
-            return await RefuseAsync(
-                transaction, "sale_in_progress", "A sale is in progress.",
-                "A sale is being completed for this screening. Try again in a moment.");
+                        && db.Orders.Any(o => o.Id == t.OrderId && o.Status == OrderStatus.Paid)))
+                .OrderBy(r => r.CreatedAt)
+                .Select(r => new { r.Id, r.SeatId })
+                .Take(10)
+                .ToListAsync(ct);
+            if (unpaid.Count > 0)
+            {
+                // Normally gone within moments; one that lingers is a stuck sale staff may need to look at.
+                logger.LogWarning(
+                    "Edit of screening {ScreeningId} refused: sale in progress. Sold seats with no Paid order: seats {SeatIds}, reservations {ReservationIds}.",
+                    id, string.Join(", ", unpaid.Select(r => r.SeatId)), string.Join(", ", unpaid.Select(r => r.Id)));
+                return await RefuseAsync(
+                    transaction, "sale_in_progress", "A sale is in progress.",
+                    "A sale is being completed for this screening. Try again in a moment.");
+            }
         }
 
         if (timeChanged
@@ -336,6 +348,7 @@ public sealed class AdminScreeningsController(
             ("startsAt", screening.StartsAt, startsAt, false),
             ("price", screening.Price, request.Price, false));
         var previousStartsAt = screening.StartsAt;
+        var notified = 0;
         screening.MovieId = movie.Id;
         screening.StartsAt = startsAt;
         screening.EndsAt = endsAt;
@@ -343,7 +356,6 @@ public sealed class AdminScreeningsController(
         try
         {
             // The notices read the new time from the database, so it is saved first (same transaction).
-            var notified = 0;
             if (timeChanged)
             {
                 await db.SaveChangesAsync(ct);
@@ -371,11 +383,11 @@ public sealed class AdminScreeningsController(
             return Overlap($"{hall.Name} is already booked for that time.");
         }
 
-        return ToDto(screening, movie.TitleIn(Spanish));
+        return ToUpdatedDto(screening, movie.TitleIn(Spanish), notified);
     }
 
     /// <summary>Rolls the transaction back and answers 409 with the <c>reason</c> extension.</summary>
-    private async Task<ActionResult<ScreeningDto>> RefuseAsync(
+    private async Task<ActionResult<UpdatedScreeningDto>> RefuseAsync(
         IDbContextTransaction transaction, string reason, string title, string detail)
     {
         await transaction.RollbackAsync(CancellationToken.None);
@@ -588,6 +600,14 @@ public sealed class AdminScreeningsController(
         return new CancelledScreeningDto(
             dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status,
             dto.IsSpectatorDay, counterRefunds);
+    }
+
+    private static UpdatedScreeningDto ToUpdatedDto(Screening s, string movieTitle, int notified)
+    {
+        var dto = ToDto(s, movieTitle);
+        return new UpdatedScreeningDto(
+            dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status,
+            dto.IsSpectatorDay, notified);
     }
 
     private static ScreeningDto ToDto(Screening s, string movieTitle) =>

@@ -110,7 +110,8 @@ public sealed class ScreeningEditTests(SeatlineApiFactory factory)
         var result = await controller.Update(s.Screening.Id, request, Ct);
         if (result.Value is { } dto)
         {
-            return (200, null, dto);
+            return (200, null, new ScreeningDto(
+                dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status, dto.IsSpectatorDay));
         }
 
         var objectResult = Assert.IsAssignableFrom<ObjectResult>(result.Result);
