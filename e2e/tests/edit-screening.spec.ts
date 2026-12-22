@@ -111,7 +111,9 @@ test('admin moves a screening with a buyer, who is emailed the new time', async 
   await expect(page).toHaveURL(/\/admin\/emails$/)
   const loaded = page.getByText('No email has failed.').or(page.getByRole('list', { name: 'Failed and retrying emails' }))
   await expect(loaded).toBeVisible()
-  await expect(page.getByText('Time change notice')).toHaveCount(0)
+  await expect(
+    page.getByRole('list', { name: 'Failed and retrying emails' }).getByText('Time change notice'),
+  ).toHaveCount(0)
   await page.getByRole('link', { name: 'Activity' }).click()
   await expect(page.getByText(`changed the screening of ${title}`)).toContainText('notified 1 buyer')
 })
