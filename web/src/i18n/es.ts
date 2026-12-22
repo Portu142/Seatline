@@ -816,6 +816,16 @@ export const es: Messages = {
     confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
       `¿Cancelar «${title}» a las ${time}? ${orders === 1 ? 'Se reembolsará' : 'Se reembolsarán'} íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}).`,
     alreadyStarted: 'Ya ha empezado',
+    edit: 'Editar',
+    editLabel: (title: string, time: string) => `Editar ${title} a las ${time}`,
+    saved: 'Guardado.',
+    savedTold: (buyers: number) => `Guardado. Se avisará a ${buyers} ${buyers === 1 ? 'comprador' : 'compradores'}.`,
+    confirmMove: (seats: number, buyers: number, emailed: number, noEmail: number) =>
+      `${seats} ${seats === 1 ? 'butaca vendida' : 'butacas vendidas'} a ${buyers} ${buyers === 1 ? 'comprador' : 'compradores'}. ` +
+      `${emailed} ${emailed === 1 ? 'recibirá' : 'recibirán'} un correo con la nueva hora.` +
+      (noEmail > 0
+        ? ` ${noEmail} ${noEmail === 1 ? 'compra de taquilla no tiene correo: avísale' : 'compras de taquilla no tienen correo: avísales'} en taquilla.`
+        : ''),
   },
   screeningForm: {
     movie: 'Película',
@@ -830,6 +840,17 @@ export const es: Messages = {
       `${hall}. Termina a las ${end}, con ${minutes} minutos de limpieza incluidos.`,
     endPending: (hall: string) => `${hall}. La hora de fin aparece cuando eliges película y hora de inicio.`,
     overlap: 'Se solapa con otra sesión de esta sala, contando el tiempo de limpieza entre ellas.',
+    editTitle: 'Editar sesión',
+    save: 'Guardar',
+    movieLocked: 'Tiene ventas; para cambiar la película, cancélala y crea otra.',
+    tooClose: 'Con ventas, solo se puede mover una sesión a más de 2 horas de su inicio.',
+    priceNote: 'El nuevo precio solo se aplica a las ventas nuevas.',
+    refusals: {
+      screening_started: 'Esta sesión ya ha empezado, así que no se puede editar.',
+      screening_cancelled: 'Esta sesión está cancelada, así que no se puede editar.',
+      has_sales: 'Tiene ventas o una compra en curso, así que no se puede cambiar la película.',
+      sale_in_progress: 'Se está completando una venta en esta sesión. Inténtalo en un momento.',
+    },
     errors: {
       movie: 'Elige una película',
       date: 'Elige una fecha',

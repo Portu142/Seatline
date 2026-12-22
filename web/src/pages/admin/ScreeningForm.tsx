@@ -5,11 +5,15 @@ import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { t } from '../../i18n'
 import { LoadError } from '../../components/LoadError'
-import { catalogApi, movieTitle, queryKeys } from '../../lib/catalog'
+import { ApiError } from '../../lib/api'
+import { catalogApi, movieTitle, queryKeys, type AdminScreening } from '../../lib/catalog'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
-import { formatTime, localToUtcIso, nextDays } from '../../lib/dates'
+import { cinemaFields, cinemaToUtcIso, nextDays } from '../../lib/dates'
 
 const CLEANING_GAP_MINUTES = 15
+
+/** With sales, a screening moves only while it and its new time are at least this far away; the server decides. */
+const MOVE_WINDOW_MS = 2 * 3_600_000
 
 const formErrors = t.screeningForm.errors
 
@@ -20,7 +24,7 @@ const screeningSchema = z
     time: z.string().min(1, formErrors.time),
     price: z.number(formErrors.priceMissing).min(0.5, formErrors.priceTooLow).max(50, formErrors.priceTooHigh),
   })
-  .refine(({ date, time }) => !date || !time || new Date(localToUtcIso(date, time)).getTime() > Date.now(), {
+  .refine(({ date, time }) => !date || !time || new Date(cinemaToUtcIso(date, time)).getTime() > Date.now(), {
     message: formErrors.past,
     path: ['time'],
   })
@@ -30,14 +34,34 @@ type ScreeningFormValues = z.infer<typeof screeningSchema>
 interface ScreeningFormProps {
   /** Date preselected in the form (yyyy-MM-dd). */
   defaultDate: string
-  onDone: () => void
+  /** The screening to edit; the form creates one when it is left out. */
+  screening?: AdminScreening
+  /** Called once the change is saved; an edit passes the status line to show. */
+  onDone: (status?: string) => void
 }
 
 const inputClass = 'field'
 
-export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
+const refusals: Record<string, string> = {
+  screening_started: t.screeningForm.refusals.screening_started,
+  screening_cancelled: t.screeningForm.refusals.screening_cancelled,
+  has_sales: t.screeningForm.refusals.has_sales,
+  sale_in_progress: t.screeningForm.refusals.sale_in_progress,
+  too_close: t.screeningForm.tooClose,
+  overlap: t.screeningForm.overlap,
+}
+
+function editFailure(error: unknown): string {
+  if (!isClientError(error)) return humanError(error)
+  const reason = typeof error.body?.reason === 'string' ? error.body.reason : null
+  if (error.status === 409 && reason && refusals[reason]) return refusals[reason]
+  return error.status === 409 ? t.screeningForm.overlap : clientErrorMessage(error)
+}
+
+export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormProps) {
   const queryClient = useQueryClient()
   const [serverError, setServerError] = useState<string | null>(null)
+  const [now] = useState(() => Date.now())
   const uid = useId()
   const id = (name: string) => `${uid}-${name}`
   const today = nextDays(1)[0]
@@ -46,6 +70,10 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
   const auditoriums = useQuery({ queryKey: queryKeys.auditoriums, queryFn: catalogApi.auditoriums })
   const auditorium = auditoriums.data?.[0]
 
+  /** Seats sold or held, or buyers: the film stays. */
+  const hasSales = !!screening && screening.soldSeats + screening.heldSeats + screening.paidOrders > 0
+  const hasBuyers = !!screening && screening.paidOrders > 0
+
   const {
     register,
     handleSubmit,
@@ -53,44 +81,78 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
     formState: { errors },
   } = useForm<ScreeningFormValues>({
     resolver: zodResolver(screeningSchema),
-    defaultValues: { movieId: '', date: defaultDate, time: '', price: 8.5 },
+    defaultValues: screening
+      ? { movieId: screening.movieId, ...cinemaFields(screening.startsAt), price: screening.price }
+      : { movieId: '', date: defaultDate, time: '', price: 8.5 },
   })
 
-  const [movieId, date, time] = useWatch({ control, name: ['movieId', 'date', 'time'] })
+  const [movieId, date, time, price] = useWatch({ control, name: ['movieId', 'date', 'time', 'price'] })
   const selectedMovie = movies.data?.find((m) => m.id === movieId)
 
   let endLabel: string | null = null
   if (selectedMovie && date && time) {
-    const start = new Date(localToUtcIso(date, time))
+    const start = new Date(cinemaToUtcIso(date, time))
     if (!Number.isNaN(start.getTime())) {
       const end = new Date(start.getTime() + (selectedMovie.durationMinutes + CLEANING_GAP_MINUTES) * 60_000)
-      endLabel = formatTime(end.toISOString())
+      endLabel = cinemaFields(end.toISOString()).time
     }
   }
 
-  const create = useMutation({
-    mutationFn: catalogApi.createScreening,
+  const original = screening ? cinemaFields(screening.startsAt) : null
+  const timeChanged = !!original && !!date && !!time && (date !== original.date || time !== original.time)
+  const newStart = date && time ? new Date(cinemaToUtcIso(date, time)).getTime() : Number.NaN
+  const tooClose =
+    hasBuyers &&
+    timeChanged &&
+    (newStart - now < MOVE_WINDOW_MS || new Date(screening.startsAt).getTime() - now < MOVE_WINDOW_MS)
+  const priceChanged = !!screening && Number.isFinite(price) && price !== screening.price
+  const toTell = screening ? screening.paidOrders - screening.buyersWithoutEmail : 0
+
+  const save = useMutation({
+    mutationFn: (input: Parameters<typeof catalogApi.createScreening>[0]) =>
+      screening ? catalogApi.updateScreening(screening.id, input) : catalogApi.createScreening(input),
     onSuccess: async (_data, input) => {
-      const createdDate = nextDays(1, new Date(input.startsAt))[0]
-      const dates = new Set([defaultDate, createdDate])
+      const dates = new Set([defaultDate, nextDays(1, new Date(input.startsAt))[0]])
+      if (screening) dates.add(nextDays(1, new Date(screening.startsAt))[0])
       await Promise.all(
         [...dates].map((d) => queryClient.invalidateQueries({ queryKey: queryKeys.adminScreenings(d) })),
       )
-      onDone()
+      if (!screening) onDone()
+      else onDone(timeChanged && toTell > 0 ? t.screenings.savedTold(toTell) : t.screenings.saved)
     },
-    onError: (error) =>
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        // The row behind the form is stale (it started, was cancelled, sold): show what the server sees now.
+        await queryClient.invalidateQueries({ queryKey: ['admin-screenings'] })
+      }
       setServerError(
-        isClientError(error) ? (error.status === 409 ? t.screeningForm.overlap : clientErrorMessage(error)) : humanError(error),
-      ),
+        screening
+          ? editFailure(error)
+          : isClientError(error)
+            ? error.status === 409
+              ? t.screeningForm.overlap
+              : clientErrorMessage(error)
+            : humanError(error),
+      )
+    },
   })
 
   const onSubmit = (values: ScreeningFormValues) => {
     if (!auditorium) return
+    if (screening && hasBuyers && timeChanged) {
+      const question = t.screenings.confirmMove(
+        screening.soldSeats,
+        screening.paidOrders,
+        toTell,
+        screening.buyersWithoutEmail,
+      )
+      if (!window.confirm(question)) return
+    }
     setServerError(null)
-    create.mutate({
-      movieId: values.movieId,
+    save.mutate({
+      movieId: screening && hasSales ? screening.movieId : values.movieId,
       auditoriumId: auditorium.id,
-      startsAt: localToUtcIso(values.date, values.time),
+      startsAt: screening && !timeChanged ? screening.startsAt : cinemaToUtcIso(values.date, values.time),
       price: values.price,
     })
   }
@@ -126,6 +188,8 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
     return <p className="text-ink-soft">{t.screeningForm.noMovies}</p>
   }
 
+  const timeDescribedBy = [describedBy('time'), tooClose ? id('time-too-close') : undefined].filter(Boolean).join(' ')
+
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
       <div>
@@ -135,8 +199,9 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
         <select
           id={id('movieId')}
           className={inputClass}
+          disabled={hasSales}
           aria-invalid={!!errors.movieId}
-          aria-describedby={describedBy('movieId')}
+          aria-describedby={hasSales ? id('movieId-locked') : describedBy('movieId')}
           {...register('movieId')}
         >
           <option value="">{t.screeningForm.chooseMovie}</option>
@@ -146,6 +211,11 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
             </option>
           ))}
         </select>
+        {hasSales && (
+          <p id={id('movieId-locked')} className="mt-1 text-sm text-ink-soft">
+            {t.screeningForm.movieLocked}
+          </p>
+        )}
         {fieldError('movieId')}
       </div>
 
@@ -173,13 +243,18 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
             id={id('time')}
             type="time"
             className={inputClass}
-            aria-invalid={!!errors.time}
-            aria-describedby={describedBy('time')}
+            aria-invalid={!!errors.time || tooClose}
+            aria-describedby={timeDescribedBy || undefined}
             {...register('time')}
           />
           {fieldError('time')}
         </div>
       </div>
+      {tooClose && (
+        <p id={id('time-too-close')} className="text-sm text-alert">
+          {t.screeningForm.tooClose}
+        </p>
+      )}
 
       <div>
         <label htmlFor={id('price')} className="text-sm font-medium">
@@ -194,9 +269,14 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
           max={50}
           className={inputClass}
           aria-invalid={!!errors.price}
-          aria-describedby={describedBy('price')}
+          aria-describedby={errors.price ? id('price-error') : hasBuyers && priceChanged ? id('price-note') : undefined}
           {...register('price', { valueAsNumber: true })}
         />
+        {hasBuyers && priceChanged && (
+          <p id={id('price-note')} className="mt-1 text-sm text-ink-soft">
+            {t.screeningForm.priceNote}
+          </p>
+        )}
         {fieldError('price')}
       </div>
 
@@ -213,11 +293,11 @@ export function ScreeningForm({ defaultDate, onDone }: ScreeningFormProps) {
       )}
 
       <div className="flex justify-end gap-3 pt-2">
-        <button type="button" onClick={onDone} className="btn-secondary">
+        <button type="button" onClick={() => onDone()} className="btn-secondary">
           {t.admin.cancel}
         </button>
-        <button type="submit" disabled={create.isPending} className="btn-primary">
-          {create.isPending ? t.admin.saving : t.screenings.add}
+        <button type="submit" disabled={save.isPending || tooClose} className="btn-primary">
+          {save.isPending ? t.admin.saving : screening ? t.screeningForm.save : t.screenings.add}
         </button>
       </div>
     </form>

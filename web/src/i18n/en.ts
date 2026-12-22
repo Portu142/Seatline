@@ -825,6 +825,16 @@ export const en = {
     confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
       `Cancel "${title}" at ${time}? ${orders} ${orders === 1 ? 'purchase' : 'purchases'} (${seats} ${seats === 1 ? 'seat' : 'seats'}) will be refunded in full.`,
     alreadyStarted: 'Already started',
+    edit: 'Edit',
+    editLabel: (title: string, time: string) => `Edit ${title} at ${time}`,
+    saved: 'Saved.',
+    savedTold: (buyers: number) => `Saved. ${buyers} ${buyers === 1 ? 'buyer' : 'buyers'} will be told.`,
+    confirmMove: (seats: number, buyers: number, emailed: number, noEmail: number) =>
+      `${seats} ${seats === 1 ? 'seat is' : 'seats are'} sold to ${buyers} ${buyers === 1 ? 'buyer' : 'buyers'}. ` +
+      `${emailed} will get an email with the new time.` +
+      (noEmail > 0
+        ? ` ${noEmail} counter ${noEmail === 1 ? 'purchase has' : 'purchases have'} no email: tell them at the box office.`
+        : ''),
   },
   screeningForm: {
     movie: 'Movie',
@@ -840,6 +850,17 @@ export const en = {
       `${hall}. Ends at ${end}, including ${minutes} minutes of cleaning.`,
     endPending: (hall: string) => `${hall}. The end time appears once you pick a movie and a start time.`,
     overlap: 'It overlaps another screening in this hall, counting the cleaning time between them.',
+    editTitle: 'Edit screening',
+    save: 'Save',
+    movieLocked: 'It has sales; to change the film, cancel it and create a new one.',
+    tooClose: 'With sales, a screening can only be moved more than 2 hours before it starts.',
+    priceNote: 'The new price applies to new sales only.',
+    refusals: {
+      screening_started: "This screening has already started, so it can't be edited.",
+      screening_cancelled: "This screening is cancelled, so it can't be edited.",
+      has_sales: 'It has sales or a purchase in progress, so the film cannot change.',
+      sale_in_progress: 'A sale is being completed for this screening. Try again in a moment.',
+    },
     errors: {
       movie: 'Choose a movie',
       date: 'Choose a date',

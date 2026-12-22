@@ -43,3 +43,41 @@ export function localToUtcIso(date: string, time: string): string {
 export function localDate(iso: string): string {
   return toDateString(new Date(iso))
 }
+
+const CINEMA_TIME_ZONE = 'Europe/Madrid'
+
+const cinemaParts = new Intl.DateTimeFormat('en-CA', {
+  timeZone: CINEMA_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+function cinemaClock(instant: Date) {
+  const p = Object.fromEntries(cinemaParts.formatToParts(instant).map((part) => [part.type, part.value]))
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
+}
+
+/** The cinema's (Europe/Madrid) yyyy-MM-dd and HH:mm for an ISO instant, whatever the device's time zone. */
+export function cinemaFields(iso: string): { date: string; time: string } {
+  return cinemaClock(new Date(iso))
+}
+
+/** Cinema yyyy-MM-dd + HH:mm (Europe/Madrid) to an ISO UTC instant, whatever the device's time zone. */
+export function cinemaToUtcIso(date: string, time: string): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const [hours, minutes] = time.split(':').map(Number)
+  const wanted = Date.UTC(year, month - 1, day, hours, minutes)
+  // Read the cinema's wall clock at a guess and shift by the difference; twice settles it across a DST change.
+  let guess = wanted
+  for (let i = 0; i < 2; i++) {
+    const shown = cinemaClock(new Date(guess))
+    const [sy, sm, sd] = shown.date.split('-').map(Number)
+    const [sh, smin] = shown.time.split(':').map(Number)
+    guess += wanted - Date.UTC(sy, sm - 1, sd, sh, smin)
+  }
+  return new Date(guess).toISOString()
+}

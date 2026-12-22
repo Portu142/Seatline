@@ -19,6 +19,8 @@ export function ScreeningsPage() {
   const [days] = useState(() => nextDays(7))
   const [date, setDate] = useState(days[0])
   const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState<AdminScreening | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
   const [counterRefunds, setCounterRefunds] = useState<CounterRefunds | null>(null)
 
@@ -46,6 +48,7 @@ export function ScreeningsPage() {
     if (!window.confirm(question)) return
     setCancelError(null)
     setCounterRefunds(null)
+    setSaved(null)
     cancel.mutate(screening.id)
   }
 
@@ -53,21 +56,37 @@ export function ScreeningsPage() {
     setDate(day)
     setCancelError(null)
     setCounterRefunds(null)
+    setSaved(null)
   }
 
   const cancelButton = (s: AdminScreening) => {
     const hasStarted = new Date(s.startsAt).getTime() <= screenings.dataUpdatedAt
     return (
       <div className="flex flex-col items-end gap-1">
-        <button
-          type="button"
-          onClick={() => onCancel(s)}
-          disabled={cancel.isPending || hasStarted}
-          aria-label={t.screenings.cancelLabel(s.movieTitle, formatTime(s.startsAt))}
-          className="btn-secondary py-1.5"
-        >
-          {t.admin.cancel}
-        </button>
+        <div className="flex gap-2">
+          {!hasStarted && (
+            <button
+              type="button"
+              onClick={() => {
+                setSaved(null)
+                setEditing(s)
+              }}
+              aria-label={t.screenings.editLabel(s.movieTitle, formatTime(s.startsAt))}
+              className="btn-secondary py-1.5"
+            >
+              {t.screenings.edit}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onCancel(s)}
+            disabled={cancel.isPending || hasStarted}
+            aria-label={t.screenings.cancelLabel(s.movieTitle, formatTime(s.startsAt))}
+            className="btn-secondary py-1.5"
+          >
+            {t.admin.cancel}
+          </button>
+        </div>
         {hasStarted && <span className="text-xs text-ink-soft">{t.screenings.alreadyStarted}</span>}
       </div>
     )
@@ -103,6 +122,12 @@ export function ScreeningsPage() {
       {cancelError && (
         <p role="alert" className="mt-4 alert">
           {cancelError}
+        </p>
+      )}
+
+      {saved && (
+        <p role="status" className="mt-4 alert">
+          {saved}
         </p>
       )}
 
@@ -214,6 +239,20 @@ export function ScreeningsPage() {
           </table>
         </>
       )}
+
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={t.screeningForm.editTitle}>
+        {editing && (
+          <ScreeningForm
+            key={editing.id}
+            defaultDate={date}
+            screening={editing}
+            onDone={(status) => {
+              setEditing(null)
+              if (status) setSaved(status)
+            }}
+          />
+        )}
+      </Dialog>
 
       <Dialog open={adding} onClose={() => setAdding(false)} title={t.screenings.add}>
         {adding && <ScreeningForm defaultDate={date} onDone={() => setAdding(false)} />}

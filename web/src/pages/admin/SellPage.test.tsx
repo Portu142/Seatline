@@ -29,6 +29,7 @@ const screening = (over: Partial<AdminScreening>): AdminScreening => ({
   heldSeats: 0,
   soldSeats: 0,
   paidOrders: 0,
+  buyersWithoutEmail: 0,
   ...over,
 })
 const started = screening({

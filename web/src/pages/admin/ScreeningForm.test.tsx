@@ -1,0 +1,266 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { t } from '../../i18n'
+import { ApiError } from '../../lib/api'
+import { catalogApi, queryKeys, type AdminScreening, type Auditorium, type Movie } from '../../lib/catalog'
+import { button, click, field, mountAdmin, setValue } from './adminTestKit'
+import { ScreeningForm } from './ScreeningForm'
+
+const hour = 3_600_000
+const movies = [
+  { id: 'm1', title: 'Dune', durationMinutes: 120, titleEs: null },
+  { id: 'm2', title: 'Alien', durationMinutes: 100, titleEs: null },
+] as Movie[]
+const hall = { id: 'a1', name: 'Hall 1', rows: 10, seatsPerRow: 20, seats: [] } as Auditorium
+
+/** 16:00 UTC on 15 June 2099 is 18:00 in Madrid (CEST) and 12:00 in New York. */
+const FAR = '2099-06-15T16:00:00.000Z'
+const screening = (over: Partial<AdminScreening> = {}): AdminScreening => ({
+  id: 's1',
+  movieId: 'm1',
+  auditoriumId: 'a1',
+  startsAt: FAR,
+  endsAt: '2099-06-15T18:15:00.000Z',
+  price: 8.5,
+  status: 'Scheduled',
+  movieTitle: 'Dune',
+  heldSeats: 0,
+  soldSeats: 0,
+  paidOrders: 0,
+  buyersWithoutEmail: 0,
+  ...over,
+})
+
+/** The cinema's yyyy-MM-dd and HH:mm for an instant, worked out independently of the code under test. */
+function madrid(iso: string) {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Madrid',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(new Date(iso))
+      .map((x) => [x.type, x.value]),
+  )
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
+}
+
+let kit: ReturnType<typeof mountAdmin>
+const onDone = vi.fn()
+beforeEach(() => {
+  vi.stubEnv('TZ', 'America/New_York')
+  kit = mountAdmin()
+  kit.client.setQueryData(queryKeys.movies, movies)
+  kit.client.setQueryData(queryKeys.auditoriums, [hall])
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  onDone.mockReset()
+})
+afterEach(() => {
+  kit.unmount()
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
+
+const open = (s: AdminScreening) => kit.render(<ScreeningForm defaultDate="2099-06-15" screening={s} onDone={onDone} />)
+const movieSelect = () => field(kit.container, t.screeningForm.movie) as HTMLSelectElement
+const dateInput = () => field(kit.container, t.screeningForm.date)
+const timeInput = () => field(kit.container, t.screeningForm.startTime)
+const priceInput = () => field(kit.container, t.screeningForm.price)
+const save = () => button(kit.container, t.screeningForm.save)
+const text = () => kit.container.textContent ?? ''
+
+describe('ScreeningForm in edit mode', () => {
+  test('is filled with the film, the cinema date and time (not the device ones) and the price', () => {
+    open(screening())
+    expect(movieSelect().value).toBe('m1')
+    expect(dateInput().value).toBe('2099-06-15')
+    expect(timeInput().value).toBe('18:00')
+    expect(priceInput().value).toBe('8.5')
+    expect(text()).toContain(t.screeningForm.endsAt('Hall 1', '20:15', 15))
+  })
+
+  test('saving unchanged sends the same instant', async () => {
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening())
+    await click(save())
+    expect(update).toHaveBeenCalledWith('s1', { movieId: 'm1', auditoriumId: 'a1', startsAt: FAR, price: 8.5 })
+    expect(onDone).toHaveBeenCalledWith(t.screenings.saved)
+  })
+
+  test('a changed time is sent as the cinema time the admin typed', async () => {
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening())
+    setValue(timeInput(), '20:30')
+    await click(save())
+    expect(update.mock.calls[0][1].startsAt).toBe('2099-06-15T18:30:00.000Z')
+  })
+
+  test('the film of a screening with sales is locked, says why, and is still sent', async () => {
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening({ soldSeats: 2, paidOrders: 1 }))
+    expect(movieSelect().disabled).toBe(true)
+    expect(text()).toContain(t.screeningForm.movieLocked)
+    setValue(priceInput(), '9')
+    await click(save())
+    expect(update.mock.calls[0][1].movieId).toBe('m1')
+  })
+
+  test('held seats lock the film too', () => {
+    open(screening({ heldSeats: 1 }))
+    expect(movieSelect().disabled).toBe(true)
+  })
+
+  test('without sales the film can change and nothing is confirmed', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening())
+    expect(movieSelect().disabled).toBe(false)
+    setValue(movieSelect(), 'm2')
+    setValue(timeInput(), '19:00')
+    await click(save())
+    expect(confirm).not.toHaveBeenCalled()
+    expect(update.mock.calls[0][1].movieId).toBe('m2')
+  })
+
+  test('a time change with buyers says who will be told and waits for a yes', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening({ soldSeats: 5, paidOrders: 3, buyersWithoutEmail: 0 }))
+    setValue(timeInput(), '20:30')
+    await click(save())
+    expect(confirm).toHaveBeenCalledWith('5 seats are sold to 3 buyers. 3 will get an email with the new time.')
+    expect(update).not.toHaveBeenCalled()
+    confirm.mockReturnValue(true)
+    await click(save())
+    expect(update).toHaveBeenCalledOnce()
+  })
+
+  test('counter buyers without an email are named in the confirmation', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    open(screening({ soldSeats: 6, paidOrders: 4, buyersWithoutEmail: 2 }))
+    setValue(timeInput(), '20:30')
+    await click(save())
+    expect(confirm).toHaveBeenCalledWith(
+      '6 seats are sold to 4 buyers. 2 will get an email with the new time. ' +
+        '2 counter purchases have no email: tell them at the box office.',
+    )
+  })
+
+  test('a price-only change with buyers is not confirmed and says it applies to new sales only', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening({ soldSeats: 2, paidOrders: 1 }))
+    expect(text()).not.toContain(t.screeningForm.priceNote)
+    setValue(priceInput(), '9')
+    expect(text()).toContain(t.screeningForm.priceNote)
+    await click(save())
+    expect(confirm).not.toHaveBeenCalled()
+    expect(update).toHaveBeenCalledOnce()
+    expect(onDone).toHaveBeenCalledWith(t.screenings.saved)
+  })
+
+  test('the status after moving a screening counts the buyers who will be told', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening({ soldSeats: 6, paidOrders: 4, buyersWithoutEmail: 1 }))
+    setValue(timeInput(), '20:30')
+    await click(save())
+    expect(onDone).toHaveBeenCalledWith('Saved. 3 buyers will be told.')
+  })
+
+  test('with buyers, a new time within 2 hours of now is refused before saving', async () => {
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening({ soldSeats: 2, paidOrders: 1 }))
+    const soon = madrid(new Date(Date.now() + hour).toISOString())
+    setValue(dateInput(), soon.date)
+    setValue(timeInput(), soon.time)
+    expect(text()).toContain(t.screeningForm.tooClose)
+    expect(save().disabled).toBe(true)
+    await click(save())
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  test('with buyers, moving a screening that starts within 2 hours is refused', () => {
+    const start = new Date(Date.now() + hour).toISOString()
+    open(screening({ soldSeats: 2, paidOrders: 1, startsAt: start }))
+    expect(text()).not.toContain(t.screeningForm.tooClose)
+    setValue(timeInput(), '23:00')
+    expect(text()).toContain(t.screeningForm.tooClose)
+    expect(save().disabled).toBe(true)
+  })
+
+  test('with buyers, a price change is fine even when the screening starts within 2 hours', async () => {
+    const start = new Date(Date.now() + hour).toISOString()
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening({ soldSeats: 2, paidOrders: 1, startsAt: start }))
+    setValue(priceInput(), '9')
+    expect(save().disabled).toBe(false)
+    await click(save())
+    expect(update).toHaveBeenCalledOnce()
+  })
+
+  test('without buyers the 2 hour rule does not apply', () => {
+    const start = new Date(Date.now() + 3 * hour).toISOString()
+    open(screening({ startsAt: start }))
+    const soon = madrid(new Date(Date.now() + hour).toISOString())
+    setValue(dateInput(), soon.date)
+    setValue(timeInput(), soon.time)
+    expect(text()).not.toContain(t.screeningForm.tooClose)
+    expect(save().disabled).toBe(false)
+  })
+
+  test('a time in the past is still refused', async () => {
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue(screening())
+    open(screening())
+    const past = madrid(new Date(Date.now() - 3 * hour).toISOString())
+    setValue(dateInput(), past.date)
+    setValue(timeInput(), past.time)
+    await click(save())
+    expect(text()).toContain(t.screeningForm.errors.past)
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['screening_started', t.screeningForm.refusals.screening_started],
+    ['screening_cancelled', t.screeningForm.refusals.screening_cancelled],
+    ['has_sales', t.screeningForm.refusals.has_sales],
+    ['too_close', t.screeningForm.tooClose],
+    ['sale_in_progress', t.screeningForm.refusals.sale_in_progress],
+    ['overlap', t.screeningForm.overlap],
+  ])('a 409 %s explains itself', async (reason, message) => {
+    vi.spyOn(catalogApi, 'updateScreening').mockRejectedValue(
+      new ApiError(409, 'x', { title: 'x', detail: 'Hall 1 is busy from 18:00 to 20:15 with Dune', reason }),
+    )
+    open(screening())
+    await click(save())
+    expect(kit.container.querySelector('[role="alert"]')?.textContent).toBe(message)
+    expect(onDone).not.toHaveBeenCalled()
+  })
+
+  test('the sale_in_progress message tells the admin to try again', () => {
+    expect(t.screeningForm.refusals.sale_in_progress).toBe(
+      'A sale is being completed for this screening. Try again in a moment.',
+    )
+  })
+
+  test('a 409 refreshes the list behind the form', async () => {
+    const invalidate = vi.spyOn(kit.client, 'invalidateQueries')
+    vi.spyOn(catalogApi, 'updateScreening').mockRejectedValue(new ApiError(409, 'x', { reason: 'has_sales' }))
+    open(screening())
+    await click(save())
+    expect(invalidate).toHaveBeenCalled()
+  })
+
+  test('a 404 or an unknown 400 gets the generic message', async () => {
+    vi.spyOn(catalogApi, 'updateScreening').mockRejectedValue(
+      new ApiError(404, 'Screening not found.', { title: 'Screening not found.' }),
+    )
+    open(screening())
+    await click(save())
+    expect(kit.container.querySelector('[role="alert"]')?.textContent).toBe(t.errors.notFound)
+  })
+})

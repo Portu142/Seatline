@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
-import { catalogApi, queryKeys, type AdminScreening } from '../../lib/catalog'
+import { catalogApi, queryKeys, type AdminScreening, type Auditorium, type Movie } from '../../lib/catalog'
 import { formatTime, nextDays } from '../../lib/dates'
-import { button, click, mountAdmin } from './adminTestKit'
+import { button, click, field, mountAdmin, setValue } from './adminTestKit'
 import { ScreeningsPage } from './ScreeningsPage'
 
 const hour = 3_600_000
@@ -20,6 +20,7 @@ const upcoming: AdminScreening = {
   heldSeats: 0,
   soldSeats: 0,
   paidOrders: 0,
+  buyersWithoutEmail: 0,
 }
 const started: AdminScreening = {
   ...upcoming,
@@ -31,6 +32,12 @@ const started: AdminScreening = {
 
 let kit: ReturnType<typeof mountAdmin>
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open')
+  }
   kit = mountAdmin()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
@@ -104,5 +111,55 @@ describe('ScreeningsPage cancel', () => {
     })
     await click(button(kit.container, cancelName(upcoming)))
     expect(kit.container.querySelector('[role="status"]')).toBeNull()
+  })
+})
+
+const editName = (s: AdminScreening) => t.screenings.editLabel(s.movieTitle, formatTime(s.startsAt))
+const cancelledRow: AdminScreening = { ...upcoming, id: 's3', movieTitle: 'Heat', status: 'Cancelled' }
+
+describe('ScreeningsPage edit', () => {
+  const withForm = (rows: AdminScreening[]) => {
+    kit.client.setQueryData(queryKeys.movies, [
+      { id: 'm1', title: 'Dune', durationMinutes: 120, titleEs: null },
+    ] as Movie[])
+    kit.client.setQueryData(queryKeys.auditoriums, [
+      { id: 'a1', name: 'Hall 1', rows: 10, seatsPerRow: 20, seats: [] },
+    ] as Auditorium[])
+    renderPage(rows)
+  }
+
+  test('a scheduled screening that has not started has an Edit button next to Cancel', () => {
+    withForm([upcoming])
+    const edit = button(kit.container, editName(upcoming))
+    expect(edit.textContent).toBe(t.screenings.edit)
+    expect(edit.parentElement).toBe(button(kit.container, cancelName(upcoming)).parentElement)
+  })
+
+  test('started and cancelled rows cannot be edited', () => {
+    withForm([started, cancelledRow])
+    expect(() => button(kit.container, editName(started))).toThrow()
+    expect(() => button(kit.container, editName(cancelledRow))).toThrow()
+  })
+
+  test('Edit opens the form for that screening', async () => {
+    withForm([upcoming])
+    await click(button(kit.container, editName(upcoming)))
+    const dialog = kit.container.querySelector('dialog')!
+    expect(dialog.textContent).toContain(t.screeningForm.editTitle)
+    expect(field(dialog, t.screeningForm.price).value).toBe('8')
+  })
+
+  test('after a save the list is read again and a status says what happened', async () => {
+    withForm([upcoming])
+    const update = vi.spyOn(catalogApi, 'updateScreening').mockResolvedValue({ ...upcoming, price: 9 })
+    const list = vi.spyOn(catalogApi, 'adminScreenings').mockResolvedValue([{ ...upcoming, price: 9 }])
+    await click(button(kit.container, editName(upcoming)))
+    const dialog = kit.container.querySelector('dialog')!
+    setValue(field(dialog, t.screeningForm.price), '9')
+    await click(button(dialog, t.screeningForm.save))
+    expect(update).toHaveBeenCalledOnce()
+    expect(list).toHaveBeenCalled()
+    expect(kit.container.querySelector('dialog')).toBeNull()
+    expect(kit.container.textContent).toContain(t.screenings.saved)
   })
 })
