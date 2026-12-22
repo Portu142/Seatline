@@ -51,6 +51,18 @@ The web needs one build-time variable: `VITE_API_URL` (the public API URL, no tr
 bundle, so changing it means rebuilding the web app. `web/vercel.json` sends every unknown path to `index.html` (client
 routes) and caches the hashed files under `/assets/` for a year, like the nginx config of the web container.
 
+## Demo accounts and real staff
+
+> With `Seed__DemoUsers` on, the password of the demo box office account is public by design. Any visitor can sign in
+> with it, see every registered name and email, deactivate other accounts and create box office accounts that remain
+> after demo users are switched off.
+
+To move to real staff:
+
+1. Create your own box office account: **Users → Add staff member** (role *Box office*).
+2. Set `Seed__DemoUsers=false` and restart the API. The demo accounts stay in the database, no longer locked.
+3. Sign in with your own account and deactivate the three demo accounts.
+
 ## Payments (Stripe test mode)
 
 Without Stripe variables the API uses the simulated payment page: fine for a portfolio demo, no account needed.

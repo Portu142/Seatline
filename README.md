@@ -541,10 +541,10 @@ email?".
 - **What is recorded.** Creating, editing and deleting films; creating and cancelling screenings; creating, editing,
   activating and deactivating tariffs and coupons; box office cancels of an order; counter sales; creating staff
   accounts, changing roles, deactivating and reactivating accounts; the order cancels the system makes when a
-  confirmation email cannot be delivered; and email retries. Each entry stores who (the staff
-  member's name at that moment, or the system), what, the subject's label (a film title, a coupon code, an order code, a person's name but never their
-  email)
-  and, for edits, each field's before and after value. Long texts (synopsis, poster) are listed as changed, not shown.
+  confirmation email cannot be delivered; and email retries. Each entry stores who (the staff member's name at that
+  moment, or the system), what, the subject's label (a film title, a coupon code, an order code, a person's name but
+  never their email) and, for edits, each field's before and after value. Long texts (synopsis, poster) are listed as
+  changed, not shown.
 - **What is not.** Reads, sign-ins, customer purchases and customer cancels (those are orders, visible in Purchases),
   and a save that changes nothing. Entries are append-only: no endpoint edits or deletes them.
 - **Same transaction.** An entry is added to the same `DbContext` as the change it describes and committed with it, so a
@@ -614,7 +614,8 @@ an account that has never signed in shows "Never". Dates are in cinema time.
   upper-case letter, a lower-case letter and a digit. No email is sent, so hand the password over yourself. Customers
   register themselves.
 - **Changing a role.** Any account can be changed, a customer included. The box office role gives full access to the
-  panel.
+  panel. Anyone can register any email with a password of their own and emails are never verified, so before giving a
+  customer account a staff role, check with the person that the account is theirs.
 - **Deactivating and reactivating.** A deactivated account cannot sign in. Accounts are never deleted, because orders
   and the activity log point at them. A deactivated customer's tickets stay valid at the door and their orders are
   untouched.
@@ -625,8 +626,8 @@ an account that has never signed in shows "Never". Dates are in cinema time.
   (`Seed__DemoUsers`), the three demo accounts cannot be changed (409 `demo_account`). Creating staff with an email that
   is already registered answers 409 `email_taken`.
 - **When a change takes effect.** On the person's next request. A role change, a deactivation or a reactivation closes
-  their sessions (see [How auth works](#how-auth-works)), and the web signs them out on their next request. Saving the
-  role an account already has, or repeating a deactivation or reactivation, changes nothing.
+  their sessions (see [How auth works](#how-auth-works)), and the web signs them out on their next request that needs
+  signing in. Saving the role an account already has, or repeating a deactivation or reactivation, changes nothing.
 - **The live connection limit.** An already open SignalR connection is not cut: it keeps receiving seat updates (and,
   for staff, the notice that a screening's occupancy changed) until it reconnects. Those messages carry no personal
   data, and the counts behind the notice need a request, which is refused.
