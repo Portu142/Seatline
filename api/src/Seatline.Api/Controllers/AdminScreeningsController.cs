@@ -26,6 +26,7 @@ public sealed class AdminScreeningsController(
     ISeatChangeNotifier notifier,
     IOccupancyNotifier occupancy,
     OrderLifecycle orders,
+    ScreeningReschedule reschedule,
     IServiceScopeFactory scopes,
     IHostApplicationLifetime lifetime,
     ILogger<AdminScreeningsController> logger) : ControllerBase
@@ -334,20 +335,29 @@ public sealed class AdminScreeningsController(
             ("movie", screening.Movie.Title, movie.Title, false),
             ("startsAt", screening.StartsAt, startsAt, false),
             ("price", screening.Price, request.Price, false));
+        var previousStartsAt = screening.StartsAt;
         screening.MovieId = movie.Id;
         screening.StartsAt = startsAt;
         screening.EndsAt = endsAt;
         screening.Price = request.Price;
-        ActivityLog.Add(
-            db,
-            await ActivityLog.ActorAsync(db, User, ct),
-            ActivityActions.ScreeningUpdated,
-            screening.Id,
-            movie.Title,
-            new { changes, notified = 0 },
-            now);
         try
         {
+            // The notices read the new time from the database, so it is saved first (same transaction).
+            var notified = 0;
+            if (timeChanged)
+            {
+                await db.SaveChangesAsync(ct);
+                notified = await reschedule.NotifyAsync(id, previousStartsAt, now, ct);
+            }
+
+            ActivityLog.Add(
+                db,
+                await ActivityLog.ActorAsync(db, User, ct),
+                ActivityActions.ScreeningUpdated,
+                screening.Id,
+                movie.Title,
+                new { changes, notified },
+                now);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
         }

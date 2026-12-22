@@ -148,6 +148,7 @@ services.AddOptions<TicketOptions>()
 services.AddSingleton<TicketCodes>();
 services.AddSingleton<QrImages>();
 services.AddScoped<TicketDocuments>();
+services.AddScoped<ScreeningReschedule>();
 services.AddScoped<TicketBackfill>();
 
 // --- Door ------------------------------------------------------------------------------------

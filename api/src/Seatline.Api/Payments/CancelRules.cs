@@ -33,4 +33,8 @@ public static class CancelRules
     public static IQueryable<OutgoingEmail> ConfirmationInFlight(this IQueryable<OutgoingEmail> emails, Guid orderId) =>
         emails.Where(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Confirmation
             && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed));
+
+    /// <summary>The time-change notices not sent yet (Pending). A move replaces them, a whole-order cancel withdraws them.</summary>
+    public static IQueryable<OutgoingEmail> PendingNotices(this IQueryable<OutgoingEmail> emails) =>
+        emails.Where(e => e.Kind == OutgoingEmailKind.Rescheduled && e.Status == OutgoingEmailStatus.Pending);
 }
