@@ -38,6 +38,19 @@ public sealed record ScreeningDto(
     string Status,
     bool IsSpectatorDay = false);
 
+/// <summary>A screening as <see cref="ScreeningDto"/>, as answered by an edit, plus how many time-change notices it wrote.</summary>
+public sealed record UpdatedScreeningDto(
+    Guid Id,
+    Guid MovieId,
+    string MovieTitle,
+    Guid AuditoriumId,
+    DateTimeOffset StartsAt,
+    DateTimeOffset EndsAt,
+    decimal Price,
+    string Status,
+    bool IsSpectatorDay,
+    int Notified);
+
 /// <summary>The counter orders a cancelled screening refunds: how many, and what staff give back, by payment method.</summary>
 public sealed record CounterRefundsDto(int Purchases, decimal Cash, decimal Card);
 
@@ -81,10 +94,17 @@ public sealed record AdminScreeningDto(
     string Status,
     int HeldSeats,
     int SoldSeats,
-    int PaidOrders = 0);
+    int PaidOrders = 0,
+    int BuyersWithoutEmail = 0);
 
 public sealed record CreateScreeningRequest(
     Guid MovieId,
     Guid AuditoriumId,
+    DateTimeOffset StartsAt,
+    [Range(typeof(decimal), "0.50", "50.00")] decimal Price);
+
+/// <summary>The new details of a screening that has not started; the auditorium cannot change.</summary>
+public sealed record UpdateScreeningRequest(
+    Guid MovieId,
     DateTimeOffset StartsAt,
     [Range(typeof(decimal), "0.50", "50.00")] decimal Price);

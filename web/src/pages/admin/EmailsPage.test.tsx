@@ -147,6 +147,32 @@ describe('EmailsPage', () => {
     }
   })
 
+  test('a failed time change notice names its kind and outcome and can be retried', async () => {
+    const notice = mail('e9', { kind: 'rescheduled', outcome: 'notToldTime', to: 'eva@seatline.dev' })
+    vi.spyOn(adminEmailsApi, 'list').mockResolvedValue(page([notice]))
+    const retry = vi.spyOn(adminEmailsApi, 'retry').mockResolvedValue(undefined)
+    await open()
+
+    const text = rows()[0].textContent ?? ''
+    expect(text).toContain('Time change notice')
+    expect(text).toContain('The customer has not been told the new time.')
+    await click(inRow(rows()[0], t.emails.retry))
+    expect(retry).toHaveBeenCalledWith('e9')
+    expect(kit.container.querySelector('[role="status"]')!.textContent).toBe(
+      'The time change notice of order A1B2C3D4 will be sent again.',
+    )
+    expect(t.emails.retryQueued('A1B2C3D4', 'cancellation')).toBe(
+      'The cancellation notice of order A1B2C3D4 will be sent again.',
+    )
+  })
+
+  test('a retrying time change notice has no Retry button', async () => {
+    const notice = mail('e8', { kind: 'rescheduled', state: 'retrying', outcome: 'retrying', lastError: null })
+    vi.spyOn(adminEmailsApi, 'list').mockResolvedValue(page([notice]))
+    await open()
+    expect(() => inRow(rows()[0], t.emails.retry)).toThrow()
+  })
+
   test('a successful retry refetches the list and the count', async () => {
     const list = vi
       .spyOn(adminEmailsApi, 'list')
@@ -162,7 +188,9 @@ describe('EmailsPage', () => {
     expect(kit.client.getQueryState(['admin', 'emails', 'count'])!.isInvalidated).toBe(true)
     await vi.waitFor(() => expect(rows()[0].textContent).toContain(t.emails.states.retrying))
     expect(() => inRow(rows()[0], t.emails.retry)).toThrow()
-    expect(kit.container.querySelector('[role="status"]')!.textContent).toContain(t.emails.retryQueued('A1B2C3D4'))
+    expect(kit.container.querySelector('[role="status"]')!.textContent).toContain(
+      t.emails.retryQueued('A1B2C3D4', 'cancellation'),
+    )
   })
 
   test('a 409 email_disabled says this installation does not send email', async () => {
@@ -172,6 +200,14 @@ describe('EmailsPage', () => {
     await click(inRow(rows()[0], t.emails.retry))
     expect(kit.container.querySelector('[role="alert"]')!.textContent).toBe(t.emails.disabled)
     expect(inRow(rows()[0], t.emails.retry).disabled).toBe(false)
+  })
+
+  test('a 409 email_superseded says a newer time change notice replaced it', async () => {
+    vi.spyOn(adminEmailsApi, 'list').mockResolvedValue(page([failedNotice]))
+    vi.spyOn(adminEmailsApi, 'retry').mockRejectedValue(new ApiError(409, 'x', { reason: 'email_superseded' }))
+    await open()
+    await click(inRow(rows()[0], t.emails.retry))
+    expect(kit.container.querySelector('[role="alert"]')!.textContent).toBe(t.emails.superseded)
   })
 
   test('any other 409 says it was already retried and refreshes the list', async () => {

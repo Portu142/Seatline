@@ -134,6 +134,16 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
     public static string Price(TicketDocument doc, decimal amount) =>
         (doc.Language == OrderLanguages.Spanish ? Spanish : English).Price(amount);
 
+    /// <summary>
+    /// The long date and the time of an instant already expressed in cinema time, worded in <paramref name="language"/>
+    /// the way <see cref="Labels"/> words the screening's own start.
+    /// </summary>
+    internal static (string Date, string Time) When(string language, DateTimeOffset local)
+    {
+        var copy = language == OrderLanguages.Spanish ? Spanish : English;
+        return (copy.Date(local, copy.Days, copy.Months), local.ToString("HH:mm", CultureInfo.InvariantCulture));
+    }
+
     public static ShowLabels Labels(TicketDocument doc)
     {
         // The API runs with invariant globalization, so day and month names come from the copy, not a culture.

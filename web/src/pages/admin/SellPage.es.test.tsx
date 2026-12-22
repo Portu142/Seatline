@@ -28,6 +28,7 @@ const dune: AdminScreening = {
   heldSeats: 0,
   soldSeats: 0,
   paidOrders: 0,
+  buyersWithoutEmail: 0,
 }
 
 let kit: ReturnType<typeof mountAdmin>

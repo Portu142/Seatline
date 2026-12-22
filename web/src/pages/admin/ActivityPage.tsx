@@ -65,7 +65,7 @@ function Row({ entry }: { entry: ActivityEntry }) {
             {open && (
               <ul className="mt-2 space-y-1 border-l-2 border-rule pl-3 text-sm text-ink-soft">
                 {changes.map((change) => (
-                  <li key={change.field}>{describeChange(change, t)}</li>
+                  <li key={change.field}>{describeChange(change, t, entry.action)}</li>
                 ))}
               </ul>
             )}

@@ -26,7 +26,7 @@ interface RowProps {
 function Row({ email, retrying, retryDisabled, onView, onRetry }: RowProps) {
   const [showFull, setShowFull] = useState(false)
   const error = email.lastError ? shortenError(email.lastError) : null
-  const canRetry = email.kind === 'cancellation' && email.state === 'failed'
+  const canRetry = email.kind !== 'confirmation' && email.state === 'failed'
   return (
     <li data-email className="py-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -122,11 +122,17 @@ export function EmailsPage() {
       setNotice(null)
       setProblem(null)
     },
-    onSuccess: (_, email) => setNotice(t.emails.retryQueued(email.orderCode)),
+    onSuccess: (_, email) => setNotice(t.emails.retryQueued(email.orderCode, email.kind)),
     onError: (error) => {
       const refusal = retryRefusal(error)
       setProblem(
-        refusal === 'email_disabled' ? t.emails.disabled : refusal ? t.emails.alreadyRetried : humanError(error),
+        refusal === 'email_disabled'
+          ? t.emails.disabled
+          : refusal === 'email_superseded'
+            ? t.emails.superseded
+            : refusal
+              ? t.emails.alreadyRetried
+              : humanError(error),
       )
     },
     // Success or a 409 both mean the row changed under us: read the list and the tab's count again.

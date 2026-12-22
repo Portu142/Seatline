@@ -148,6 +148,7 @@ services.AddOptions<TicketOptions>()
 services.AddSingleton<TicketCodes>();
 services.AddSingleton<QrImages>();
 services.AddScoped<TicketDocuments>();
+services.AddScoped<ScreeningReschedule>();
 services.AddScoped<TicketBackfill>();
 
 // --- Door ------------------------------------------------------------------------------------
@@ -169,6 +170,7 @@ services.AddOptions<EmailOptions>()
     .ValidateOnStart();
 services.AddSingleton<ITicketEmailRenderer, TicketEmailRenderer>();
 services.AddSingleton<ICancellationEmailRenderer, CancellationEmailRenderer>();
+services.AddSingleton<IRescheduleEmailRenderer, RescheduleEmailRenderer>();
 services.AddSingleton<TicketEmailComposer>();
 services.AddSingleton<IValidateOptions<SmtpOptions>, SmtpOptionsValidator>();
 services.AddOptions<SmtpOptions>()

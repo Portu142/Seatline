@@ -13,6 +13,8 @@ export interface ActivitySentence {
   whole: boolean
   method: string
   to: string
+  /** Buyers told of a screening edit. */
+  notified: number
 }
 
 /** English copy. The shape of this object is the contract every other language must fill. */
@@ -429,6 +431,8 @@ export const en = {
         `${a.who} scheduled the ${a.date} ${a.time} screening of ${a.label} in ${a.auditorium}`,
       'screening.cancelled': (a) =>
         `${a.who} cancelled the ${a.date} ${a.time} screening of ${a.label}: ${a.orders} ${a.orders === 1 ? 'order' : 'orders'} to refund, ${a.amount}`,
+      'screening.updated': (a) =>
+        `${a.who} changed the screening of ${a.label}${a.date === '—' ? '' : ` on ${a.date} at ${a.time}`}${a.notified > 0 ? ` and notified ${a.notified} ${a.notified === 1 ? 'buyer' : 'buyers'}` : ''}`,
       'tariff.created': (a) => `${a.who} created the tariff ${a.label}`,
       'tariff.updated': (a) => `${a.who} edited the tariff ${a.label}`,
       'tariff.activated': (a) => `${a.who} activated the tariff ${a.label}`,
@@ -466,6 +470,8 @@ export const en = {
       requiresProof: 'Requires proof',
       sortOrder: 'Order',
     } as Record<string, string>,
+    /** Labels of a screening edit's rows; kept apart so other entries' labels are unaffected. */
+    screeningFields: { movie: 'Film', startsAt: 'Time', price: 'Price' } as Record<string, string>,
     redacted: {
       synopsis: 'Changed the synopsis',
       synopsisEs: 'Changed the Spanish synopsis',
@@ -476,7 +482,7 @@ export const en = {
   emails: {
     title: 'Emails',
     intro:
-      'Emails that could not be delivered or are being retried. Cancellation notices that failed can be sent again.',
+      'Emails that could not be delivered or are being retried. Cancellation and time change notices that failed can be sent again.',
     list: 'Failed and retrying emails',
     loading: 'Loading the emails…',
     loadError: 'Could not load the emails.',
@@ -485,7 +491,7 @@ export const en = {
     neverRendered: 'This email was never rendered, so there is nothing to show.',
     loadMore: 'Load more',
     loadingMore: 'Loading…',
-    kinds: { confirmation: 'Confirmation', cancellation: 'Cancellation notice' },
+    kinds: { confirmation: 'Confirmation', cancellation: 'Cancellation notice', rescheduled: 'Time change notice' },
     states: { failed: 'Failed', retrying: 'Retrying' },
     attempts: (done: number, max: number) => `${done} of ${max}`,
     attemptsLabel: 'Attempts',
@@ -496,14 +502,17 @@ export const en = {
       refunded: 'The purchase was cancelled and refunded.',
       kept: 'The customer has the tickets but not the email.',
       notTold: 'The customer has not been told their purchase was cancelled.',
+      notToldTime: 'The customer has not been told the new time.',
       retrying: (next: string | null) => (next ? `Still trying. Next attempt: ${next}` : 'Still trying.'),
     },
     view: 'View email',
     retry: 'Retry',
     retrying: 'Retrying…',
-    retryQueued: (code: string) => `The cancellation notice of order ${code} will be sent again.`,
+    retryQueued: (code: string, kind: string) =>
+      `The ${kind === 'rescheduled' ? 'time change' : 'cancellation'} notice of order ${code} will be sent again.`,
     disabled: 'This installation does not send email, so there is nothing to retry.',
     alreadyRetried: 'Someone already retried this notice.',
+    superseded: 'A newer time change notice replaced this one.',
     viewerTitle: 'Stored email',
   },
   sell: {
@@ -817,6 +826,16 @@ export const en = {
     confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
       `Cancel "${title}" at ${time}? ${orders} ${orders === 1 ? 'purchase' : 'purchases'} (${seats} ${seats === 1 ? 'seat' : 'seats'}) will be refunded in full.`,
     alreadyStarted: 'Already started',
+    edit: 'Edit',
+    editLabel: (title: string, time: string) => `Edit ${title} at ${time}`,
+    saved: 'Saved.',
+    savedTold: (buyers: number) => `Saved. ${buyers} ${buyers === 1 ? 'buyer' : 'buyers'} will be told.`,
+    confirmMove: (seats: number, buyers: number, emailed: number, noEmail: number) =>
+      `${seats} ${seats === 1 ? 'seat is' : 'seats are'} sold to ${buyers} ${buyers === 1 ? 'buyer' : 'buyers'}. ` +
+      `${emailed} will get an email with the new time.` +
+      (noEmail > 0
+        ? ` ${noEmail} counter ${noEmail === 1 ? 'purchase has' : 'purchases have'} no email: tell them at the box office.`
+        : ''),
   },
   screeningForm: {
     movie: 'Movie',
@@ -832,6 +851,18 @@ export const en = {
       `${hall}. Ends at ${end}, including ${minutes} minutes of cleaning.`,
     endPending: (hall: string) => `${hall}. The end time appears once you pick a movie and a start time.`,
     overlap: 'It overlaps another screening in this hall, counting the cleaning time between them.',
+    editTitle: 'Edit screening',
+    save: 'Save',
+    movieLocked: 'It has sales; to change the film, cancel it and create a new one.',
+    tooClose: 'With sales, a screening can only be moved more than 2 hours before it starts.',
+    priceNote: 'The new price applies to new sales only.',
+    refusals: {
+      screening_started: "This screening has already started, so it can't be edited.",
+      screening_cancelled: "This screening is cancelled, so it can't be edited.",
+      has_sales: 'It has sales or a purchase in progress, so the film cannot change.',
+      unknown: 'The screening could not be saved. Reload and try again.',
+      sale_in_progress: 'A sale is being completed for this screening. Try again in a moment.',
+    },
     errors: {
       movie: 'Choose a movie',
       date: 'Choose a date',

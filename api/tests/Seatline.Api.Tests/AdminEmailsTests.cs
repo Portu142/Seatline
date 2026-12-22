@@ -369,6 +369,133 @@ public sealed class AdminEmailsTests(SeatlineApiFactory factory)
         Assert.Single(await RetriedEntriesAsync(orderId));
     }
 
+    private async Task<Guid> AddRescheduledAsync(
+        Guid orderId, OutgoingEmailStatus status, int attempts = 6, string? html = "<p>moved</p>")
+    {
+        var id = Guid.NewGuid();
+        await factory.WithDbAsync(async db =>
+        {
+            db.OutgoingEmails.Add(new OutgoingEmail
+            {
+                Id = id,
+                OrderId = orderId,
+                Kind = OutgoingEmailKind.Rescheduled,
+                To = "customer@test.seatline.dev",
+                Subject = "New time",
+                HtmlBody = html,
+                TextBody = "moved",
+                Language = "en",
+                Status = status,
+                Attempts = attempts,
+                NextAttemptAt = DateTimeOffset.UtcNow,
+                LastError = "smtp down",
+                CreatedAt = DateTimeOffset.UtcNow,
+                PreviousStartsAt = DateTimeOffset.UtcNow.AddDays(1),
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+        return id;
+    }
+
+    [Fact]
+    public async Task Several_rescheduled_rows_of_one_order_can_be_stored()
+    {
+        var orderId = await OrderAsync();
+
+        var first = await AddRescheduledAsync(orderId, OutgoingEmailStatus.Sent, 1);
+        var second = await AddRescheduledAsync(orderId, OutgoingEmailStatus.Pending, 0);
+
+        var rows = await factory.WithDbAsync(db => db.OutgoingEmails.AsNoTracking()
+            .Where(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Rescheduled).Select(e => e.Id).ToListAsync(Ct));
+        Assert.Equal(new[] { first, second }.Order(), rows.Order());
+        Assert.NotNull((await RowAsync(first)).PreviousStartsAt);
+    }
+
+    [Fact]
+    public async Task A_failed_rescheduled_row_is_listed_as_not_told_the_time_and_counts()
+    {
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+        var before = (await admin.GetFromJsonAsync<FailedNoticesDto>("/api/admin/emails/count", Ct))!.FailedNotices;
+        var orderId = await OrderAsync();
+        var retrying = await OrderAsync();
+        var failed = await AddRescheduledAsync(orderId, OutgoingEmailStatus.Failed);
+        await AddRescheduledAsync(retrying, OutgoingEmailStatus.Pending, 2);
+
+        var all = await AllAsync(admin);
+        var after = (await admin.GetFromJsonAsync<FailedNoticesDto>("/api/admin/emails/count", Ct))!.FailedNotices;
+
+        var listed = Assert.Single(all, e => e.OrderId == orderId);
+        Assert.Equal(failed, listed.Id);
+        Assert.Equal(("rescheduled", "failed", "notToldTime"), (listed.Kind, listed.State, listed.Outcome));
+        var pending = Assert.Single(all, e => e.OrderId == retrying);
+        Assert.Equal(("rescheduled", "retrying", "retrying"), (pending.Kind, pending.State, pending.Outcome));
+        Assert.Equal(before + 1, after);
+    }
+
+    [Fact]
+    public async Task A_rescheduled_row_can_be_viewed_with_qr_images()
+    {
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+        var orderId = await OrderAsync();
+        var ticket = await factory.WithDbAsync(db => db.Tickets.Where(t => t.OrderId == orderId).Select(t => t.Id).FirstAsync(Ct));
+        var id = await AddRescheduledAsync(
+            orderId, OutgoingEmailStatus.Failed, html: $"<img src=\"{TicketEmailRenderer.QrPlaceholder(ticket)}\">");
+
+        var view = await admin.GetFromJsonAsync<OrderEmailDto>($"/api/admin/emails/{id}", Ct);
+
+        Assert.Equal("Failed", view!.Status);
+        Assert.Equal(1, CountOf(view.Html, "src=\"data:image/png;base64,"));
+        Assert.DoesNotContain("{{qr:", view.Html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Retry_of_a_failed_rescheduled_row_resets_it_and_records_email_retried()
+    {
+        using var host = HostWith(emailEnabled: true);
+        using var admin = await AdminOfAsync(host);
+        var orderId = await OrderAsync();
+        var id = await AddRescheduledAsync(orderId, OutgoingEmailStatus.Failed);
+
+        var response = await admin.PostAsync($"/api/admin/emails/{id}/retry", null, Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var row = await RowAsync(id);
+        Assert.Equal(OutgoingEmailStatus.Pending, row.Status);
+        Assert.Equal(0, row.Attempts);
+        Assert.Single(await RetriedEntriesAsync(orderId));
+        Assert.DoesNotContain(await AllAsync(admin), e => e.Id == id);
+    }
+
+    [Fact]
+    public async Task Retry_of_a_rescheduled_row_replaced_by_a_newer_notice_is_409_email_superseded()
+    {
+        using var host = HostWith(emailEnabled: true);
+        using var admin = await AdminOfAsync(host);
+        var orderId = await OrderAsync();
+        var old = await AddRescheduledAsync(orderId, OutgoingEmailStatus.Failed);
+        await AddRescheduledAsync(orderId, OutgoingEmailStatus.Pending, 0);
+
+        var response = await admin.PostAsync($"/api/admin/emails/{old}/retry", null, Ct);
+
+        await AssertConflictAsync(response, "email_superseded");
+        Assert.Equal(OutgoingEmailStatus.Failed, (await RowAsync(old)).Status);
+        Assert.Empty(await RetriedEntriesAsync(orderId));
+    }
+
+    [Fact]
+    public async Task Retry_of_a_failed_rescheduled_row_is_allowed_when_the_newer_notice_was_withdrawn()
+    {
+        using var host = HostWith(emailEnabled: true);
+        using var admin = await AdminOfAsync(host);
+        var orderId = await OrderAsync();
+        var old = await AddRescheduledAsync(orderId, OutgoingEmailStatus.Failed);
+        await AddRescheduledAsync(orderId, OutgoingEmailStatus.Withdrawn, 0);
+
+        var response = await admin.PostAsync($"/api/admin/emails/{old}/retry", null, Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
     /// <summary>
     /// A host on the shared database. While sending is on the real outbox sender must not run: it would claim and fail
     /// every due Pending row of the shared database (these tests' and other tests'), so it is swapped for a no-op.

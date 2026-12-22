@@ -624,6 +624,16 @@ public sealed class PaymentEventHandler(
             order.RefundReason = reason;
         }
 
+        if (closes)
+        {
+            // The order is closed, so a time-change notice not sent yet (its QR codes are cancelled) must not go out.
+            // Also on "no email, no charge", which closes the order too; a partial cancel keeps the notice.
+            await db.OutgoingEmails
+                .Where(e => e.OrderId == orderId)
+                .PendingNotices()
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn), ct);
+        }
+
         if (!undeliverable)
         {
             // A confirmation not sent yet must never go out now (its QR codes are cancelled). The sender only claims

@@ -93,3 +93,14 @@ export function ticketCode(ticketId: string): string {
   const payload = `SL1.${ticketId.replaceAll('-', '')}`
   return `${payload}.${createHmac('sha256', ticketsKey).update(payload).digest('base64url')}`
 }
+
+export const mailpitUrl = process.env.E2E_MAILPIT_URL ?? 'http://localhost:8025'
+
+/** The messages Mailpit holds for one recipient with exactly this subject. */
+export async function mailpitMessages(request: APIRequestContext, to: string, subject: string) {
+  const response = await request.get(`${mailpitUrl}/api/v1/search`, { params: { query: `to:${to} subject:"${subject}"` } })
+  expect(response.ok(), 'search Mailpit').toBeTruthy()
+  return ((await response.json()) as { messages: { ID: string; Subject: string }[] }).messages.filter(
+    (message) => message.Subject === subject,
+  )
+}

@@ -291,6 +291,78 @@ public sealed class EmailSenderTests(SeatlineApiFactory factory)
         Assert.Equal(OrderStatus.Paid, order.Status);
     }
 
+    private Task<OutgoingEmail> RescheduledRowAsync(Guid orderId) =>
+        factory.WithDbAsync(db => db.OutgoingEmails.AsNoTracking()
+            .SingleAsync(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Rescheduled, Ct));
+
+    private Task AddRescheduledRowAsync(Guid orderId, DateTimeOffset due, bool withBody) =>
+        factory.WithDbAsync(async db =>
+        {
+            db.OutgoingEmails.Add(new OutgoingEmail
+            {
+                Id = Guid.NewGuid(),
+                OrderId = orderId,
+                Kind = OutgoingEmailKind.Rescheduled,
+                To = "customer@example.com",
+                Language = "en",
+                Subject = withBody ? "A new time" : null,
+                HtmlBody = withBody ? "<p>New time</p>" : null,
+                TextBody = withBody ? "New time" : null,
+                Status = OutgoingEmailStatus.Pending,
+                PreviousStartsAt = due.AddDays(30),
+                CreatedAt = due,
+                NextAttemptAt = due,
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+
+    [Fact]
+    public async Task A_rescheduled_row_without_a_body_is_rendered_and_sent_with_qr_images()
+    {
+        var sender = NewSender();
+        using var host = sender.Host;
+        var orderId = await PayAsync(host, "C1", "C2");
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+        await AddRescheduledRowAsync(orderId, sender.Clock.GetUtcNow(), withBody: false);
+
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+
+        var message = sender.Smtp.Sent.Last();
+        Assert.Contains("has a new time", message.Subject);
+        Assert.Equal(2, InlineImages(message).Count);
+        Assert.DoesNotContain("{{qr:", message.HtmlBody);
+        var row = await RescheduledRowAsync(orderId);
+        Assert.Equal(OutgoingEmailStatus.Sent, row.Status);
+        Assert.Equal(message.Subject, row.Subject);
+    }
+
+    [Fact]
+    public async Task A_failed_rescheduled_email_does_not_cancel_the_order()
+    {
+        var sender = NewSender();
+        using var host = sender.Host;
+        var orderId = await PayAsync(host, "C3");
+        Assert.Equal(1, await sender.Worker.SendDueAsync(Ct));
+        await AddRescheduledRowAsync(orderId, sender.Clock.GetUtcNow(), withBody: true);
+        sender.Smtp.Fail = true;
+
+        for (var attempt = 1; attempt <= EmailRetry.MaxAttempts; attempt++)
+        {
+            await sender.Worker.SendDueAsync(Ct);
+            var current = await RescheduledRowAsync(orderId);
+            Assert.Equal(attempt, current.Attempts);
+            if (attempt < EmailRetry.MaxAttempts)
+            {
+                sender.Clock.Advance(current.NextAttemptAt - sender.Clock.GetUtcNow());
+            }
+        }
+
+        Assert.Equal(OutgoingEmailStatus.Failed, (await RescheduledRowAsync(orderId)).Status);
+        Assert.Empty(sender.Undeliverable.Orders);
+        var order = await factory.WithDbAsync(db => db.Orders.AsNoTracking().SingleAsync(o => o.Id == orderId, Ct));
+        Assert.Equal(OrderStatus.Paid, order.Status);
+    }
+
     [Fact]
     public async Task A_cancellation_email_is_sent_once_without_attachments()
     {

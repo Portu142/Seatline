@@ -61,6 +61,8 @@ export interface AdminScreening extends Screening {
   soldSeats: number
   /** Paid orders on this screening; cancelling it refunds each one. */
   paidOrders: number
+  /** Buyers among them that cannot be emailed (counter purchases with no address). */
+  buyersWithoutEmail: number
 }
 
 /** What cancelling a screening leaves to give back at the counter (counter sales are not refunded by the gateway). */
@@ -72,6 +74,19 @@ export interface CounterRefunds {
 
 export interface CancelledScreening extends Screening {
   counterRefunds: CounterRefunds
+}
+
+/** A screening as an edit answers it: `notified` is how many time change notices the edit wrote. */
+export interface UpdatedScreening extends Screening {
+  notified?: number
+}
+
+/** What an edit sends: the auditorium never changes, so it is not part of it. */
+export interface UpdateScreeningInput {
+  movieId: string
+  /** ISO UTC instant. */
+  startsAt: string
+  price: number
 }
 
 export interface CreateScreeningInput {
@@ -159,5 +174,7 @@ export const catalogApi = {
   adminScreenings: (date: string) =>
     apiFetch<AdminScreening[]>(`/api/admin/screenings?date=${encodeURIComponent(date)}`),
   createScreening: (input: CreateScreeningInput) => apiFetch<Screening>('/api/admin/screenings', json('POST', input)),
+  updateScreening: (id: string, input: UpdateScreeningInput) =>
+    apiFetch<UpdatedScreening>(`/api/admin/screenings/${id}`, json('PUT', input)),
   cancelScreening: (id: string) => apiFetch<CancelledScreening>(`/api/admin/screenings/${id}/cancel`, json('POST')),
 }

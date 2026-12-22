@@ -6,7 +6,7 @@ import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys, type AdminScreening, type CounterRefunds } from '../../lib/catalog'
 import { clientErrorMessage } from '../../lib/errors'
-import { formatDay, formatTime, nextDays } from '../../lib/dates'
+import { cinemaDays, formatCinemaTime, formatDay } from '../../lib/dates'
 import { ScreeningForm } from './ScreeningForm'
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
@@ -16,9 +16,11 @@ const HALL_SEATS = 200
 
 export function ScreeningsPage() {
   const queryClient = useQueryClient()
-  const [days] = useState(() => nextDays(7))
+  const [days] = useState(() => cinemaDays(7))
   const [date, setDate] = useState(days[0])
   const [adding, setAdding] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
   const [counterRefunds, setCounterRefunds] = useState<CounterRefunds | null>(null)
 
@@ -26,6 +28,9 @@ export function ScreeningsPage() {
     queryKey: queryKeys.adminScreenings(date),
     queryFn: () => catalogApi.adminScreenings(date),
   })
+
+  /** Read from the list so that a refresh after a refused save updates what the form knows. */
+  const editing = screenings.data?.find((s) => s.id === editingId) ?? null
 
   const cancel = useMutation({
     mutationFn: (id: string) => catalogApi.cancelScreening(id),
@@ -38,7 +43,7 @@ export function ScreeningsPage() {
   })
 
   const onCancel = (screening: AdminScreening) => {
-    const time = formatTime(screening.startsAt)
+    const time = formatCinemaTime(screening.startsAt)
     const question =
       screening.paidOrders > 0
         ? t.screenings.confirmCancelWithSales(screening.movieTitle, time, screening.paidOrders, screening.soldSeats)
@@ -46,6 +51,7 @@ export function ScreeningsPage() {
     if (!window.confirm(question)) return
     setCancelError(null)
     setCounterRefunds(null)
+    setSaved(null)
     cancel.mutate(screening.id)
   }
 
@@ -53,21 +59,37 @@ export function ScreeningsPage() {
     setDate(day)
     setCancelError(null)
     setCounterRefunds(null)
+    setSaved(null)
   }
 
   const cancelButton = (s: AdminScreening) => {
     const hasStarted = new Date(s.startsAt).getTime() <= screenings.dataUpdatedAt
     return (
       <div className="flex flex-col items-end gap-1">
-        <button
-          type="button"
-          onClick={() => onCancel(s)}
-          disabled={cancel.isPending || hasStarted}
-          aria-label={t.screenings.cancelLabel(s.movieTitle, formatTime(s.startsAt))}
-          className="btn-secondary py-1.5"
-        >
-          {t.admin.cancel}
-        </button>
+        <div className="flex gap-2">
+          {!hasStarted && (
+            <button
+              type="button"
+              onClick={() => {
+                setSaved(null)
+                setEditingId(s.id)
+              }}
+              aria-label={t.screenings.editLabel(s.movieTitle, formatCinemaTime(s.startsAt))}
+              className="btn-secondary py-1.5"
+            >
+              {t.screenings.edit}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onCancel(s)}
+            disabled={cancel.isPending || hasStarted}
+            aria-label={t.screenings.cancelLabel(s.movieTitle, formatCinemaTime(s.startsAt))}
+            className="btn-secondary py-1.5"
+          >
+            {t.admin.cancel}
+          </button>
+        </div>
         {hasStarted && <span className="text-xs text-ink-soft">{t.screenings.alreadyStarted}</span>}
       </div>
     )
@@ -79,7 +101,14 @@ export function ScreeningsPage() {
         <h2 id="screenings-heading" className="font-display text-4xl">
           {t.admin.screenings}
         </h2>
-        <button type="button" onClick={() => setAdding(true)} className="btn-primary">
+        <button
+          type="button"
+          onClick={() => {
+            setSaved(null)
+            setAdding(true)
+          }}
+          className="btn-primary"
+        >
           {t.screenings.add}
         </button>
       </div>
@@ -103,6 +132,12 @@ export function ScreeningsPage() {
       {cancelError && (
         <p role="alert" className="mt-4 alert">
           {cancelError}
+        </p>
+      )}
+
+      {saved && (
+        <p role="status" className="mt-4 alert">
+          {saved}
         </p>
       )}
 
@@ -140,8 +175,10 @@ export function ScreeningsPage() {
                 <li key={s.id} className="flex items-center gap-x-4 py-3.5">
                   <div className="min-w-0 flex-1">
                     <p className={struck}>
-                      <span className="font-display text-2xl">{formatTime(s.startsAt)}</span>
-                      <span className="ml-1.5 text-sm text-ink-soft">{t.screenings.until(formatTime(s.endsAt))}</span>
+                      <span className="font-display text-2xl">{formatCinemaTime(s.startsAt)}</span>
+                      <span className="ml-1.5 text-sm text-ink-soft">
+                        {t.screenings.until(formatCinemaTime(s.endsAt))}
+                      </span>
                     </p>
                     <p className={`font-medium ${struck}`}>{s.movieTitle}</p>
                     <p className="text-sm text-ink-soft tabular-nums">
@@ -183,8 +220,10 @@ export function ScreeningsPage() {
                 return (
                   <tr key={s.id} className="border-b border-rule">
                     <td className={`py-3.5 pr-4 whitespace-nowrap ${struck}`}>
-                      <span className="font-display text-2xl">{formatTime(s.startsAt)}</span>
-                      <span className="ml-1.5 text-sm text-ink-soft">{t.screenings.until(formatTime(s.endsAt))}</span>
+                      <span className="font-display text-2xl">{formatCinemaTime(s.startsAt)}</span>
+                      <span className="ml-1.5 text-sm text-ink-soft">
+                        {t.screenings.until(formatCinemaTime(s.endsAt))}
+                      </span>
                     </td>
                     <td className={`py-3.5 pr-4 font-medium ${struck}`}>{s.movieTitle}</td>
                     <td className={`hidden py-3.5 pr-4 sm:table-cell ${struck}`}>{euro.format(s.price)}</td>
@@ -215,8 +254,30 @@ export function ScreeningsPage() {
         </>
       )}
 
+      <Dialog open={editing !== null} onClose={() => setEditingId(null)} title={t.screeningForm.editTitle}>
+        {editing && (
+          <ScreeningForm
+            key={editing.id}
+            defaultDate={date}
+            screening={editing}
+            onDone={(status) => {
+              setEditingId(null)
+              if (status) setSaved(status)
+            }}
+          />
+        )}
+      </Dialog>
+
       <Dialog open={adding} onClose={() => setAdding(false)} title={t.screenings.add}>
-        {adding && <ScreeningForm defaultDate={date} onDone={() => setAdding(false)} />}
+        {adding && (
+          <ScreeningForm
+            defaultDate={date}
+            onDone={() => {
+              setSaved(null)
+              setAdding(false)
+            }}
+          />
+        )}
       </Dialog>
     </section>
   )

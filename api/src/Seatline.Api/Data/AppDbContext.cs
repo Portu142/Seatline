@@ -184,8 +184,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
                 .HasDefaultValue(OutgoingEmailKind.Confirmation);
             email.Property(e => e.LastError).HasMaxLength(2000);
 
-            // One email of each kind per order and refund; NULLS NOT DISTINCT keeps it to one confirmation (no refund).
-            email.HasIndex(e => new { e.OrderId, e.Kind, e.RefundId }).IsUnique().AreNullsDistinct(false);
+            // One confirmation per order and one cancellation per refund; NULLS NOT DISTINCT keeps it to one
+            // confirmation (no refund). Time-change notices are outside the index: an order may have several.
+            email.HasIndex(e => new { e.OrderId, e.Kind, e.RefundId })
+                .IsUnique()
+                .AreNullsDistinct(false)
+                .HasFilter("\"Kind\" IN ('Confirmation', 'Cancellation')");
             email.HasIndex(e => e.RefundId);
 
             // The sender's claim query: due Pending rows.

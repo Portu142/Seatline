@@ -88,3 +88,26 @@ test('the empty state speaks Spanish', async () => {
   await vi.waitFor(() => expect(kit.container.textContent).toContain('Ningún correo ha fallado.'))
   expect(kit.container.textContent).toContain('Lo que no se pueda entregar aparecerá aquí.')
 })
+
+test('a failed time change notice speaks Spanish and can be retried', async () => {
+  vi.mocked(adminEmailsApi.list).mockResolvedValue({
+    emails: [{ ...failed, kind: 'rescheduled', outcome: 'notToldTime' }],
+    next: null,
+    failedNotices: 1,
+  })
+  await act(async () => {
+    kit.render(
+      <MemoryRouter>
+        <EmailsPage />
+      </MemoryRouter>,
+    )
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  await vi.waitFor(() => expect(kit.container.textContent).toContain('ana@seatline.dev'))
+  const text = kit.container.textContent ?? ''
+  expect(text).toContain('Aviso de cambio de hora')
+  expect(text).toContain('El cliente no sabe la nueva hora.')
+  expect([...kit.container.querySelectorAll('button')].map((b) => b.textContent)).toContain('Reintentar')
+})
