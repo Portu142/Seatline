@@ -126,7 +126,13 @@ export function EmailsPage() {
     onError: (error) => {
       const refusal = retryRefusal(error)
       setProblem(
-        refusal === 'email_disabled' ? t.emails.disabled : refusal ? t.emails.alreadyRetried : humanError(error),
+        refusal === 'email_disabled'
+          ? t.emails.disabled
+          : refusal === 'email_superseded'
+            ? t.emails.superseded
+            : refusal
+              ? t.emails.alreadyRetried
+              : humanError(error),
       )
     },
     // Success or a 409 both mean the row changed under us: read the list and the tab's count again.

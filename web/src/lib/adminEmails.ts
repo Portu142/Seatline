@@ -31,7 +31,7 @@ export interface AdminEmailPage {
 }
 
 /** Why the API refused a retry (the `reason` of its 409). */
-export type RetryRefusal = 'email_not_failed' | 'not_a_cancellation' | 'email_disabled'
+export type RetryRefusal = 'email_not_failed' | 'not_a_cancellation' | 'email_disabled' | 'email_superseded'
 
 export const adminEmailsApi = {
   list: (before?: string) =>

@@ -17,6 +17,7 @@ public static class EmailRetryRefusals
     public const string NotFailed = "email_not_failed";
     public const string NotACancellation = "not_a_cancellation";
     public const string Disabled = "email_disabled";
+    public const string Superseded = "email_superseded";
 }
 
 /// <summary>
@@ -151,7 +152,7 @@ public sealed class AdminEmailQueries(
     }
 
     /// <summary>
-    /// Puts a Failed cancellation or time-change notice back in the queue (attempts reset, due now) and records <c>email.retried</c>,
+    /// Puts a Failed cancellation or time-change notice back in the queue (attempts reset, due now; a time-change notice a newer one replaced is refused) and records <c>email.retried</c>,
     /// in one transaction. Returns null on success, else the reason (<see cref="EmailRetryRefusals"/>). Of two parallel
     /// calls only one changes the row; the other finds it no longer Failed.
     /// </summary>
@@ -165,7 +166,10 @@ public sealed class AdminEmailQueries(
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var changed = options.Value.Enabled
             ? await db.OutgoingEmails
-                .Where(e => e.Id == id && e.Status == failed && (e.Kind == cancellation || e.Kind == rescheduled))
+                .Where(e => e.Id == id && e.Status == failed && (e.Kind == cancellation || e.Kind == rescheduled)
+                    && !(e.Kind == rescheduled && db.OutgoingEmails.Any(n =>
+                        n.OrderId == e.OrderId && n.Kind == rescheduled && n.CreatedAt > e.CreatedAt
+                        && n.Status != OutgoingEmailStatus.Withdrawn)))
                 .ExecuteUpdateAsync(
                     s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Pending)
                         .SetProperty(e => e.Attempts, 0)
@@ -178,11 +182,19 @@ public sealed class AdminEmailQueries(
         {
             var row = await db.OutgoingEmails.AsNoTracking()
                 .Where(e => e.Id == id)
-                .Select(e => new { e.Status, e.Kind })
+                .Select(e => new
+                {
+                    e.Status,
+                    e.Kind,
+                    Superseded = e.Kind == rescheduled && db.OutgoingEmails.Any(n =>
+                        n.OrderId == e.OrderId && n.Kind == rescheduled && n.CreatedAt > e.CreatedAt
+                        && n.Status != OutgoingEmailStatus.Withdrawn),
+                })
                 .FirstOrDefaultAsync(ct);
             return row is null ? EmailRetryRefusals.NotFound
                 : row.Status != failed ? EmailRetryRefusals.NotFailed
                 : row.Kind == OutgoingEmailKind.Confirmation ? EmailRetryRefusals.NotACancellation
+                : row.Superseded ? EmailRetryRefusals.Superseded
                 : EmailRetryRefusals.Disabled;
         }
 

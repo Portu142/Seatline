@@ -26,6 +26,8 @@ public sealed class ScreeningReschedule(
         Guid screeningId, DateTimeOffset previousStartsAt, DateTimeOffset now, CancellationToken ct)
     {
         var sendingEnabled = emailOptions.Value.Enabled;
+        var newStartsAt = await db.Screenings.AsNoTracking()
+            .Where(s => s.Id == screeningId).Select(s => s.StartsAt).SingleAsync(ct);
         var orderIds = await ScreeningBuyers.Of(db, screeningId).Select(o => o.Id).ToListAsync(ct);
         var written = 0;
         foreach (var orderId in orderIds)
@@ -36,11 +38,12 @@ public sealed class ScreeningReschedule(
                 continue; // a counter sale with no address: nobody to tell
             }
 
-            // The customer last heard of the earliest time an unsent notice still carried; each notice replaces it.
-            // A notice the sender holds a lease on is being sent right now: it is left alone and counts as heard of,
-            // so the new notice starts from this move's old time.
+            // The customer last heard of the earliest time an undelivered notice (Pending or Failed) still carried;
+            // each notice replaces it. A notice the sender holds a lease on is being sent right now: it is left alone
+            // and counts as heard of, so the new notice starts from this move's old time.
             var unsent = await db.OutgoingEmails.AsNoTracking()
-                .Where(e => e.OrderId == orderId).PendingNotices()
+                .Where(e => e.OrderId == orderId && e.Kind == OutgoingEmailKind.Rescheduled
+                    && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed))
                 .OrderBy(e => e.CreatedAt).ThenBy(e => e.Id)
                 .Select(e => new { e.Id, e.PreviousStartsAt, e.LeaseUntil })
                 .ToListAsync(ct);
@@ -50,7 +53,8 @@ public sealed class ScreeningReschedule(
             {
                 var ids = free.Select(e => e.Id).ToList();
                 var withdrawn = await db.OutgoingEmails
-                    .Where(e => ids.Contains(e.Id) && e.Status == OutgoingEmailStatus.Pending
+                    .Where(e => ids.Contains(e.Id)
+                        && (e.Status == OutgoingEmailStatus.Pending || e.Status == OutgoingEmailStatus.Failed)
                         && (e.LeaseUntil == null || e.LeaseUntil <= now))
                     .ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, OutgoingEmailStatus.Withdrawn), ct);
                 if (unsent.Count == free.Count && withdrawn == free.Count)
@@ -59,8 +63,12 @@ public sealed class ScreeningReschedule(
                 }
             }
 
-            db.OutgoingEmails.Add(composer.ComposeRescheduled(document, previous, sendingEnabled, now));
-            written++;
+            // Moved back to the time the customer already knows: nothing to tell.
+            if (previous != newStartsAt)
+            {
+                db.OutgoingEmails.Add(composer.ComposeRescheduled(document, previous, sendingEnabled, now));
+                written++;
+            }
 
             await RenderPendingConfirmationAsync(orderId, document, sendingEnabled, now, ct);
         }

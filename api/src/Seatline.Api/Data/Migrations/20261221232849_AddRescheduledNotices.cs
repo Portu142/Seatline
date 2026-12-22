@@ -33,6 +33,9 @@ namespace Seatline.Api.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // The restored unique index has no room for several rows per order, and the kind would be unknown.
+            migrationBuilder.Sql("DELETE FROM \"OutgoingEmails\" WHERE \"Kind\" = 'Rescheduled'");
+
             migrationBuilder.DropIndex(
                 name: "IX_OutgoingEmails_OrderId_Kind_RefundId",
                 table: "OutgoingEmails");

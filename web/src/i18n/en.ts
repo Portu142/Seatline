@@ -512,6 +512,7 @@ export const en = {
       `The ${kind === 'rescheduled' ? 'time change' : 'cancellation'} notice of order ${code} will be sent again.`,
     disabled: 'This installation does not send email, so there is nothing to retry.',
     alreadyRetried: 'Someone already retried this notice.',
+    superseded: 'A newer time change notice replaced this one.',
     viewerTitle: 'Stored email',
   },
   sell: {

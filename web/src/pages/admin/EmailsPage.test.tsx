@@ -202,6 +202,14 @@ describe('EmailsPage', () => {
     expect(inRow(rows()[0], t.emails.retry).disabled).toBe(false)
   })
 
+  test('a 409 email_superseded says a newer time change notice replaced it', async () => {
+    vi.spyOn(adminEmailsApi, 'list').mockResolvedValue(page([failedNotice]))
+    vi.spyOn(adminEmailsApi, 'retry').mockRejectedValue(new ApiError(409, 'x', { reason: 'email_superseded' }))
+    await open()
+    await click(inRow(rows()[0], t.emails.retry))
+    expect(kit.container.querySelector('[role="alert"]')!.textContent).toBe(t.emails.superseded)
+  })
+
   test('any other 409 says it was already retried and refreshes the list', async () => {
     const list = vi.spyOn(adminEmailsApi, 'list').mockResolvedValue(page([failedNotice]))
     vi.spyOn(adminEmailsApi, 'retry').mockRejectedValue(new ApiError(409, 'x', { reason: 'email_not_failed' }))

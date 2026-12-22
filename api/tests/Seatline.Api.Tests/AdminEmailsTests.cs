@@ -466,6 +466,36 @@ public sealed class AdminEmailsTests(SeatlineApiFactory factory)
         Assert.DoesNotContain(await AllAsync(admin), e => e.Id == id);
     }
 
+    [Fact]
+    public async Task Retry_of_a_rescheduled_row_replaced_by_a_newer_notice_is_409_email_superseded()
+    {
+        using var host = HostWith(emailEnabled: true);
+        using var admin = await AdminOfAsync(host);
+        var orderId = await OrderAsync();
+        var old = await AddRescheduledAsync(orderId, OutgoingEmailStatus.Failed);
+        await AddRescheduledAsync(orderId, OutgoingEmailStatus.Pending, 0);
+
+        var response = await admin.PostAsync($"/api/admin/emails/{old}/retry", null, Ct);
+
+        await AssertConflictAsync(response, "email_superseded");
+        Assert.Equal(OutgoingEmailStatus.Failed, (await RowAsync(old)).Status);
+        Assert.Empty(await RetriedEntriesAsync(orderId));
+    }
+
+    [Fact]
+    public async Task Retry_of_a_failed_rescheduled_row_is_allowed_when_the_newer_notice_was_withdrawn()
+    {
+        using var host = HostWith(emailEnabled: true);
+        using var admin = await AdminOfAsync(host);
+        var orderId = await OrderAsync();
+        var old = await AddRescheduledAsync(orderId, OutgoingEmailStatus.Failed);
+        await AddRescheduledAsync(orderId, OutgoingEmailStatus.Withdrawn, 0);
+
+        var response = await admin.PostAsync($"/api/admin/emails/{old}/retry", null, Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
     /// <summary>
     /// A host on the shared database. While sending is on the real outbox sender must not run: it would claim and fail
     /// every due Pending row of the shared database (these tests' and other tests'), so it is swapped for a no-op.

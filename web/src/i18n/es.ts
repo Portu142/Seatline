@@ -502,6 +502,7 @@ export const es: Messages = {
       `El aviso de ${kind === 'rescheduled' ? 'cambio de hora' : 'cancelación'} de la compra ${code} se volverá a enviar.`,
     disabled: 'Esta instalación no envía correos, así que no hay nada que reintentar.',
     alreadyRetried: 'Alguien ya reintentó este aviso.',
+    superseded: 'Un aviso de cambio de hora más reciente sustituyó a este.',
     viewerTitle: 'Correo guardado',
   },
   sell: {

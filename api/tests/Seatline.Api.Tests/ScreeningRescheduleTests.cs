@@ -314,6 +314,59 @@ public sealed class ScreeningRescheduleTests(SeatlineApiFactory factory)
         Assert.Equal(s.Slot + 2 * Hour, notices[1].PreviousStartsAt);
     }
 
+    [Fact]
+    public async Task A_second_move_withdraws_a_failed_notice_and_starts_from_the_time_the_customer_still_knows()
+    {
+        await using var host = NewHost();
+        var s = await NewScreeningAsync(Hour);
+        var purchase = await BuyOnlineAsync(host, s.Screening.Id, "en", "A1");
+        await MoveAsync(host, s, s.Slot + 2 * Hour);
+        await factory.WithDbAsync(db => db.OutgoingEmails
+            .Where(e => e.OrderId == purchase.OrderId && e.Kind == OutgoingEmailKind.Rescheduled)
+            .ExecuteUpdateAsync(e => e.SetProperty(x => x.Status, OutgoingEmailStatus.Failed), Ct));
+
+        await MoveAsync(host, s, s.Slot + 3 * Hour);
+
+        var notices = await NoticesAsync(purchase.OrderId);
+        Assert.Equal(2, notices.Count);
+        Assert.Equal(OutgoingEmailStatus.Withdrawn, notices[0].Status);
+        Assert.Equal(OutgoingEmailStatus.Pending, notices[1].Status);
+        Assert.Equal(s.Screening.StartsAt, notices[1].PreviousStartsAt);
+    }
+
+    [Fact]
+    public async Task Moving_back_to_the_time_the_customer_knows_leaves_no_notice()
+    {
+        await using var host = NewHost();
+        var s = await NewScreeningAsync(Hour);
+        var purchase = await BuyOnlineAsync(host, s.Screening.Id, "en", "A1");
+
+        await MoveAsync(host, s, s.Slot + 2 * Hour);
+        await MoveAsync(host, s, s.Slot + Hour);
+
+        var notices = await NoticesAsync(purchase.OrderId);
+        Assert.Single(notices);
+        Assert.Equal(OutgoingEmailStatus.Withdrawn, notices[0].Status);
+        var entries = await factory.WithDbAsync(db => db.ActivityEntries.AsNoTracking()
+            .Where(e => e.SubjectId == s.Screening.Id && e.Action == ActivityActions.ScreeningUpdated)
+            .OrderBy(e => e.At).ToListAsync(Ct));
+        Assert.Equal([1, 0], entries.Select(NotifiedOf));
+    }
+
+    [Fact]
+    public async Task The_update_answers_with_the_number_of_notices_written()
+    {
+        await using var host = NewHost();
+        var s = await NewScreeningAsync(Hour);
+        await BuyOnlineAsync(host, s.Screening.Id, "en", "A1");
+        await BuyOnlineAsync(host, s.Screening.Id, "en", "A2");
+
+        var response = await PutAsync(host, s, s.Slot + 2 * Hour);
+
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(2, body.RootElement.GetProperty("notified").GetInt32());
+    }
+
     // -- the confirmation ---------------------------------------------------------------------------------
 
     [Fact]
