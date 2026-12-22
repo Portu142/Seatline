@@ -14,6 +14,7 @@ export const es: Messages = {
     generic: 'Algo ha ido mal. Vuelve a probar.',
     invalid: 'Algunos datos no son válidos. Revisa el formulario y vuelve a probar.',
     locked: 'Demasiados intentos fallidos. Vuelve a probar dentro de unos minutos.',
+    deactivated: 'Esta cuenta está desactivada. Habla con la taquilla.',
     retry: 'Reintentar',
     ticketTypeUnavailable: 'Ese tipo de entrada ya no está disponible. Elige otro.',
     seatNotInHold: 'Esas butacas ya no están retenidas para ti. Vuelve a elegirlas.',
@@ -391,6 +392,7 @@ export const es: Messages = {
       coupons: 'Cupones',
       orders: 'Compras y ventas',
       emails: 'Correos',
+      users: 'Usuarios',
     },
     from: 'Desde',
     to: 'Hasta',
@@ -436,6 +438,10 @@ export const es: Messages = {
       'order.auto_cancelled': (a) =>
         `${a.who} anuló la compra ${a.label} porque no se pudo entregar su correo de confirmación: ${a.amount} reembolsados`,
       'email.retried': (a) => `${a.who} reintentó el aviso de cancelación de la compra ${a.label} a ${a.to}`,
+      'user.created': (a) => `${a.who} dio de alta a ${a.label} (${a.role})`,
+      'user.role_changed': (a) => `${a.who} cambió el rol de ${a.label}: ${a.from} → ${a.to}`,
+      'user.deactivated': (a) => `${a.who} desactivó la cuenta de ${a.label}`,
+      'user.activated': (a) => `${a.who} reactivó la cuenta de ${a.label}`,
     } as Record<string, (a: ActivitySentence) => string>,
     fields: {
       title: 'Título',

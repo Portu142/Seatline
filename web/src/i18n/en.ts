@@ -12,7 +12,11 @@ export interface ActivitySentence {
   amount: string
   whole: boolean
   method: string
+  /** An email address, or the new role's name in a role change. */
   to: string
+  /** Role names of an account change. */
+  role: string
+  from: string
   /** Buyers told of a screening edit. */
   notified: number
 }
@@ -31,6 +35,7 @@ export const en = {
     generic: 'Something went wrong. Try again.',
     invalid: 'Some details were not accepted. Check the form and try again.',
     locked: 'Too many failed attempts. Try again in a few minutes.',
+    deactivated: 'This account is deactivated. Ask the box office.',
     retry: 'Try again',
     ticketTypeUnavailable: 'That ticket type is no longer available. Choose another.',
     seatNotInHold: 'Those seats are no longer held for you. Choose them again.',
@@ -405,6 +410,7 @@ export const en = {
       coupons: 'Coupons',
       orders: 'Orders and sales',
       emails: 'Emails',
+      users: 'Users',
     },
     from: 'From',
     to: 'To',
@@ -450,6 +456,10 @@ export const en = {
       'order.auto_cancelled': (a) =>
         `${a.who} cancelled order ${a.label} because its confirmation email could not be delivered: ${a.amount} refunded`,
       'email.retried': (a) => `${a.who} retried the cancellation notice of order ${a.label} to ${a.to}`,
+      'user.created': (a) => `${a.who} added ${a.label} (${a.role})`,
+      'user.role_changed': (a) => `${a.who} changed ${a.label}'s role: ${a.from} → ${a.to}`,
+      'user.deactivated': (a) => `${a.who} deactivated ${a.label}'s account`,
+      'user.activated': (a) => `${a.who} reactivated ${a.label}'s account`,
     } as Record<string, (a: ActivitySentence) => string>,
     fields: {
       title: 'Title',

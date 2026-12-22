@@ -12,6 +12,7 @@ const KNOWN_TITLES: Record<string, string> = {
   'Movie not found.': t.errors.notFound,
   'Screening is not on sale.': t.errors.notOnSale,
   'Account locked': t.errors.locked,
+  'Account deactivated': t.errors.deactivated,
   'Ticket type not available.': t.errors.ticketTypeUnavailable,
   'Seat not in hold.': t.errors.seatNotInHold,
   'Ticket type not found.': t.errors.ticketTypeNotFound,

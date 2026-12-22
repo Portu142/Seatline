@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
+import { es } from '../i18n/es'
 import { ApiError } from './api'
 import { clientErrorMessage, humanError, isClientError } from './errors'
 
@@ -68,4 +69,12 @@ test('clientErrorMessage translates known problems by title', () => {
 
   expect(clientErrorMessage(locked)).toBe(t.errors.locked)
   expect(clientErrorMessage(missing)).toBe(t.errors.notFound)
+})
+
+test('a deactivated account is named, in both languages', () => {
+  const deactivated = new ApiError(401, 'Account deactivated', { title: 'Account deactivated' })
+
+  expect(clientErrorMessage(deactivated)).toBe('This account is deactivated. Ask the box office.')
+  expect(humanError(deactivated)).toBe(t.errors.deactivated)
+  expect(es.errors.deactivated).toBe('Esta cuenta está desactivada. Habla con la taquilla.')
 })

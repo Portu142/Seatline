@@ -3,7 +3,15 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
 import { es } from '../i18n/es'
 import { tokens } from './api'
-import { activityApi, activityKeys, activityRange, describeChange, describeEntry, type ActivityEntry } from './activity'
+import {
+  ACTIVITY_CATEGORIES,
+  activityApi,
+  activityKeys,
+  activityRange,
+  describeChange,
+  describeEntry,
+  type ActivityEntry,
+} from './activity'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -160,6 +168,54 @@ test('every action code has its sentence in English', () => {
     ],
   ]
   for (const [e, expected] of cases) expect(sentence(e)).toBe(expected)
+})
+
+test('account changes name the person and the roles, in both languages', () => {
+  const cases: Array<[ActivityEntry, string, string]> = [
+    [
+      entry('user.created', 'Ana', { role: 'validator' }, 'Daniel'),
+      'Daniel added Ana (Door staff)',
+      'Daniel dio de alta a Ana (Control de acceso)',
+    ],
+    [
+      entry('user.role_changed', 'Ana', { from: 'customer', to: 'admin' }, 'Daniel'),
+      'Daniel changed Ana\'s role: Customer → Box office',
+      'Daniel cambió el rol de Ana: Cliente → Taquilla',
+    ],
+    [
+      entry('user.deactivated', 'Ana', {}, 'Daniel'),
+      'Daniel deactivated Ana\'s account',
+      'Daniel desactivó la cuenta de Ana',
+    ],
+    [
+      entry('user.activated', 'Ana', {}, 'Daniel'),
+      'Daniel reactivated Ana\'s account',
+      'Daniel reactivó la cuenta de Ana',
+    ],
+  ]
+  for (const [e, english, spanish] of cases) {
+    expect(sentence(e)).toBe(english)
+    expect(describeEntry(e, es, ZONE, 'es-ES')).toBe(spanish)
+  }
+})
+
+test('a role code this build does not know is shown as logged', () => {
+  expect(sentence(entry('user.created', 'Ana', { role: 'projectionist' }, 'Daniel'))).toBe(
+    'Daniel added Ana (projectionist)',
+  )
+  expect(sentence(entry('user.role_changed', 'Ana', { from: 'constructor', to: 'toString' }, 'Daniel'))).toBe(
+    'Daniel changed Ana\'s role: constructor → toString',
+  )
+})
+
+test('an email address is never read as a role name', () => {
+  expect(sentence(entry('email.retried', 'A1B2C3D4', { to: 'admin' }))).toContain('to admin')
+})
+
+test('account changes have their own kind in the filter', () => {
+  expect(ACTIVITY_CATEGORIES).toContain('users')
+  expect(t.activity.kinds.users).toBe('Users')
+  expect(es.activity.kinds.users).toBe('Usuarios')
 })
 
 test('the system acts as "System"', () => {
