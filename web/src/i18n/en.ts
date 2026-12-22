@@ -13,6 +13,8 @@ export interface ActivitySentence {
   whole: boolean
   method: string
   to: string
+  /** Buyers told of a screening edit. */
+  notified: number
 }
 
 /** English copy. The shape of this object is the contract every other language must fill. */
@@ -429,6 +431,8 @@ export const en = {
         `${a.who} scheduled the ${a.date} ${a.time} screening of ${a.label} in ${a.auditorium}`,
       'screening.cancelled': (a) =>
         `${a.who} cancelled the ${a.date} ${a.time} screening of ${a.label}: ${a.orders} ${a.orders === 1 ? 'order' : 'orders'} to refund, ${a.amount}`,
+      'screening.updated': (a) =>
+        `${a.who} changed the screening of ${a.label}${a.date ? ` on ${a.date}` : ''}${a.notified > 0 ? ` and notified ${a.notified} ${a.notified === 1 ? 'buyer' : 'buyers'}` : ''}`,
       'tariff.created': (a) => `${a.who} created the tariff ${a.label}`,
       'tariff.updated': (a) => `${a.who} edited the tariff ${a.label}`,
       'tariff.activated': (a) => `${a.who} activated the tariff ${a.label}`,
@@ -466,6 +470,8 @@ export const en = {
       requiresProof: 'Requires proof',
       sortOrder: 'Order',
     } as Record<string, string>,
+    /** Labels of a screening edit's rows; kept apart so other entries' labels are unaffected. */
+    screeningFields: { movie: 'Film', startsAt: 'Time', price: 'Price' } as Record<string, string>,
     redacted: {
       synopsis: 'Changed the synopsis',
       synopsisEs: 'Changed the Spanish synopsis',
@@ -476,7 +482,7 @@ export const en = {
   emails: {
     title: 'Emails',
     intro:
-      'Emails that could not be delivered or are being retried. Cancellation notices that failed can be sent again.',
+      'Emails that could not be delivered or are being retried. Cancellation and time change notices that failed can be sent again.',
     list: 'Failed and retrying emails',
     loading: 'Loading the emails…',
     loadError: 'Could not load the emails.',
@@ -485,7 +491,7 @@ export const en = {
     neverRendered: 'This email was never rendered, so there is nothing to show.',
     loadMore: 'Load more',
     loadingMore: 'Loading…',
-    kinds: { confirmation: 'Confirmation', cancellation: 'Cancellation notice' },
+    kinds: { confirmation: 'Confirmation', cancellation: 'Cancellation notice', rescheduled: 'Time change notice' },
     states: { failed: 'Failed', retrying: 'Retrying' },
     attempts: (done: number, max: number) => `${done} of ${max}`,
     attemptsLabel: 'Attempts',
@@ -496,6 +502,7 @@ export const en = {
       refunded: 'The purchase was cancelled and refunded.',
       kept: 'The customer has the tickets but not the email.',
       notTold: 'The customer has not been told their purchase was cancelled.',
+      notToldTime: 'The customer has not been told the new time.',
       retrying: (next: string | null) => (next ? `Still trying. Next attempt: ${next}` : 'Still trying.'),
     },
     view: 'View email',

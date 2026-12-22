@@ -417,6 +417,8 @@ export const es: Messages = {
         `${a.who} programó la sesión de ${a.label} del ${a.date} a las ${a.time} en ${a.auditorium}`,
       'screening.cancelled': (a) =>
         `${a.who} canceló la sesión de ${a.label} del ${a.date} a las ${a.time}: ${a.orders} ${a.orders === 1 ? 'compra' : 'compras'} por reembolsar, ${a.amount}`,
+      'screening.updated': (a) =>
+        `${a.who} cambió la sesión de ${a.label}${a.date ? ` del ${a.date}` : ''}${a.notified > 0 ? ` y avisó a ${a.notified} ${a.notified === 1 ? 'comprador' : 'compradores'}` : ''}`,
       'tariff.created': (a) => `${a.who} creó la tarifa ${a.label}`,
       'tariff.updated': (a) => `${a.who} editó la tarifa ${a.label}`,
       'tariff.activated': (a) => `${a.who} activó la tarifa ${a.label}`,
@@ -454,6 +456,7 @@ export const es: Messages = {
       requiresProof: 'Exige justificante',
       sortOrder: 'Orden',
     } as Record<string, string>,
+    screeningFields: { movie: 'Película', startsAt: 'Hora', price: 'Precio' } as Record<string, string>,
     redacted: {
       synopsis: 'Cambió la sinopsis',
       synopsisEs: 'Cambió la sinopsis en español',
@@ -464,7 +467,7 @@ export const es: Messages = {
   emails: {
     title: 'Correos',
     intro:
-      'Correos que no se han podido entregar o que se están reintentando. Los avisos de cancelación fallidos se pueden volver a enviar.',
+      'Correos que no se han podido entregar o que se están reintentando. Los avisos de cancelación y de cambio de hora fallidos se pueden volver a enviar.',
     list: 'Correos fallidos y en reintento',
     loading: 'Cargando los correos…',
     loadError: 'No se han podido cargar los correos.',
@@ -473,7 +476,11 @@ export const es: Messages = {
     neverRendered: 'Este correo nunca llegó a generarse, así que no hay nada que mostrar.',
     loadMore: 'Cargar más',
     loadingMore: 'Cargando…',
-    kinds: { confirmation: 'Confirmación', cancellation: 'Aviso de cancelación' },
+    kinds: {
+      confirmation: 'Confirmación',
+      cancellation: 'Aviso de cancelación',
+      rescheduled: 'Aviso de cambio de hora',
+    },
     states: { failed: 'Fallido', retrying: 'Reintentando' },
     attempts: (done: number, max: number) => `${done} de ${max}`,
     attemptsLabel: 'Intentos',
@@ -484,6 +491,7 @@ export const es: Messages = {
       refunded: 'La compra se anuló y se reembolsó.',
       kept: 'El cliente tiene las entradas, pero no el correo.',
       notTold: 'El cliente no sabe que se canceló su compra.',
+      notToldTime: 'El cliente no sabe la nueva hora.',
       retrying: (next: string | null) =>
         next ? `Se sigue intentando. Siguiente intento: ${next}` : 'Se sigue intentando.',
     },

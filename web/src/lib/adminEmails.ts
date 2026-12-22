@@ -1,10 +1,10 @@
 import { ApiError, apiFetch } from './api'
 import type { OrderEmail } from './tickets'
 
-export type AdminEmailKind = 'confirmation' | 'cancellation'
+export type AdminEmailKind = 'confirmation' | 'cancellation' | 'rescheduled'
 export type AdminEmailState = 'failed' | 'retrying'
 /** What a failed or retrying email means for the customer. */
-export type AdminEmailOutcome = 'refunded' | 'kept' | 'notTold' | 'retrying'
+export type AdminEmailOutcome = 'refunded' | 'kept' | 'notTold' | 'notToldTime' | 'retrying'
 
 /** One outbox email that failed or is being retried. */
 export interface AdminEmail {
@@ -26,7 +26,7 @@ export interface AdminEmailPage {
   emails: AdminEmail[]
   /** Opaque cursor for the next page (`before`), null on the last one. */
   next: string | null
-  /** Every failed cancellation notice, not only this page's. */
+  /** Every failed cancellation or time change notice, not only this page's. */
   failedNotices: number
 }
 

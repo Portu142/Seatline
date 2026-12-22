@@ -26,7 +26,7 @@ interface RowProps {
 function Row({ email, retrying, retryDisabled, onView, onRetry }: RowProps) {
   const [showFull, setShowFull] = useState(false)
   const error = email.lastError ? shortenError(email.lastError) : null
-  const canRetry = email.kind === 'cancellation' && email.state === 'failed'
+  const canRetry = email.kind !== 'confirmation' && email.state === 'failed'
   return (
     <li data-email className="py-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

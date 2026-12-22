@@ -116,10 +116,24 @@ function dateAndTime(iso: unknown, zone: string): { date: string; time: string }
   return { date: `${parts.day}/${parts.month}`, time: `${parts.hour}:${parts.minute}` }
 }
 
+const SCREENING_UPDATED = 'screening.updated'
+
 const text = (data: Record<string, unknown>, key: string) =>
   typeof data[key] === 'string' ? (data[key] as string) : ''
 const count = (data: Record<string, unknown>, key: string) =>
   typeof data[key] === 'number' ? (data[key] as number) : 0
+
+/** The changes of an `*.updated` entry; empty for any other or a malformed one. */
+export function entryChanges(entry: ActivityEntry): ActivityChange[] {
+  const changes = entry.data?.changes
+  return Array.isArray(changes) ? (changes as ActivityChange[]) : []
+}
+
+/** A screening edit only knows the start it moved to; with no time change there is no date to name. */
+function editedStartDate(entry: ActivityEntry, zone: string): string {
+  const moved = entryChanges(entry).find((change) => change.field === 'startsAt')
+  return moved ? dateAndTime(moved.after, zone).date : ''
+}
 
 /**
  * The entry as one sentence in the interface language, times in `zone`. A code this build does not know gets a
@@ -140,6 +154,8 @@ export function describeEntry(
     who,
     label: entry.subjectLabel,
     ...dateAndTime(data.startsAt, zone),
+    ...(entry.action === SCREENING_UPDATED ? { date: editedStartDate(entry, zone) } : {}),
+    notified: count(data, 'notified'),
     auditorium: text(data, 'auditorium'),
     orders: count(data, 'orders'),
     seats: count(data, 'seats'),
@@ -155,6 +171,23 @@ function describeValue(value: ActivityChange['before'], t: Messages): string {
   if (typeof value === 'boolean') return value ? t.activity.yes : t.activity.no
   return String(value)
 }
+/** A screening edit's value: the start as cinema-local date and time, the price in euros, the film as logged. */
+function describeScreeningValue(
+  field: string,
+  value: ActivityChange['before'],
+  t: Messages,
+  zone: string,
+  loc: string,
+): string {
+  if (field === 'startsAt') {
+    const { date, time } = dateAndTime(value, zone)
+    return `${date} ${time}`
+  }
+  if (field === 'price' && typeof value === 'number') {
+    return new Intl.NumberFormat(loc, { style: 'currency', currency: 'EUR' }).format(value)
+  }
+  return describeValue(value, t)
+}
 /** Coupon kinds arrive as the enum name; any other value is shown as logged. */
 function couponKind(value: ActivityChange['before'], t: Messages): ActivityChange['before'] {
   if (value === 'Percent') return t.coupons.kindPercent
@@ -163,20 +196,26 @@ function couponKind(value: ActivityChange['before'], t: Messages): ActivityChang
 }
 
 /** One edited field: "Title: Dune → Dune: Part Two", or "Changed the synopsis" when the values are not logged. */
-export function describeChange(change: ActivityChange, t: Messages): string {
+export function describeChange(
+  change: ActivityChange,
+  t: Messages,
+  action?: string,
+  zone: string = CINEMA_ZONE,
+  loc: string = locale,
+): string {
+  if (action === SCREENING_UPDATED && change.field in t.activity.screeningFields) {
+    const name = t.activity.screeningFields[change.field]
+    return `${name}: ${describeScreeningValue(change.field, change.before, t, zone, loc)} → ${describeScreeningValue(change.field, change.after, t, zone, loc)}`
+  }
   const name = t.activity.fields[change.field] ?? change.field
   if (change.before === null && change.after === null) {
     return t.activity.redacted[change.field] ?? t.activity.changedField(name)
   }
   const [before, after] =
-    change.field === 'kind' ? [couponKind(change.before, t), couponKind(change.after, t)] : [change.before, change.after]
+    change.field === 'kind'
+      ? [couponKind(change.before, t), couponKind(change.after, t)]
+      : [change.before, change.after]
   return `${name}: ${describeValue(before, t)} → ${describeValue(after, t)}`
-}
-
-/** The changes of an `*.updated` entry; empty for any other or a malformed one. */
-export function entryChanges(entry: ActivityEntry): ActivityChange[] {
-  const changes = entry.data?.changes
-  return Array.isArray(changes) ? (changes as ActivityChange[]) : []
 }
 
 /** Whether the order code of this entry's subject can be searched in the Orders tab. */

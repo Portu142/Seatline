@@ -147,6 +147,26 @@ describe('EmailsPage', () => {
     }
   })
 
+  test('a failed time change notice names its kind and outcome and can be retried', async () => {
+    const notice = mail('e9', { kind: 'rescheduled', outcome: 'notToldTime', to: 'eva@seatline.dev' })
+    vi.spyOn(adminEmailsApi, 'list').mockResolvedValue(page([notice]))
+    const retry = vi.spyOn(adminEmailsApi, 'retry').mockResolvedValue(undefined)
+    await open()
+
+    const text = rows()[0].textContent ?? ''
+    expect(text).toContain('Time change notice')
+    expect(text).toContain('The customer has not been told the new time.')
+    await click(inRow(rows()[0], t.emails.retry))
+    expect(retry).toHaveBeenCalledWith('e9')
+  })
+
+  test('a retrying time change notice has no Retry button', async () => {
+    const notice = mail('e8', { kind: 'rescheduled', state: 'retrying', outcome: 'retrying', lastError: null })
+    vi.spyOn(adminEmailsApi, 'list').mockResolvedValue(page([notice]))
+    await open()
+    expect(() => inRow(rows()[0], t.emails.retry)).toThrow()
+  })
+
   test('a successful retry refetches the list and the count', async () => {
     const list = vi
       .spyOn(adminEmailsApi, 'list')

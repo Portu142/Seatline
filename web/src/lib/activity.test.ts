@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
+import { es } from '../i18n/es'
 import { tokens } from './api'
 import { activityApi, activityKeys, activityRange, describeChange, describeEntry, type ActivityEntry } from './activity'
 
@@ -35,6 +36,79 @@ test('a cancelled screening names the local start, the orders to refund and the 
   expect(
     sentence(entry('screening.cancelled', 'Dune', { startsAt: '2026-12-20T19:00:00Z', orders: 1, amount: 8.5 })),
   ).toBe('Daniel Ruiz cancelled the 20/12 20:00 screening of Dune: 1 order to refund, €8.50')
+})
+
+test('an edited screening names the new date and the buyers told, singular and plural', () => {
+  const moved = (notified: number) =>
+    entry('screening.updated', 'Dune', {
+      changes: [{ field: 'startsAt', before: '2026-12-20T19:00:00Z', after: '2026-12-21T19:00:00Z' }],
+      notified,
+    })
+  expect(sentence(moved(0))).toBe('Daniel Ruiz changed the screening of Dune on 21/12')
+  expect(sentence(moved(1))).toBe('Daniel Ruiz changed the screening of Dune on 21/12 and notified 1 buyer')
+  expect(sentence(moved(34))).toBe('Daniel Ruiz changed the screening of Dune on 21/12 and notified 34 buyers')
+  expect(describeEntry(moved(0), es, ZONE, 'es-ES')).toBe('Daniel Ruiz cambió la sesión de Dune del 21/12')
+  expect(describeEntry(moved(1), es, ZONE, 'es-ES')).toBe(
+    'Daniel Ruiz cambió la sesión de Dune del 21/12 y avisó a 1 comprador',
+  )
+  expect(describeEntry(moved(34), es, ZONE, 'es-ES')).toBe(
+    'Daniel Ruiz cambió la sesión de Dune del 21/12 y avisó a 34 compradores',
+  )
+})
+
+test('an edited screening with no time change leaves the date out', () => {
+  const priced = entry('screening.updated', 'Dune', {
+    changes: [{ field: 'price', before: 8, after: 9.5 }],
+    notified: 0,
+  })
+  expect(sentence(priced)).toBe('Daniel Ruiz changed the screening of Dune')
+  expect(describeEntry(priced, es, ZONE, 'es-ES')).toBe('Daniel Ruiz cambió la sesión de Dune')
+  expect(sentence(entry('screening.updated', 'Dune'))).toBe('Daniel Ruiz changed the screening of Dune')
+})
+
+test('the new date of an edited screening is in cinema time', () => {
+  // 23:30 UTC on 20 December is 00:30 on 21 December in Madrid.
+  const e = entry('screening.updated', 'Dune', {
+    changes: [{ field: 'startsAt', before: '2026-12-19T19:00:00Z', after: '2026-12-20T23:30:00Z' }],
+  })
+  expect(sentence(e)).toBe('Daniel Ruiz changed the screening of Dune on 21/12')
+})
+
+test('the rows of a screening edit show cinema time, euros and titles with their own labels', () => {
+  const act = 'screening.updated'
+  expect(
+    describeChange(
+      { field: 'startsAt', before: '2026-12-20T19:00:00Z', after: '2026-12-21T23:30:00Z' },
+      t,
+      act,
+      ZONE,
+      'en',
+    ),
+  ).toBe('Time: 20/12 20:00 → 22/12 00:30')
+  expect(describeChange({ field: 'price', before: 8, after: 9.5 }, t, act, ZONE, 'en')).toBe('Price: €8.00 → €9.50')
+  expect(describeChange({ field: 'movie', before: 'Dune', after: 'Heat' }, t, act, ZONE, 'en')).toBe(
+    'Film: Dune → Heat',
+  )
+  expect(
+    describeChange(
+      { field: 'startsAt', before: '2026-12-20T19:00:00Z', after: '2026-12-21T19:00:00Z' },
+      es,
+      act,
+      ZONE,
+      'es-ES',
+    ),
+  ).toBe('Hora: 20/12 20:00 → 21/12 20:00')
+  expect(describeChange({ field: 'movie', before: 'Dune', after: 'Heat' }, es, act, ZONE, 'es-ES')).toBe(
+    'Película: Dune → Heat',
+  )
+  expect(describeChange({ field: 'price', before: 8, after: 9.5 }, es, act, ZONE, 'es-ES')).toMatch(
+    /^Precio: 8,00\s€ → 9,50\s€$/,
+  )
+})
+
+test('the screening labels do not leak into other entries', () => {
+  expect(describeChange({ field: 'price', before: 8, after: 9.5 }, t, 'tariff.updated')).toBe('price: 8 → 9.5')
+  expect(describeChange({ field: 'title', before: 'A', after: 'B' }, t, 'screening.updated')).toBe('Title: A → B')
 })
 
 test('the screening start is shown in cinema time across the DST change', () => {
