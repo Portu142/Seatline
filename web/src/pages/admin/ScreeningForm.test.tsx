@@ -241,6 +241,18 @@ describe('ScreeningForm in edit mode', () => {
     expect(onDone).not.toHaveBeenCalled()
   })
 
+  test.each([[{ reason: 'whatever' }], [{}]])(
+    'a 409 with an unknown or missing reason is not called an overlap (%o)',
+    async (body) => {
+      vi.spyOn(catalogApi, 'updateScreening').mockRejectedValue(new ApiError(409, 'x', body))
+      open(screening())
+      await click(save())
+      const shown = kit.container.querySelector('[role="alert"]')?.textContent
+      expect(shown).toBe(t.screeningForm.refusals.unknown)
+      expect(shown).not.toBe(t.screeningForm.overlap)
+    },
+  )
+
   test('the sale_in_progress message tells the admin to try again', () => {
     expect(t.screeningForm.refusals.sale_in_progress).toBe(
       'A sale is being completed for this screening. Try again in a moment.',

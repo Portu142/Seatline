@@ -849,6 +849,7 @@ export const es: Messages = {
       screening_started: 'Esta sesión ya ha empezado, así que no se puede editar.',
       screening_cancelled: 'Esta sesión está cancelada, así que no se puede editar.',
       has_sales: 'Tiene ventas o una compra en curso, así que no se puede cambiar la película.',
+      unknown: 'No se pudo guardar la sesión. Recarga e inténtalo de nuevo.',
       sale_in_progress: 'Se está completando una venta en esta sesión. Inténtalo en un momento.',
     },
     errors: {

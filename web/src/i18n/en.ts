@@ -859,6 +859,7 @@ export const en = {
       screening_started: "This screening has already started, so it can't be edited.",
       screening_cancelled: "This screening is cancelled, so it can't be edited.",
       has_sales: 'It has sales or a purchase in progress, so the film cannot change.',
+      unknown: 'The screening could not be saved. Reload and try again.',
       sale_in_progress: 'A sale is being completed for this screening. Try again in a moment.',
     },
     errors: {

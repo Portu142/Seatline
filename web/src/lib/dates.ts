@@ -81,3 +81,16 @@ export function cinemaToUtcIso(date: string, time: string): string {
   }
   return new Date(guess).toISOString()
 }
+
+/** HH:mm of an ISO instant in the cinema's time zone (Europe/Madrid), whatever the device's. */
+export function formatCinemaTime(iso: string): string {
+  return cinemaFields(iso).time
+}
+
+/** Consecutive cinema days (Europe/Madrid) as yyyy-MM-dd, from the cinema day of the given instant (now by default). */
+export function cinemaDays(count: number, from: Date = new Date()): string[] {
+  const [year, month, day] = cinemaClock(from).date.split('-').map(Number)
+  return Array.from({ length: count }, (_, i) =>
+    new Date(Date.UTC(year, month - 1, day + i)).toISOString().slice(0, 10),
+  )
+}

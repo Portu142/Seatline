@@ -8,7 +8,7 @@ import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
 import { catalogApi, movieTitle, queryKeys, type AdminScreening } from '../../lib/catalog'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
-import { cinemaFields, cinemaToUtcIso, nextDays } from '../../lib/dates'
+import { cinemaDays, cinemaFields, cinemaToUtcIso } from '../../lib/dates'
 
 const CLEANING_GAP_MINUTES = 15
 
@@ -55,7 +55,7 @@ function editFailure(error: unknown): string {
   if (!isClientError(error)) return humanError(error)
   const reason = typeof error.body?.reason === 'string' ? error.body.reason : null
   if (error.status === 409 && reason && refusals[reason]) return refusals[reason]
-  return error.status === 409 ? t.screeningForm.overlap : clientErrorMessage(error)
+  return error.status === 409 ? t.screeningForm.refusals.unknown : clientErrorMessage(error)
 }
 
 export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormProps) {
@@ -64,7 +64,7 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
   const [now] = useState(() => Date.now())
   const uid = useId()
   const id = (name: string) => `${uid}-${name}`
-  const today = nextDays(1)[0]
+  const today = cinemaDays(1)[0]
 
   const movies = useQuery({ queryKey: queryKeys.movies, queryFn: catalogApi.movies })
   const auditoriums = useQuery({ queryKey: queryKeys.auditoriums, queryFn: catalogApi.auditoriums })
@@ -112,8 +112,8 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
     mutationFn: (input: Parameters<typeof catalogApi.createScreening>[0]) =>
       screening ? catalogApi.updateScreening(screening.id, input) : catalogApi.createScreening(input),
     onSuccess: async (_data, input) => {
-      const dates = new Set([defaultDate, nextDays(1, new Date(input.startsAt))[0]])
-      if (screening) dates.add(nextDays(1, new Date(screening.startsAt))[0])
+      const dates = new Set([defaultDate, cinemaFields(input.startsAt).date])
+      if (screening) dates.add(cinemaFields(screening.startsAt).date)
       await Promise.all(
         [...dates].map((d) => queryClient.invalidateQueries({ queryKey: queryKeys.adminScreenings(d) })),
       )
