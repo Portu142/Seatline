@@ -64,7 +64,7 @@ test('in Spanish the rows say the role, state, dates and why some have no button
   }
 })
 
-test('in Spanish a taken email says where to find the account', async () => {
+test('in Spanish a taken email warns to check whose it is', async () => {
   vi.spyOn(usersApi, 'create').mockRejectedValue(new ApiError(409, 'taken', { reason: 'email_taken' }))
   await click(button(kit.container, t.users.add))
   setValue(field(kit.container, t.staffForm.name), 'Eva Sanz')
@@ -73,7 +73,13 @@ test('in Spanish a taken email says where to find the account', async () => {
   await click(kit.container.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!)
   await settle()
   expect(kit.container.querySelector('dialog [role="alert"]')?.textContent).toBe(
-    'Ya hay una cuenta con ese email. Búscala en la lista y cámbiale el rol.',
+    'Ya hay una cuenta con ese email. Los emails no se verifican: confirma con la persona que es suya antes de cambiarle el rol.',
+  )
+})
+
+test('in Spanish giving a customer a staff role warns that emails are not verified', () => {
+  expect(t.roleForm.unverifiedWarning('Ana García')).toBe(
+    'Los emails no se verifican. Confirma con Ana García que esta cuenta es suya.',
   )
 })
 

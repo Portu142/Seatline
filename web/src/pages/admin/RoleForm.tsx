@@ -55,7 +55,7 @@ export function RoleForm({ user, onDone }: RoleFormProps) {
           value={role}
           onChange={(event) => setChosen(event.target.value as Role)}
           className="field"
-          aria-describedby={`${uid}-warning`}
+          aria-describedby={`${uid}-warning ${uid}-hints`}
         >
           {ACCOUNT_ROLES.map((option) => (
             <option key={option} value={option}>
@@ -63,8 +63,12 @@ export function RoleForm({ user, onDone }: RoleFormProps) {
             </option>
           ))}
         </select>
-        <p role="status" className="mt-1 text-sm font-medium">
-          {role === 'admin' && user.role !== 'admin' && t.roleForm.adminWarning}
+        <p id={`${uid}-hints`} role="status" className="mt-1 text-sm font-medium">
+          {role === 'admin' && user.role !== 'admin' && <span className="block">{t.roleForm.adminWarning}</span>}
+          {/* Anyone can register any email, so a customer account may not belong to who it says. */}
+          {user.role === 'customer' && role !== 'customer' && (
+            <span className="block">{t.roleForm.unverifiedWarning(user.displayName)}</span>
+          )}
         </p>
       </div>
 

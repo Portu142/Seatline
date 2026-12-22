@@ -343,13 +343,13 @@ describe('adding staff', () => {
     expect(kit.client.getMutationCache().getAll()).toEqual([])
   })
 
-  test('an email that already has an account says where to find it', async () => {
+  test('a taken email warns to check whose it is before changing its role', async () => {
     vi.spyOn(usersApi, 'create').mockRejectedValue(new ApiError(409, 'taken', { reason: 'email_taken' }))
     const list = await openForm()
     list.mockClear()
     await fill('Secreta1')
     expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe(
-      'An account with this email already exists. Find it in the list and change its role.',
+      'An account with this email already exists. Emails are not verified: check with the person that it is theirs before you change its role.',
     )
     expect(list).toHaveBeenCalledTimes(1)
   })
@@ -376,6 +376,35 @@ describe('changing a role', () => {
 
     setValue(select(), 'admin')
     expect(dialog()!.textContent).toContain(t.roleForm.adminWarning)
+  })
+
+  const unverified = 'Emails are not verified. Check with Ana García that this account is theirs.'
+  /** What a screen reader reads with the select. */
+  const described = () =>
+    select()
+      .getAttribute('aria-describedby')!
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ')
+
+  test.each(['admin', 'validator'])('giving a customer the %s role warns that emails are not verified', async (role) => {
+    await openRole({ ...ana, role: 'customer' })
+    expect(dialog()!.textContent).not.toContain(unverified)
+    setValue(select(), role)
+    expect(described()).toContain(unverified)
+    expect(described().includes(t.roleForm.adminWarning)).toBe(role === 'admin')
+    setValue(select(), 'customer')
+    expect(dialog()!.textContent).not.toContain(unverified)
+  })
+
+  test.each([
+    ['validator', 'admin'],
+    ['validator', 'customer'],
+    ['admin', 'validator'],
+  ] as const)('a %s account moved to %s has no email warning', async (from, to) => {
+    await openRole({ ...ana, role: from })
+    setValue(select(), to)
+    expect(dialog()!.textContent).not.toContain(unverified)
   })
 
   test('saving sends the role and closes the dialog', async () => {

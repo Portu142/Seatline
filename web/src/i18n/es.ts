@@ -704,7 +704,7 @@ export const es: Messages = {
     refusals: {
       own_account: 'No puedes cambiar tu propia cuenta.',
       demo_account: 'Las cuentas de demo no se pueden cambiar.',
-      email_taken: 'Ya hay una cuenta con ese email. Búscala en la lista y cámbiale el rol.',
+      email_taken: 'Ya hay una cuenta con ese email. Los emails no se verifican: confirma con la persona que es suya antes de cambiarle el rol.',
     },
   },
   staffForm: {
@@ -725,6 +725,7 @@ export const es: Messages = {
     role: 'Nuevo rol',
     signOutWarning: (name: string) => `Se cerrará la sesión de ${name} y tendrá que volver a entrar.`,
     adminWarning: 'El rol de taquilla da acceso completo a este panel.',
+    unverifiedWarning: (name: string) => `Los emails no se verifican. Confirma con ${name} que esta cuenta es suya.`,
     save: 'Guardar rol',
   },
   coupons: {
