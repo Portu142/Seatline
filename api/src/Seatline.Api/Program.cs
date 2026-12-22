@@ -15,6 +15,7 @@ using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Controllers;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.OpenApi;
@@ -142,6 +143,12 @@ services.AddOptions<PricingOptions>()
 services.AddOptions<CancellationOptions>()
     .BindConfiguration(CancellationOptions.SectionName)
     .Validate(o => o.Window >= TimeSpan.Zero, "Cancellations:Window must not be negative.")
+    .ValidateOnStart();
+
+// --- Public demo ------------------------------------------------------------------------------
+services.AddSingleton<IValidateOptions<DemoOptions>, DemoOptionsValidator>();
+services.AddOptions<DemoOptions>()
+    .BindConfiguration(DemoOptions.SectionName)
     .ValidateOnStart();
 
 // --- Payments ---------------------------------------------------------------------------------

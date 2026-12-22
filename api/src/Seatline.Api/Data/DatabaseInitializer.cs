@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Demo;
 using Seatline.Api.Emails;
 using Seatline.Api.Tickets;
 
@@ -21,7 +22,10 @@ public sealed class SeedOptions
     public bool DemoCatalog { get; init; }
 }
 
-/// <summary>Applies pending EF Core migrations and seeds roles and demo users. Safe to run on every start.</summary>
+/// <summary>
+/// Applies pending EF Core migrations, keeps the public demo mark and seeds roles and demo data. Safe to run on every
+/// start.
+/// </summary>
 public static partial class DatabaseInitializer
 {
     public static readonly IReadOnlyList<(string Email, string DisplayName, string Role)> DemoAccounts =
@@ -45,6 +49,8 @@ public static partial class DatabaseInitializer
         var sp = scope.ServiceProvider;
         var config = sp.GetRequiredService<IConfiguration>();
         var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseInitializer));
+        // Read before anything else: it validates the demo settings, and ValidateOnStart only runs after this method.
+        var demo = sp.GetRequiredService<IOptions<DemoOptions>>().Value;
 
         if (config.GetValue("Database:MigrateOnStartup", true))
         {
@@ -52,6 +58,9 @@ public static partial class DatabaseInitializer
             await db.Database.MigrateAsync(ct);
             LogMigrated(logger);
         }
+
+        // Before anything writes: a database that may not be erased must be left as it was.
+        await ApplyDemoMarkAsync(sp, demo, ct);
 
         // Orders paid before tickets and emails existed get theirs. Idempotent, so it runs on every start.
         var backfilled = await sp.GetRequiredService<TicketBackfill>().RunAsync(ct);
@@ -69,6 +78,54 @@ public static partial class DatabaseInitializer
             }
         }
 
+        await SeedDemoAsync(sp, ct);
+
+        if (demo.Public)
+        {
+            await sp.GetRequiredService<AppDbContext>().DemoStates
+                .ExecuteUpdateAsync(state => state.SetProperty(x => x.SeedingPending, false), ct);
+        }
+    }
+
+    /// <summary>
+    /// Writes the public demo mark into an empty database, or removes it while the mode is off. Throws when the mode is
+    /// on and the database holds data but no mark.
+    /// </summary>
+    private static async Task ApplyDemoMarkAsync(IServiceProvider sp, DemoOptions demo, CancellationToken ct)
+    {
+        var db = sp.GetRequiredService<AppDbContext>();
+        if (!demo.Public)
+        {
+            await db.DemoStates.ExecuteDeleteAsync(ct);
+            return;
+        }
+
+        if (await db.DemoStates.AnyAsync(ct))
+        {
+            return;
+        }
+
+        if (await db.Users.AnyAsync(ct) || await db.Movies.AnyAsync(ct) || await db.Orders.AnyAsync(ct))
+        {
+            throw new InvalidOperationException(
+                "Demo:Public is true, but this database holds users, films or orders and is not marked as a demo, "
+                + "so the API will not start: a public demo erases its database. Set Demo:Public to false, or point "
+                + "ConnectionStrings:Default at an empty database.");
+        }
+
+        db.DemoStates.Add(new DemoState
+        {
+            LastResetAt = sp.GetRequiredService<TimeProvider>().GetUtcNow(),
+            SeedingPending = true,
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>The demo accounts, the demo catalogue and its sales, each as far as the Seed settings ask for them.</summary>
+    public static async Task SeedDemoAsync(IServiceProvider sp, CancellationToken ct)
+    {
+        var config = sp.GetRequiredService<IConfiguration>();
+        var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseInitializer));
         var seed = config.GetSection(SeedOptions.SectionName).Get<SeedOptions>() ?? new SeedOptions();
         var clock = sp.GetRequiredService<TimeProvider>();
         if (seed.DemoUsers)

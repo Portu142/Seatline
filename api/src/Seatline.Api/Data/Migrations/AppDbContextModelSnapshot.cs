@@ -2062,6 +2062,25 @@ namespace Seatline.Api.Data.Migrations
                     b.ToTable("RefreshTokens", (string)null);
                 });
 
+            modelBuilder.Entity("Seatline.Api.Demo.DemoState", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("LastResetAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("SeedingPending")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DemoState", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DemoState_single_row", "\"Id\" = 1");
+                        });
+                });
+
             modelBuilder.Entity("Seatline.Api.Emails.OutgoingEmail", b =>
                 {
                     b.Property<Guid>("Id")
