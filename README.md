@@ -42,7 +42,8 @@ The sign-in page has a "Try it without an account" picker that fills these in fo
 | Daniel Ruiz | `admin@seatline.dev` | admin (box office) | manage films and screenings, watch occupancy and sales, use the door |
 | Sara Núñez | `validator@seatline.dev` | validator (door staff) | validate tickets at `/door` |
 
-Password for all three: `Seatline2026!` (local default; set it with `DEMO_PASSWORD`).
+Password for all three: `Seatline2026!` (local default; set it with `DEMO_PASSWORD`). While they are seeded, the box
+office cannot change these three accounts ([Users and roles](#users-and-roles)).
 
 ## Feature tour
 
@@ -430,9 +431,9 @@ tariff and coupon; nothing is invented and no edit is seeded.
 ### End-to-end tests
 
 Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, a
-customer cancels one of two seats and keeps the other, and no page overflows at 375 px. The `e2e` job in CI runs them
-on every pull request. Locally, start a throwaway stack (its own project name and database volume, no demo catalogue)
-and point the specs at it:
+customer cancels one of two seats and keeps the other, door staff created in the panel lose access as soon as their
+account is deactivated, and no page overflows at 375 px. The `e2e` job in CI runs them on every pull request. Locally,
+start a throwaway stack (its own project name and database volume, no demo catalogue) and point the specs at it:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
@@ -496,6 +497,13 @@ docker compose up -d --no-build
   validation is rate-limited per user (120 per minute by default), and holds, quotes and checkouts share a per-user
   limit (30 per minute by default), which also stops coupon codes being guessed through checkout's 409 reasons.
 - Role checks are policies: `/api/admin/*` needs `admin`; `/api/door/*` accepts `validator` or `admin`.
+- The access token carries the account's **session version** (`sv`). On every authenticated request the API compares it
+  with the account's, and checks that the account exists and is not deactivated (one primary-key read). A token that
+  fails the check is not authenticated, so a closed session ends on its next request instead of when the token expires.
+- Closing an account's sessions raises the version and deletes its refresh tokens. They are deleted, not revoked, so an
+  old device presenting one is not treated as theft and does not end the person's next session.
+- Signing in to a deactivated account with the right password answers 401 "Account deactivated"; with a wrong password
+  it answers the usual 401.
 
 ## API endpoints
 
@@ -509,18 +517,20 @@ docker compose up -d --no-build
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
 | Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
 | Counter sales (admin) | `POST /api/admin/counter-sales` (sell a held selection, cash or card), `POST /api/admin/counter-sales/quote`, `GET /api/admin/orders/{id}/tickets.pdf` |
+| Users (admin) | `GET /api/admin/users?search=&role=&page=` (accounts, 50 per page with the total), `POST /api/admin/users` (create box office or door staff), `PUT /api/admin/users/{id}/role`, `POST /api/admin/users/{id}/deactivate`, `POST /api/admin/users/{id}/activate` |
 | Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/overview?from=&to=` (figures, previous period and per-day, per-film and per-slot aggregates for up to 366 days), `GET /api/admin/sales.csv?from=&to=` (the same range as a CSV, one row per screening), `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order), `GET /api/admin/activity?from=&to=&actor=&category=&before=` (the activity log, 50 per page, newest first), `GET /api/admin/emails?before=`, `GET /api/admin/emails/count`, `GET /api/admin/emails/{id}` (the stored email) and `POST /api/admin/emails/{id}/retry` (failed and retrying emails, and the retry of a failed cancellation notice) |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
-`/admin` has eleven tabs: **Overview** (the landing tab: headline figures, three charts and the CSV export for the last
+`/admin` has twelve tabs: **Overview** (the landing tab: headline figures, three charts and the CSV export for the last
 7 or 30 days or 8 weeks), **Sell** (sell seats at the counter), **Movies** (list, create, edit, delete), **Screenings**
 (list by day, create with computed end time and inline overlap errors, cancel with confirmation, refunding any
 buyers), **Occupancy** (live sold / inside / held per screening), **Sales** (tickets, revenue and occupancy per day and
 per screening, updated live), **Purchases** (find a customer's orders by email, or any purchase by its code, and cancel
-it with a refund), **Activity** (who did what), **Emails** (failed and retrying emails), **Tariffs** and **Coupons**.
+it with a refund), **Activity** (who did what), **Emails** (failed and retrying emails), **Tariffs**, **Coupons** and
+**Users** (staff accounts and roles).
 Door staff use `/door`.
 
 ## Activity log and emails
@@ -529,10 +539,12 @@ The **Activity** and **Emails** tabs of the box office answer "who changed this?
 email?".
 
 - **What is recorded.** Creating, editing and deleting films; creating and cancelling screenings; creating, editing,
-  activating and deactivating tariffs and coupons; box office cancels of an order; counter sales; the order cancels the
-  system makes when a confirmation email cannot be delivered; and email retries. Each entry stores who (the staff
-  member's name at that moment, or the system), what, the subject's label (a film title, a coupon code, an order code)
-  and, for edits, each field's before and after value. Long texts (synopsis, poster) are listed as changed, not shown.
+  activating and deactivating tariffs and coupons; box office cancels of an order; counter sales; creating staff
+  accounts, changing roles, deactivating and reactivating accounts; the order cancels the system makes when a
+  confirmation email cannot be delivered; and email retries. Each entry stores who (the staff member's name at that
+  moment, or the system), what, the subject's label (a film title, a coupon code, an order code, a person's name but
+  never their email) and, for edits, each field's before and after value. Long texts (synopsis, poster) are listed as
+  changed, not shown.
 - **What is not.** Reads, sign-ins, customer purchases and customer cancels (those are orders, visible in Purchases),
   and a save that changes nothing. Entries are append-only: no endpoint edits or deletes them.
 - **Same transaction.** An entry is added to the same `DbContext` as the change it describes and committed with it, so a
@@ -589,6 +601,39 @@ whether anyone has bought a seat (a Paid order with at least one live ticket, on
   time, accept the confirmation ("Saved. N buyers will be told."), then open Mailpit at http://localhost:8025 for the
   emails and the **Emails** and **Activity** tabs of the box office for the rest.
 
+## Users and roles
+
+The **Users** tab of the box office decides who is a customer, who works at the box office and who works the door. It
+lists every account (name, email, role, active or deactivated, creation date and last access), staff first, 50 per
+page, with a search by name or email and a role filter. Last access is the last sign-in, registration or token refresh;
+an account that has never signed in shows "Never". Dates are in cinema time.
+
+- **Roles.** There are three fixed roles: customer, box office (`admin`) and door staff (`validator`). A role change
+  leaves exactly one of them on the account.
+- **Adding staff.** Name, email, role (box office or door) and an initial password of 8 to 128 characters with an
+  upper-case letter, a lower-case letter and a digit. No email is sent, so hand the password over yourself. Customers
+  register themselves.
+- **Changing a role.** Any account can be changed, a customer included. The box office role gives full access to the
+  panel. Anyone can register any email with a password of their own and emails are never verified, so before giving a
+  customer account a staff role, check with the person that the account is theirs.
+- **Deactivating and reactivating.** A deactivated account cannot sign in. Accounts are never deleted, because orders
+  and the activity log point at them. A deactivated customer's tickets stay valid at the door and their orders are
+  untouched.
+- **No password change or reset.** The panel cannot change or reset a password, and neither can any other page.
+- **Locks.** Nobody can change their own role or deactivate themselves (409 `own_account`). Every change runs in one
+  transaction under a single lock that rereads who is asking, so two admins demoting each other at the same moment
+  cannot both succeed and at least one active box office account always remains. While demo users are seeded
+  (`Seed__DemoUsers`), the three demo accounts cannot be changed (409 `demo_account`). Creating staff with an email that
+  is already registered answers 409 `email_taken`.
+- **When a change takes effect.** On the person's next request. A role change, a deactivation or a reactivation closes
+  their sessions (see [How auth works](#how-auth-works)), and the web signs them out on their next request that needs
+  signing in. Saving the role an account already has, or repeating a deactivation or reactivation, changes nothing.
+- **The live connection limit.** An already open SignalR connection is not cut: it keeps receiving seat updates (and,
+  for staff, the notice that a screening's occupancy changed) until it reconnects. Those messages carry no personal
+  data, and the counts behind the notice need a request, which is refused.
+- **Activity.** Every account created, role change, deactivation and reactivation writes its line, under the **Users**
+  kind of the Activity tab.
+
 ## Deploy your own
 
 There is no public demo: Seatline runs on your machine with the command above, and payments stay simulated unless you
@@ -635,11 +680,11 @@ docker-compose.e2e.yml  Override for the end-to-end run: own project and volume,
 - [x] **7. Ticket types and coupons** (done 9/12/2026): General and Reduced tickets chosen per seat, discount codes with a use limit and expiry, prices computed and quoted by the server, tariffs and coupons tabs in the box office, tickets and sales showing the price actually paid
 - [x] **8. Cancellations and refunds** (done 10/12/2026): customers cancel a whole purchase until 2 hours before the screening and get a full refund, the box office can cancel a screening with sales and refund every buyer, a cancellation email, used tickets never refunded by a customer, a sweeper backstop
 - [x] **9. Counter sales** (done 12/12/2026): box office staff sell seats at the counter on the live map, paid in cash or by card outside any gateway, print the tickets PDF or email it, and find and cancel those sales by purchase code like any other order; sales and screening cancels show the counter share
-- [ ] **10. Admin panel** (in progress)
+- [x] **10. Admin panel** (done 22/12/2026)
   - [x] **10a. Overview** (done 18/12/2026): headline figures with previous-period deltas, three hand-written SVG charts and a CSV export of sales, over 16 weeks of seeded demo history
   - [x] **10b. Activity log and emails** (done 19/12/2026): an append-only log of what staff do, written in the same transaction as each change, an Activity tab with filters and an Emails tab that lists failed emails and retries failed cancellation notices, with demo content
   - [x] **10c. Editing screenings** (done 22/12/2026): admins edit the time and price of a screening, and the film while nothing is sold, with the 2 h rule and a time change email for every buyer
-  - [ ] 10d: users and roles
+  - [x] **10d. Users and roles** (done 22/12/2026): the box office creates staff, changes roles and deactivates accounts, effective on the next request, with demo accounts locked and every change in the activity log
 
 ### Next (phase 2 and later)
 

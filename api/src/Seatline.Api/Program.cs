@@ -23,6 +23,7 @@ using Seatline.Api.Pricing;
 using Seatline.Api.Reservations;
 using Seatline.Api.Sales;
 using Seatline.Api.Tickets;
+using Seatline.Api.Users;
 
 // QuestPDF draws the ticket PDFs; the Community licence covers this portfolio project.
 QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
@@ -98,6 +99,15 @@ services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
 
                 return Task.CompletedTask;
             },
+            // A valid signature is not enough: the session may have been closed since the token was issued.
+            OnTokenValidated = async context =>
+            {
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                if (!await SessionValidator.IsCurrentAsync(db, context.Principal!, context.HttpContext.RequestAborted))
+                {
+                    context.Fail("The session is no longer valid.");
+                }
+            },
         };
     });
 
@@ -106,6 +116,8 @@ services.AddAuthorizationBuilder()
     .AddPolicy(AuthPolicies.Door, policy => policy.RequireRole(Roles.Validator, Roles.Admin));
 
 services.AddScoped<TokenService>();
+services.AddScoped<StaffAccounts>();
+services.AddScoped<UserQueries>();
 services.AddScoped<SeatReservationService>();
 services.AddSignalR();
 services.AddSingleton<ISeatChangeNotifier, SignalRSeatChangeNotifier>();

@@ -51,6 +51,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         builder.Entity<AppUser>(user =>
         {
             user.Property(u => u.DisplayName).HasMaxLength(80).IsRequired();
+            user.Property(u => u.SessionVersion).HasDefaultValue(0);
         });
 
         builder.Entity<RefreshToken>(token =>

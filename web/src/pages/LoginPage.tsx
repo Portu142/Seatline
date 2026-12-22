@@ -37,6 +37,7 @@ function flashFilled(ids: string[]) {
 function loginErrorMessage(error: unknown): string {
   if (!isClientError(error)) return humanError(error)
   if (error.body?.title === 'Account locked') return t.errors.locked
+  if (error.body?.title === 'Account deactivated') return t.errors.deactivated
   return error.status === 401 ? t.login.wrongCredentials : clientErrorMessage(error)
 }
 

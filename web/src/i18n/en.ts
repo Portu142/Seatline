@@ -12,7 +12,11 @@ export interface ActivitySentence {
   amount: string
   whole: boolean
   method: string
+  /** An email address, or the new role's name in a role change. */
   to: string
+  /** Role names of an account change. */
+  role: string
+  from: string
   /** Buyers told of a screening edit. */
   notified: number
 }
@@ -31,6 +35,7 @@ export const en = {
     generic: 'Something went wrong. Try again.',
     invalid: 'Some details were not accepted. Check the form and try again.',
     locked: 'Too many failed attempts. Try again in a few minutes.',
+    deactivated: 'This account is deactivated. Ask the box office.',
     retry: 'Try again',
     ticketTypeUnavailable: 'That ticket type is no longer available. Choose another.',
     seatNotInHold: 'Those seats are no longer held for you. Choose them again.',
@@ -384,6 +389,7 @@ export const en = {
     emails: 'Emails',
     tariffs: 'Tariffs',
     coupons: 'Coupons',
+    users: 'Users',
     cancel: 'Cancel',
     saving: 'Saving…',
     loading: 'Loading…',
@@ -405,6 +411,7 @@ export const en = {
       coupons: 'Coupons',
       orders: 'Orders and sales',
       emails: 'Emails',
+      users: 'Users',
     },
     from: 'From',
     to: 'To',
@@ -412,7 +419,7 @@ export const en = {
     loading: 'Loading the activity…',
     loadError: 'Could not load the activity.',
     empty:
-      'Nothing recorded yet. This log lists what staff do: films, screenings, tariffs, coupons, cancellations, counter sales and email retries. It starts when they act.',
+      'Nothing recorded yet. This log lists what staff do: films, screenings, tariffs, coupons, cancellations, counter sales, email retries and account changes. It starts when they act.',
     noResults: 'No activity matches these filters.',
     clearFilters: 'Clear filters',
     loadMore: 'Load more',
@@ -450,6 +457,10 @@ export const en = {
       'order.auto_cancelled': (a) =>
         `${a.who} cancelled order ${a.label} because its confirmation email could not be delivered: ${a.amount} refunded`,
       'email.retried': (a) => `${a.who} retried the cancellation notice of order ${a.label} to ${a.to}`,
+      'user.created': (a) => `${a.who} added ${a.label} (${a.role})`,
+      'user.role_changed': (a) => `${a.who} changed ${a.label}'s role: ${a.from} → ${a.to}`,
+      'user.deactivated': (a) => `${a.who} deactivated ${a.label}'s account`,
+      'user.activated': (a) => `${a.who} reactivated ${a.label}'s account`,
     } as Record<string, (a: ActivitySentence) => string>,
     fields: {
       title: 'Title',
@@ -670,6 +681,66 @@ export const en = {
       screening_started: 'The screening has already started.',
       already_cancelled: 'Some of those seats were already cancelled.',
     },
+  },
+  users: {
+    add: 'Add staff member',
+    search: 'Search by name or email',
+    role: 'Role',
+    allRoles: 'All roles',
+    caption: 'Accounts',
+    name: 'Name',
+    email: 'Email',
+    roleColumn: 'Role',
+    status: 'Status',
+    created: 'Created',
+    lastSeen: 'Last access',
+    never: 'Never',
+    active: 'Active',
+    inactive: 'Deactivated',
+    ownAccount: 'Your account',
+    demoAccount: 'Demo account',
+    changeRole: 'Change role',
+    changeRoleLabel: (name: string) => `Change role of ${name}`,
+    deactivateAction: 'Deactivate',
+    deactivateLabel: (name: string) => `Deactivate ${name}`,
+    activateAction: 'Reactivate',
+    activateLabel: (name: string) => `Reactivate ${name}`,
+    confirmDeactivate: (name: string) =>
+      `Deactivate the account of ${name}? They will be signed out and will not be able to sign in. Their tickets stay valid.`,
+    loading: 'Loading the accounts…',
+    noResults: 'No account matches the search.',
+    count: (total: number) => `${total} ${total === 1 ? 'account' : 'accounts'}`,
+    clearFilters: 'Clear filters',
+    pages: 'Pages',
+    previous: 'Previous',
+    next: 'Next',
+    pageOf: (page: number, pages: number) => `Page ${page} of ${pages}`,
+    refusals: {
+      own_account: 'You cannot change your own account.',
+      demo_account: 'The demo accounts cannot be changed.',
+      email_taken: 'An account with this email already exists. Emails are not verified: check with the person that it is theirs before you change its role.',
+    },
+  },
+  staffForm: {
+    name: 'Name',
+    email: 'Email',
+    role: 'Role',
+    password: 'Initial password',
+    passwordHint: 'At least 8 characters, with an upper-case letter, a lower-case letter and a number.',
+    errors: {
+      name: 'Enter a name of 2 to 80 characters.',
+      email: 'Enter a valid email address.',
+      password: 'Use 8 to 128 characters, with an upper-case letter, a lower-case letter and a number.',
+      role: 'Choose a role.',
+    },
+  },
+  roleForm: {
+    title: 'Change role',
+    role: 'New role',
+    signOutWarning: (name: string) => `${name} will be signed out and will have to sign in again.`,
+    adminWarning: 'The box office role gives full access to this panel.',
+    unverifiedWarning: (name: string) => `Emails are not verified. Check with ${name} that this account is theirs.`,
+    save: 'Save role',
   },
   coupons: {
     add: 'Add coupon',

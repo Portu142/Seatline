@@ -6,7 +6,7 @@ import { cinemaDate } from './door'
 /** The cinema's time zone: every time of the log is shown in it, whatever the device's. */
 export const CINEMA_ZONE = 'Europe/Madrid'
 
-export const ACTIVITY_CATEGORIES = ['films', 'screenings', 'tariffs', 'coupons', 'orders', 'emails'] as const
+export const ACTIVITY_CATEGORIES = ['films', 'screenings', 'tariffs', 'coupons', 'orders', 'emails', 'users'] as const
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number]
 
 /** One logged action. `actorId` null is the system; `data` depends on `action`. */
@@ -144,6 +144,10 @@ export function describeEntry(
   const sentence = t.activity.sentences[entry.action]
   if (!sentence) return t.activity.fallback(who, entry.action, entry.subjectLabel)
   const money = new Intl.NumberFormat(loc, { style: 'currency', currency: 'EUR' })
+  const roleName = (key: string) => {
+    const code = text(data, key)
+    return Object.hasOwn(t.roles, code) ? t.roles[code as keyof Messages['roles']] : code
+  }
   return sentence({
     who,
     label: entry.subjectLabel,
@@ -155,7 +159,10 @@ export function describeEntry(
     amount: money.format(count(data, 'amount')),
     whole: data.whole === true,
     method: text(data, 'method'),
-    to: text(data, 'to'),
+    // `to` is an address in the email entries and a role code in a role change.
+    to: entry.action === 'user.role_changed' ? roleName('to') : text(data, 'to'),
+    role: roleName('role'),
+    from: roleName('from'),
   })
 }
 
