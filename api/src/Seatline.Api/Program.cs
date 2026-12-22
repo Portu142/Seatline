@@ -117,6 +117,7 @@ services.AddAuthorizationBuilder()
 
 services.AddScoped<TokenService>();
 services.AddScoped<StaffAccounts>();
+services.AddScoped<UserQueries>();
 services.AddScoped<SeatReservationService>();
 services.AddSignalR();
 services.AddSingleton<ISeatChangeNotifier, SignalRSeatChangeNotifier>();

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Activity;
@@ -33,6 +34,20 @@ public sealed class StaffAccounts(
     IConfiguration configuration,
     TimeProvider clock)
 {
+    /// <summary>Highest first. An account with several roles counts as the first of them listed here.</summary>
+    public static readonly ImmutableArray<string> RolesByRank = [Roles.Admin, Roles.Validator, Roles.Customer];
+
+    /// <summary>The account as the box office sees it; with no role at all it is a customer.</summary>
+    public AdminUserDto ToDto(Guid actorId, AppUser user, IEnumerable<string> roles) => new(
+        user.Id,
+        user.DisplayName,
+        user.Email ?? string.Empty,
+        RolesByRank.FirstOrDefault(roles.Contains) ?? Roles.Customer,
+        user.DeactivatedAt is null,
+        user.CreatedAt,
+        user.LastSeenAt,
+        LockFor(actorId, user));
+
     /// <summary>Why the actor may not change the account: <c>self</c>, <c>demo</c> or null when they may.</summary>
     public string? LockFor(Guid actorId, AppUser user)
     {
@@ -85,7 +100,7 @@ public sealed class StaffAccounts(
                 ActivityLog.Add(
                     db, actor, ActivityActions.UserCreated, user.Id, user.DisplayName,
                     new { role = request.Role }, user.CreatedAt);
-                return new StaffResult(ToDto(actorId, user, request.Role));
+                return new StaffResult(ToDto(actorId, user, [request.Role]));
             },
             ct);
 
@@ -93,11 +108,13 @@ public sealed class StaffAccounts(
         ChangeAsync(
             actorId,
             userId,
-            async (actor, user, current) =>
+            async (actor, user, roles) =>
             {
+                // Joined, so an account with none or several never looks like it already has the requested role.
+                var current = string.Join(", ", roles.Order());
                 if (current == role)
                 {
-                    return current;
+                    return roles;
                 }
 
                 var roleId = await db.Roles.Where(r => r.Name == role).Select(r => r.Id).SingleAsync(ct);
@@ -108,7 +125,7 @@ public sealed class StaffAccounts(
                 ActivityLog.Add(
                     db, actor, ActivityActions.UserRoleChanged, userId, user.DisplayName,
                     new { from = current, to = role }, clock.GetUtcNow());
-                return role;
+                return [role];
             },
             ct);
 
@@ -116,11 +133,11 @@ public sealed class StaffAccounts(
         ChangeAsync(
             actorId,
             userId,
-            async (actor, user, role) =>
+            async (actor, user, roles) =>
             {
                 if ((user.DeactivatedAt is null) == active)
                 {
-                    return role;
+                    return roles;
                 }
 
                 var now = clock.GetUtcNow();
@@ -133,15 +150,15 @@ public sealed class StaffAccounts(
                     db, actor,
                     active ? ActivityActions.UserActivated : ActivityActions.UserDeactivated,
                     userId, user.DisplayName, null, now);
-                return role;
+                return roles;
             },
             ct);
 
-    /// <summary>Loads the account, applies the locks and runs a change that returns the account's role after it.</summary>
+    /// <summary>Loads the account, applies the locks and runs a change that returns the account's roles after it.</summary>
     private Task<StaffResult> ChangeAsync(
         Guid actorId,
         Guid userId,
-        Func<ActivityActor, AppUser, string, Task<string>> change,
+        Func<ActivityActor, AppUser, IReadOnlyList<string>, Task<IReadOnlyList<string>>> change,
         CancellationToken ct) =>
         RunAsync(
             actorId,
@@ -163,10 +180,8 @@ public sealed class StaffAccounts(
                     .Where(ur => ur.UserId == userId)
                     .Join(db.Roles, ur => ur.RoleId, r => r.Id, (_, r) => r.Name!)
                     .ToListAsync(ct);
-                // Joined, so an account with none or several never looks like it already has the requested role.
-                var current = string.Join(", ", roles.Order());
-                var role = await change(actor, user, current);
-                return new StaffResult(ToDto(actorId, user, role));
+                var after = await change(actor, user, roles);
+                return new StaffResult(ToDto(actorId, user, after));
             },
             ct);
 
@@ -196,14 +211,4 @@ public sealed class StaffAccounts(
 
         return result;
     }
-
-    private AdminUserDto ToDto(Guid actorId, AppUser user, string role) => new(
-        user.Id,
-        user.DisplayName,
-        user.Email ?? string.Empty,
-        role,
-        user.DeactivatedAt is null,
-        user.CreatedAt,
-        user.LastSeenAt,
-        LockFor(actorId, user));
 }

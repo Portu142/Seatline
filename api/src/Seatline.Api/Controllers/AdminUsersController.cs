@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Seatline.Api.Auth;
@@ -10,8 +11,22 @@ namespace Seatline.Api.Controllers;
 [Authorize(Policy = AuthPolicies.Admin)]
 [Route("api/admin/users")]
 [Produces("application/json")]
-public sealed class AdminUsersController(StaffAccounts accounts) : ControllerBase
+public sealed class AdminUsersController(StaffAccounts accounts, UserQueries queries) : ControllerBase
 {
+    /// <summary>
+    /// Accounts, 50 a page: admins, then validators, then customers, each by display name. <c>search</c> matches
+    /// part of the name or email; <c>role</c> keeps one role; <c>page</c> starts at 1.
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType<AdminUserPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<AdminUserPageDto>> List(
+        [FromQuery] string? search,
+        [FromQuery, AllowedValues(null, Roles.Customer, Roles.Admin, Roles.Validator)] string? role,
+        [FromQuery, Range(1, int.MaxValue)] int page = 1,
+        CancellationToken ct = default) =>
+        await queries.PageAsync(User.GetUserId(), search, role, page, ct);
+
     /// <summary>
     /// Creates a box office or door account with an initial password; no email is sent. 409 <c>email_taken</c>.
     /// </summary>

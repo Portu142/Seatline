@@ -384,15 +384,16 @@ public sealed class AdminUsersTests(SeatlineApiFactory factory)
 
         var entries = await EntriesAsync(created.Id);
 
-        Assert.Equal(
-            ["user.created", "user.role_changed", "user.deactivated", "user.activated"],
-            entries.Select(e => e.Action));
+        // Matched by action, not by time: the machine clock can step back between two changes.
+        string[] actions = ["user.created", "user.role_changed", "user.deactivated", "user.activated"];
+        var byAction = entries.ToDictionary(e => e.Action);
+        Assert.Equal(actions.Order(), byAction.Keys.Order());
         // Compared as JSON: jsonb does not keep the key order.
         string[] data = ["""{"role":"validator"}""", """{"from":"validator","to":"admin"}""", "{}", "{}"];
-        Assert.All(data.Zip(entries), pair => Assert.True(
+        Assert.All(actions.Zip(data), pair => Assert.True(
             JsonElement.DeepEquals(
-                JsonDocument.Parse(pair.First).RootElement, JsonDocument.Parse(pair.Second.Data).RootElement),
-            pair.Second.Data));
+                JsonDocument.Parse(pair.Second).RootElement, JsonDocument.Parse(byAction[pair.First].Data).RootElement),
+            byAction[pair.First].Data));
         var actorName = (await StoredUserAsync(adminId)).DisplayName;
         Assert.All(entries, e =>
         {

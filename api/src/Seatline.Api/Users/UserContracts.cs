@@ -14,6 +14,8 @@ public sealed record AdminUserDto(
     DateTimeOffset? LastSeenAt,
     string? Locked);
 
+public sealed record AdminUserPageDto(IReadOnlyList<AdminUserDto> Users, int Total, int Page, int PageSize);
+
 public sealed record CreateStaffRequest(
     [Required, EmailAddress, MaxLength(256)] string Email,
     [Required, StringLength(128, MinimumLength = 8)] string Password,
