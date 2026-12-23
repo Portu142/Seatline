@@ -2,9 +2,9 @@ import { expect, test } from '@playwright/test'
 import { accounts, apiLogin, apiUrl, demoPassword } from './support'
 
 // The e2e stack has no demo catalogue, hence no history, and a screening cannot be scheduled in the past. Every
-// period the tab offers ends yesterday, so each one is empty here: the test pins that path (the empty state, the
-// period switch, and the CSV endpoint the tab's button calls). The charts and the button itself are covered by the
-// web unit tests and the API tests, which can seed history.
+// period the tab offers ends yesterday, so each one is empty here: the test pins that path (the empty state without the
+// seat map, the period switch, and what the CSV and seat endpoints answer for it). The charts, the seat map and the
+// CSV button are covered by the web unit tests and the API tests, which can seed history.
 test('admin lands on the overview, switches period and gets the sales CSV', async ({ page, request }) => {
   await page.goto('/login')
   await page.getByLabel('Email').fill(accounts.admin)
@@ -22,6 +22,8 @@ test('admin lands on the overview, switches period and gets the sales CSV', asyn
   await expect(page.getByText('No screenings in this period.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Create them in Screenings.' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0)
+  const seatMap = page.getByRole('heading', { name: 'Which seats sell best?' })
+  await expect(seatMap).toHaveCount(0)
 
   const overview = page.waitForResponse((response) => response.url().includes('/api/admin/overview?'))
   await eightWeeks.click()
@@ -30,12 +32,11 @@ test('admin lands on the overview, switches period and gets the sales CSV', asyn
   await expect(thirty).toHaveAttribute('aria-pressed', 'false')
   expect(from, 'the period start').toMatch(/^\d{4}-\d{2}-\d{2}$/)
   await expect(page.getByText('No screenings in this period.')).toBeVisible()
+  await expect(seatMap).toHaveCount(0)
 
   // The CSV of that very period: named by the range, a header row and nothing else.
-  const token = await apiLogin(request, accounts.admin)
-  const csv = await request.get(`${apiUrl}/api/admin/sales.csv?from=${from}&to=${to}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
+  const headers = { Authorization: `Bearer ${await apiLogin(request, accounts.admin)}` }
+  const csv = await request.get(`${apiUrl}/api/admin/sales.csv?from=${from}&to=${to}`, { headers })
   expect(csv.status()).toBe(200)
   expect(csv.headers()['content-disposition']).toContain(`seatline-sales-${from}_${to}.csv`)
   const body = (await csv.body()).toString('utf8')
@@ -43,4 +44,9 @@ test('admin lands on the overview, switches period and gets the sales CSV', asyn
   expect(body.slice(1).trimEnd()).toBe(
     'Date,Start,Film,Seats,Tickets sold,Occupancy %,Revenue,Counter tickets,Counter revenue,Hall',
   )
+
+  // The seat map of the same period: no hall had a screening, so there is none to draw.
+  const seats = await request.get(`${apiUrl}/api/admin/overview/seats?from=${from}&to=${to}`, { headers })
+  expect(seats.status()).toBe(200)
+  expect(await seats.json()).toEqual({ from, to, halls: [], hall: null })
 })

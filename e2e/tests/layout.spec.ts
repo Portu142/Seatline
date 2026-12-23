@@ -93,7 +93,8 @@ test('no page overflows at 375 px', async ({ page, request }) => {
   await settled(page)
   await expectNoHorizontalOverflow(page, 'my tickets')
 
-  for (const tab of ['movies', 'screenings', 'halls', 'occupancy', 'sales', 'tariffs', 'coupons']) {
+  // The overview shows its empty state here: this stack has no past sales to chart.
+  for (const tab of ['overview', 'movies', 'screenings', 'halls', 'occupancy', 'sales', 'tariffs', 'coupons']) {
     await page.goto(`/admin/${tab}`)
     await expect(page.getByRole('heading', { level: 1, name: 'Box office' })).toBeVisible()
     await settled(page)
