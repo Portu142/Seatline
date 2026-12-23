@@ -63,7 +63,10 @@ Rules, enforced by the server and mirrored in the editor:
   (`Row`, `Number`).
 - `Auditorium`: `Rows` and `SeatsPerRow` become `Lines` and `Columns`; it gains `Capacity` (number of seats, written
   together with them) and `Active`. Every capacity in the API reads `Capacity`.
-- Hall names are unique without regard to case or outer spaces, 1 to 40 characters.
+- Hall names are 1 to 40 characters and unique without regard to case or outer spaces, with a database index behind it.
+- **Numbered names** *(call)*: "Hall 4" and "Sala 4" are the same name. Both are stored as "Hall 4" and shown as "Hall 4"
+  in English and "Sala 4" in Spanish everywhere, the editor's name field included. Any other name is shown as typed:
+  today's rule, which also turns "Hall Dorada" into "Sala Dorada", is narrowed to names that are "Hall" and a number.
 - The migration places Hall 1's seats on the grid with an empty column after seat 10, so it looks almost as today, and
   keeps every seat id, letter and number. No order, ticket or reservation changes.
 
@@ -71,7 +74,8 @@ Rules, enforced by the server and mirrored in the editor:
 
 **Drawing.** `SeatMap` and `OccupancyMap` draw each seat at its grid position, through one shared layout. The minimum
 width on a phone grows with the columns, so a seat keeps the size it has now; a small hall fits without scrolling and
-then the "swipe" hint is not shown. Keyboard: left and right go to the next seat of the row, across gaps; up and down go
+then the "swipe" hint is not shown. The staff map scrolls in the same way *(call)*; today it shrinks to fit, which would
+be unreadable with 30 columns. On a large screen a seat is never drawn bigger than Hall 1's are today. Keyboard: left and right go to the next seat of the row, across gaps; up and down go
 to the nearest seat by column in the next row that has seats; Home and End go to the ends of the row. The label of a
 seat does not change.
 
@@ -84,10 +88,11 @@ each screening and measures sales against its capacity.
 - Billboard: under each time *(call)*, because the same film can start at the same time in two halls.
 - Screening page: in the title line and as the name of the map.
 - Counter sale, occupancy list and sales list: next to the time. The sales CSV gains a "Hall" column at the end.
-- Tickets, account, door, orders, emails and PDF already use the name.
+- Tickets, account, the door's screening list, orders, emails and PDF already use the name.
 - The home page text stops naming Hall 1: "Pick your seat on a live map of the hall…", "Elige tu butaca en el mapa en
   directo de la sala…".
-- The web and the emails keep showing "Hall N" as "Sala N" in Spanish. Any other name is shown as it was typed.
+- **Door:** the verdict for a ticket of another screening also names that screening's hall. With several halls, walking up
+  to the wrong one is the usual mistake, and the same film can start in both at the same time.
 
 **Demo halls.** Hall 1 stays as it is. The demo catalogue adds two:
 
@@ -107,7 +112,11 @@ AA__SSSSSSSS__AA
 - They are added when the demo catalogue is on and the database has only one hall, so a deleted one does not return.
 - Hall 1 keeps its four times a day. Halls 2 and 3 get two each at other times. No film runs in two halls at once in the
   seeded programme. All three get the past fortnight, the coming week, the 16 weeks of history and sales.
-- The sales seeder reads each hall's seats from the database instead of assuming 10 rows of 20.
+- The sales seeder reads each hall's seats from the database instead of assuming 10 rows of 20, which means a new seat
+  picker. Hall 1 keeps the sales it gets today.
+- Upcoming screenings keep 15 % of the seats free instead of 30 seats: the same in Hall 1, and Hall 3 can fill up.
+- A hall that is not active gets no new screenings from the daily top-up, only its past ones.
+- The activity history includes the creation of halls 2 and 3.
 - A development database that already has history gets the new halls' screenings and sales on the next start.
 - Seeding the history may take at most twice as long as today. Measure before and after; if it takes longer, halls 2
   and 3 get history for fewer weeks.
@@ -119,7 +128,8 @@ whether it is active, and how many upcoming screenings it has. Actions: Edit, Du
 
 **The editor** is a page, not a dialog, for creating and editing:
 
-- Name, number of rows and seats per row. A new hall starts as 8 rows of 12 with a central aisle.
+- Name, number of rows and number of columns (aisles included). A new hall starts with 8 rows of 12 seats and a central
+  aisle, so 13 columns.
 - The plan, with the screen on top, row letters and seat numbers updated live, and the capacity.
 - Three tools: Seat, Accessible, Empty. Click or drag to paint cells. Clicking a line's or column's header makes it an
   aisle, or fills it with seats if it is already empty.
@@ -140,6 +150,8 @@ whether it is active, and how many upcoming screenings it has. Actions: Edit, Du
 | Delete | yes | no: deactivate it |
 
 - "Has or had" counts cancelled and past screenings, because their orders and tickets point to the seats.
+- "Upcoming" is scheduled and not ended, so a hall is not renamed while its audience is walking in. Cancelled screenings
+  do not count.
 - The last active hall cannot be deactivated or deleted. A cinema can have 20 halls at most *(call)*.
 - Duplicate opens the editor for a new hall with the same plan and a free name ("Hall 4").
 
@@ -155,8 +167,9 @@ whether it is active, and how many upcoming screenings it has. Actions: Edit, Du
   `columns`. Creating a screening in an inactive hall is refused.
 
 **Races.** Editing, deactivating and deleting a hall, and creating a screening in it, take the hall's existing schedule
-lock and check again inside it. So a plan cannot change while its first screening is being created. When two people edit
-the same hall, the last one to save wins.
+lock and check again inside it. So a plan cannot change while its first screening is being created. Rules about all the
+halls (the last active one, at most 20, unique names) need one more lock for the whole cinema, taken first by every change
+to a hall; creating a screening does not take it. When two people edit the same hall, the last one to save wins.
 
 **Activity log.** Hall created, updated, activated, deactivated and deleted, in the same transaction as the change, with
 the name and the capacity. The Activity filter gets a "Halls" category. Saving without changes writes nothing.
@@ -179,7 +192,8 @@ the name and the capacity. The Activity filter gets a "Halls" category. Saving w
 
 - **Plan rules:** letters across an empty line, numbers across gaps, trimming, limits, unknown characters, uneven lines.
 - **Migration:** from a database at 4423217 with orders: seat ids, letters, numbers, tickets and capacity unchanged.
-- **API:** every refusal; both races (plan or deactivation against the first screening); two halls at the same time;
+- **API:** every refusal; the races (plan, deactivation and deletion against the first screening; two people deactivating
+  the last two active halls; two halls created as the 20th); numbered names in both languages; two halls at the same time;
   capacity in sales, overview, CSV and occupancy with halls of different sizes.
 - **Maps:** gaps drawn, keyboard across gaps and between rows of different length, small and large halls at 375 px.
 - **Editor:** painting, headers, resizing, live names, keyboard, unsaved changes, read-only state, both languages.
