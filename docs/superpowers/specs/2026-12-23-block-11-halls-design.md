@@ -133,7 +133,7 @@ whether it is active, and how many upcoming screenings it has. Actions: Edit, Du
 - The plan, with the screen on top, row letters and seat numbers updated live, and the capacity.
 - Three tools: Seat, Accessible, Empty. Click or drag to paint cells. Clicking a line's or column's header makes it an
   aisle, or fills it with seats if it is already empty.
-- Changing the size keeps what is painted. New cells are seats.
+- Changing the size keeps what is painted. New cells are seats, except along an existing aisle, which stays an aisle.
 - Keyboard: the plan is one tab stop, arrows move, Space or Enter applies the tool, and the headers are buttons. Every
   cell says its row, number and kind.
 - On a phone the plan scrolls sideways and cells are at least 24 px. A drag paints with a mouse or pen; with a finger,
