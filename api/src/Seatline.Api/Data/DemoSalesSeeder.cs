@@ -13,9 +13,9 @@ namespace Seatline.Api.Data;
 
 /// <summary>
 /// Sells seats in the demo halls (<see cref="DemoHalls"/>) so every screen (seat map, occupancy, sales, "My tickets",
-/// door) shows a cinema in use. It writes exactly the rows a confirmed purchase produces (a Paid simulated order with its seats, one Sold
-/// reservation and one ticket per seat) but never an email to send. Buyers are hidden audience accounts, plus a
-/// small history for <c>customer@</c>, whose two orders get a <see cref="OutgoingEmailStatus.NotSent"/> email row
+/// door) shows a cinema in use. It writes exactly the rows a confirmed purchase produces (a Paid simulated order with
+/// its seats, one Sold reservation and one ticket per seat) but never an email to send. Buyers are hidden audience
+/// accounts, plus a small history for <c>customer@</c>, whose two orders get a <see cref="OutgoingEmailStatus.NotSent"/> email row
 /// (composed like <see cref="TicketBackfill"/> does, never claimed by the sender) so the in-app viewer can show it.
 /// On a first fill, <see cref="CancelledOrders"/> orders of upcoming screenings are shown as cancelled by their
 /// customer (Refunded, tickets Cancelled, seats free, a NotSent confirmation and cancellation row each). A screening

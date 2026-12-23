@@ -14,6 +14,7 @@ namespace Seatline.Api.Tests;
 public sealed class HallMigrationTests(SeatlineApiFactory factory)
 {
     private const string PreviousMigration = "20261222231426_AddDemoHistoryPending";
+    private const string HallPlansMigration = "20261223013717_AddHallPlans";
 
     private static readonly string[] SalesTables = ["Screenings", "Orders", "OrderSeats", "Tickets", "SeatReservations"];
 
@@ -29,7 +30,7 @@ public sealed class HallMigrationTests(SeatlineApiFactory factory)
         Assert.Equal(200, seatsBefore.Count);
         var salesBefore = await SalesAsync(connection);
 
-        await db.GetService<IMigrator>().MigrateAsync(null, Ct);
+        await db.GetService<IMigrator>().MigrateAsync(HallPlansMigration, Ct);
 
         Assert.Equal(seatsBefore, await ReadAsync(connection, identities));
         Assert.Equal(salesBefore, await SalesAsync(connection));
@@ -58,7 +59,7 @@ public sealed class HallMigrationTests(SeatlineApiFactory factory)
         var before = await ReadAsync(connection, hall);
         var salesBefore = await SalesAsync(connection);
 
-        await db.GetService<IMigrator>().MigrateAsync(null, Ct);
+        await db.GetService<IMigrator>().MigrateAsync(HallPlansMigration, Ct);
         await db.GetService<IMigrator>().MigrateAsync(PreviousMigration, Ct);
 
         Assert.Equal(before, await ReadAsync(connection, hall));

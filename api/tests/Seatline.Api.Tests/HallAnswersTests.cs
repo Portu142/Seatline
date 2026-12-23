@@ -272,12 +272,7 @@ public sealed class HallAnswersTests(SeatlineApiFactory factory) : IAsyncLifetim
             await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.AuditoriumSchedule(hall.Id), Ct);
             var creating = PostScreeningAsync(
                 admin, movie.Id, hall.Id, new DateTimeOffset(2051, 7, 7, 17, 0, 0, TimeSpan.Zero));
-            for (var i = 0; !await AdvisoryLockWaiterAsync(); i++)
-            {
-                Assert.True(i < 500 && !creating.IsCompleted, "The creation never waited for the hall's schedule lock.");
-                await Task.Delay(20, Ct);
-            }
-
+            await factory.WaitForAdvisoryWaitersAsync(AdvisoryLocks.AuditoriumSchedule(hall.Id), 1, creating);
             await db.Auditoriums.Where(a => a.Id == hall.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(a => a.Active, false), Ct);
             await transaction.CommitAsync(Ct);
@@ -316,16 +311,11 @@ public sealed class HallAnswersTests(SeatlineApiFactory factory) : IAsyncLifetim
             halls.Where(h => h.Name is "Hall 1" or "Hall 2" or "Hall 10").Select(h => (h.Name, h.Active)));
     }
 
-    private Task<bool> AdvisoryLockWaiterAsync() =>
-        factory.WithDbAsync(async db => await db.Database
-            .SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM pg_locks WHERE locktype = 'advisory' AND NOT granted""")
-            .SingleAsync(Ct) > 0);
-
     private async Task AssertInactiveAsync(HttpResponseMessage response, Guid hallId)
     {
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = (await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(Ct))!;
-        Assert.Equal(nameof(CreateScreeningRequest.AuditoriumId), Assert.Single(problem.Errors).Key);
+        Assert.Equal("AuditoriumId", Assert.Single(problem.Errors).Key);
         Assert.False(await factory.WithDbAsync(db => db.Screenings.AnyAsync(s => s.AuditoriumId == hallId, Ct)));
     }
 }

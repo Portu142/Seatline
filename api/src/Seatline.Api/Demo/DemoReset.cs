@@ -200,8 +200,8 @@ public sealed partial class DemoReset(
 
     /// <summary>
     /// Empties the demo and puts the default tariffs and the demo halls back in one transaction, and notes that seeding
-    /// is pending. A request that was already running can
-    /// deadlock with it: then PostgreSQL ends one of the two, and if it is this one, it starts again.
+    /// is pending. A request that was already running can deadlock with it: then PostgreSQL ends one of the two, and if
+    /// it is this one, it starts again.
     /// </summary>
     private async Task<bool> EraseAsync(bool onlyIfDue, CancellationToken ct)
     {

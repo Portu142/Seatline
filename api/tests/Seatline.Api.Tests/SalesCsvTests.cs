@@ -21,12 +21,12 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static ScreeningSalesDto Row(string title = "Dune", int capacity = 80, int sold = 10, decimal revenue = 8.5m) =>
+    private static ScreeningSalesDto Row(string title = "Dune", int capacity = 80, int sold = 10, decimal revenue = 8.5m, string hall = "Hall 1") =>
         new(
             Guid.NewGuid(),
             title,
             new DateTimeOffset(2047, 3, 10, 18, 30, 0, TimeSpan.FromHours(1)).ToUniversalTime(),
-            "Hall 1",
+            hall,
             capacity,
             sold,
             revenue,
@@ -88,6 +88,16 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
         var text = Text(SalesCsv.Write([Row(title)], spanish: false, Madrid));
 
         Assert.Contains($",{expected},", text);
+    }
+
+    [Theory]
+    [InlineData(false, ",'=1+1\r\n")]
+    [InlineData(true, ";'=1+1\r\n")]
+    public void Neutralises_a_hall_named_like_a_formula(bool spanish, string ending)
+    {
+        var text = Text(SalesCsv.Write([Row(hall: "=1+1")], spanish, Madrid));
+
+        Assert.EndsWith(ending, text);
     }
 
     [Fact]

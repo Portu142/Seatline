@@ -37,4 +37,16 @@ public sealed class HallNameTests
             ["Gold", "Hall", "Hall 1", "Hall 2", "hall 2b", "Hall 10", "Studio"],
             names.Order(HallNames.NaturalOrder));
     }
+
+    [Fact]
+    public void Natural_order_takes_numbers_of_any_length()
+    {
+        var nines = "Hall " + new string('9', 5000);
+        var next = "Hall 1" + new string('0', 5000);
+        var paddedTwo = "Hall " + new string('0', 5000) + "2";
+
+        Assert.Equal(
+            ["Hall 1", paddedTwo, "Hall 3", nines, next],
+            new[] { next, "Hall 3", nines, paddedTwo, "Hall 1" }.Order(HallNames.NaturalOrder));
+    }
 }

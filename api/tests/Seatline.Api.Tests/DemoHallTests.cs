@@ -291,25 +291,30 @@ public sealed class DemoHallTests(SeatlineApiFactory factory) : IAsyncLifetime
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, Madrid).DateTime);
 
     /// <summary>A hall's screenings on each day from today + <paramref name="first"/> to today + <paramref name="last"/>.</summary>
-    private async Task<List<int>> PerDayAsync(Guid hall, int first, int last)
+    private async Task<List<int>> PerDayAsync(Guid hall, int first, int last, DateOnly? today = null)
     {
         var days = (await _db.Screenings.AsNoTracking().Where(s => s.AuditoriumId == hall)
             .Select(s => s.StartsAt).ToListAsync(Ct)).CountBy(LocalDay).ToDictionary();
         return
         [
-            .. Enumerable.Range(first, last - first + 1).Select(offset => days.GetValueOrDefault(Today.AddDays(offset))),
+            .. Enumerable.Range(first, last - first + 1).Select(offset => days.GetValueOrDefault((today ?? Today).AddDays(offset))),
         ];
     }
 
-    [Fact]
-    public async Task Every_day_has_four_two_and_two_screenings_and_no_film_in_two_halls_at_once()
+    [Theory]
+    [InlineData("2041-06-12T10:00:00Z")]
+    [InlineData("2041-11-13T11:00:00Z")] // the clocks went back within its history
+    public async Task Every_day_has_four_two_and_two_screenings_and_no_film_in_two_halls_at_once(string at)
     {
+        var now = DateTimeOffset.Parse(at);
+        _clock.SetUtcNow(now);
         await SeedCatalogAsync(history: true);
 
         foreach (var (hall, perDay) in DemoHalls.Ids.Zip([4, 2, 2]))
         {
             Assert.All(
-                await PerDayAsync(hall, -7 * DemoCatalogSeeder.HistoryWeeks, DemoCatalogSeeder.DaysAhead - 1),
+                await PerDayAsync(
+                    hall, -7 * DemoCatalogSeeder.HistoryWeeks, DemoCatalogSeeder.DaysAhead - 1, LocalDay(now)),
                 count => Assert.Equal(perDay, count));
         }
 
@@ -427,12 +432,16 @@ public sealed class DemoHallTests(SeatlineApiFactory factory) : IAsyncLifetime
         Assert.Equal(0, await _db.ActivityEntries.CountAsync(e => e.Action == ActivityActions.HallCreated, Ct));
         var before = await HallOneRowsAsync();
 
-        await SeedCatalogAsync(history: true);
-        await SellFortnightAsync();
-        await SellHistoryAsync();
-        Assert.Equal(0, await SeedActivityAsync());
+        for (var start = 0; start < 2; start++)
+        {
+            await SeedCatalogAsync(history: true);
+            await SellFortnightAsync();
+            await SellHistoryAsync();
+            Assert.Equal(0, await SeedActivityAsync());
 
-        Assert.Equal(before, await HallOneRowsAsync());
+            Assert.Equal(before, await HallOneRowsAsync());
+        }
+
         foreach (var hall in DemoHalls.Ids.Skip(1))
         {
             Assert.All(
@@ -478,14 +487,22 @@ public sealed class DemoHallTests(SeatlineApiFactory factory) : IAsyncLifetime
         return written;
     }
 
-    /// <summary>Every ticket of Hall 1 with its order.</summary>
+    /// <summary>Every column of every screening, order, order seat, ticket and reservation of Hall 1.</summary>
     private async Task<List<string>> HallOneRowsAsync()
     {
-        var rows = await _db.Tickets.AsNoTracking()
-            .Where(t => _db.Screenings.Any(s => s.Id == t.ScreeningId && s.AuditoriumId == HallLayout.AuditoriumId))
-            .Join(_db.Orders, t => t.OrderId, o => o.Id,
-                (t, o) => new { t.Id, t.SeatId, t.Status, OrderId = o.Id, o.Provider, o.Amount })
-            .ToListAsync(Ct);
-        return [.. rows.Select(r => r.ToString()!).Order(StringComparer.Ordinal)];
+        var rows = await _db.Database.SqlQuery<string>($"""
+            WITH hall AS (SELECT * FROM "Screenings" WHERE "AuditoriumId" = {HallLayout.AuditoriumId})
+            SELECT 'screening ' || to_jsonb(s)::text AS "Value" FROM hall s
+            UNION ALL SELECT 'order ' || to_jsonb(o)::text FROM "Orders" o JOIN hall ON hall."Id" = o."ScreeningId"
+            UNION ALL SELECT 'order seat ' || to_jsonb(os)::text FROM "OrderSeats" os
+                JOIN "Orders" o ON o."Id" = os."OrderId" JOIN hall ON hall."Id" = o."ScreeningId"
+            UNION ALL SELECT 'ticket ' || to_jsonb(t)::text FROM "Tickets" t JOIN hall ON hall."Id" = t."ScreeningId"
+            UNION ALL SELECT 'reservation ' || to_jsonb(r)::text FROM "SeatReservations" r
+                JOIN hall ON hall."Id" = r."ScreeningId"
+            """).ToListAsync(Ct);
+        Assert.Equal(
+            ["order", "reservation", "screening", "ticket"],
+            rows.Select(r => r.Split(' ')[0]).Distinct().Order(StringComparer.Ordinal));
+        return [.. rows.Order(StringComparer.Ordinal)];
     }
 }
