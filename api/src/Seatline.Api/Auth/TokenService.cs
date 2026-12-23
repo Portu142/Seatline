@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 
 namespace Seatline.Api.Auth;
 
@@ -16,6 +17,7 @@ public sealed class TokenService(
     AppDbContext db,
     UserManager<AppUser> userManager,
     IOptions<JwtOptions> jwtOptions,
+    DemoPrivacy privacy,
     TimeProvider clock)
 {
     private readonly JwtOptions _jwt = jwtOptions.Value;
@@ -36,7 +38,8 @@ public sealed class TokenService(
 
     /// <summary>
     /// Exchanges a refresh token for a new pair (rotation). Presenting a token that was already
-    /// rotated is treated as theft: every active refresh token of that user is revoked.
+    /// rotated is treated as theft: every active refresh token of that user is revoked. A demo account of a public demo
+    /// is the exception: its sessions belong to different visitors, so only the reused token is refused.
     /// </summary>
     public async Task<AuthResponse?> RefreshAsync(string refreshToken, CancellationToken ct)
     {
@@ -54,7 +57,11 @@ public sealed class TokenService(
 
         if (stored.RevokedAt is not null)
         {
-            await RevokeAllAsync(stored.UserId, now, ct);
+            if (!privacy.IsSharedAccount(stored.User.Email))
+            {
+                await RevokeAllAsync(stored.UserId, now, ct);
+            }
+
             return null;
         }
 

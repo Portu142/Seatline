@@ -374,4 +374,89 @@ public sealed class DemoVisitorTests(DemoResetFixture demo) : IClassFixture<Demo
                 s => s.SetProperty(u => u.LockoutEnd, (DateTimeOffset?)null).SetProperty(u => u.AccessFailedCount, 0), Ct));
         }
     }
+
+    // --- Refresh tokens --------------------------------------------------------------------------
+
+    private static async Task<AuthResponse> TokensAsync(HttpClient client, string email, string password)
+    {
+        var response = await LoginAsync(client, email, password);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<AuthResponse>(Ct))!;
+    }
+
+    private static async Task<AuthResponse> RefreshAsync(HttpClient client, AuthResponse session)
+    {
+        var response = await client.PostAsJsonAsync("/api/auth/refresh", new RefreshRequest(session.RefreshToken), Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<AuthResponse>(Ct))!;
+    }
+
+    private static async Task AssertRefusedAsync(HttpClient client, AuthResponse session)
+    {
+        var response = await client.PostAsJsonAsync("/api/auth/refresh", new RefreshRequest(session.RefreshToken), Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("Invalid refresh token", (await response.Content.ReadFromJsonAsync<ProblemDetails>(Ct))!.Title);
+    }
+
+    [Theory]
+    [InlineData("customer@seatline.dev")]
+    [InlineData(AdminEmail)]
+    public async Task A_reused_token_of_a_demo_account_signs_nobody_else_out(string email)
+    {
+        using var client = demo.Host.CreateClient();
+        var first = await TokensAsync(client, email, SeatlineApiFactory.DemoPassword);
+        var other = await TokensAsync(client, email, SeatlineApiFactory.DemoPassword);
+        var rotated = await RefreshAsync(client, first);
+
+        await AssertRefusedAsync(client, first);
+
+        // Before, the other visitor's unused token was revoked too, so using it signed out whoever came later.
+        var later = await TokensAsync(client, email, SeatlineApiFactory.DemoPassword);
+        await RefreshAsync(client, other);
+        await RefreshAsync(client, later);
+        await RefreshAsync(client, rotated);
+        await AssertRefusedAsync(client, first);
+        await AssertRefusedAsync(client, other);
+    }
+
+    [Theory]
+    [InlineData("customer@seatline.dev")]
+    [InlineData(AdminEmail)]
+    public async Task A_demo_account_token_reused_after_signing_out_signs_nobody_else_out(string email)
+    {
+        using var client = demo.Host.CreateClient();
+        var gone = await TokensAsync(client, email, SeatlineApiFactory.DemoPassword);
+        var other = await TokensAsync(client, email, SeatlineApiFactory.DemoPassword);
+        var logout = await client.PostAsJsonAsync("/api/auth/logout", new RefreshRequest(gone.RefreshToken), Ct);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+
+        await AssertRefusedAsync(client, gone);
+
+        await RefreshAsync(client, other);
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, "customer@seatline.dev")]
+    [InlineData(false, AdminEmail)]
+    public async Task A_reused_token_of_any_other_account_or_with_the_mode_off_ends_every_session(
+        bool publicDemo, string? demoAccount)
+    {
+        using var client = Host(publicDemo).CreateClient();
+        var email = demoAccount ?? $"theft{Guid.NewGuid():N}@gmail.com";
+        var password = demoAccount is null ? Password : SeatlineApiFactory.DemoPassword;
+        if (demoAccount is null)
+        {
+            await RegisterAsync(client, email, "Visitor");
+        }
+
+        var first = await TokensAsync(client, email, password);
+        var other = await TokensAsync(client, email, password);
+        var rotated = await RefreshAsync(client, first);
+
+        await AssertRefusedAsync(client, first);
+
+        await AssertRefusedAsync(client, other);
+        await AssertRefusedAsync(client, rotated);
+    }
 }
