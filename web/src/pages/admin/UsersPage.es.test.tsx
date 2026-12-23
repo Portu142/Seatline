@@ -11,6 +11,7 @@ vi.mock('../../i18n', async (importOriginal) => {
 const { t } = await import('../../i18n')
 const { ApiError } = await import('../../lib/api')
 const { usersApi } = await import('../../lib/users')
+const { demoApi } = await import('../../lib/demo')
 const { button, click, field, mountAdmin, setValue } = await import('./adminTestKit')
 const { UsersPage } = await import('./UsersPage')
 
@@ -34,6 +35,7 @@ beforeEach(async () => {
     this.removeAttribute('open')
   }
   kit = mountAdmin()
+  vi.spyOn(demoApi, 'status').mockResolvedValue({ publicDemo: false, resetEveryHours: null, nextResetAt: null })
   vi.spyOn(usersApi, 'list').mockResolvedValue({
     users: [
       ana,

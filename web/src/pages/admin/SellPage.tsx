@@ -1,5 +1,6 @@
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
+import { DemoDataWarning } from '../../components/DemoDataWarning'
 import { HoldAction, HoldPanel } from '../../components/HoldPanel'
 import { LoadError } from '../../components/LoadError'
 import { PriceBreakdown } from '../../components/PriceBreakdown'
@@ -15,6 +16,7 @@ import {
   type PaymentMethod,
 } from '../../lib/counter'
 import { formatDay, formatTime, localDate, nextDays } from '../../lib/dates'
+import { useDemo } from '../../lib/demo'
 import { checkoutSelection, priceReady, totalToShow } from '../../lib/pricing'
 import type { MyHold } from '../../lib/purchase'
 import { useHeldSeats } from '../../lib/useHeldSeats'
@@ -113,6 +115,7 @@ function SellScreening({ screening, onChangeScreening, onNewSale }: SellScreenin
   const id = screening.id
   const emailId = useId()
   const queryClient = useQueryClient()
+  const { publicDemo } = useDemo()
 
   const held = useHeldSeats(id, { signedIn: true, persistSelection: false })
   const { hold, chosenSeats, heldExactly, seatMap, seats, mine, selectedSet, remaining, holdMutation } = held
@@ -232,6 +235,7 @@ function SellScreening({ screening, onChangeScreening, onNewSale }: SellScreenin
   const quoteActive = heldExactly && quoteSeats.length > 0
   const payReady = priceReady(quoteActive, quote)
   const emailError = emailOk ? undefined : `${emailId}-error`
+  const warningId = publicDemo ? `${emailId}-demo-warning` : undefined
 
   const details =
     heldExactly && ticketTypes.data && ticketTypes.data.length > 0 ? (
@@ -261,9 +265,10 @@ function SellScreening({ screening, onChangeScreening, onNewSale }: SellScreenin
           onChange={(event) => setEmail(event.target.value)}
           autoComplete="off"
           aria-invalid={emailOk ? undefined : true}
-          aria-describedby={emailError}
+          aria-describedby={[emailError, warningId].filter(Boolean).join(' ') || undefined}
           className="field mt-1 w-full py-1.5 text-sm"
         />
+        {warningId && <DemoDataWarning id={warningId} />}
         <label htmlFor={languageId} className="mt-2 block text-sm text-ink-soft">
           {t.sell.emailLanguage}
         </label>

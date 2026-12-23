@@ -144,6 +144,14 @@ export const movieSchema = z.object({
     .refine((value) => value === '' || bundledPoster.test(value) || isHttpsUrl(value), movieErrors.posterUrl),
 })
 
+/** In a public demo the API only takes the bundled posters. */
+export const demoMovieSchema = movieSchema.extend({
+  posterUrl: z
+    .string()
+    .trim()
+    .refine((value) => value === '' || bundledPoster.test(value), movieErrors.posterOwn),
+})
+
 export type MovieFormValues = z.infer<typeof movieSchema>
 
 export const queryKeys = {

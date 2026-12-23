@@ -9,6 +9,7 @@ export const es: Messages = {
     offline: 'No se ha podido conectar con Seatline. Comprueba tu conexión y vuelve a probar.',
     tooMany: 'Demasiadas peticiones. Espera un minuto y vuelve a probar.',
     server: 'Seatline ha tenido un problema. Vuelve a probar en un momento.',
+    demoRestarting: 'La demo se está reiniciando. Inténtalo de nuevo en unos segundos.',
     notFound: 'No hemos encontrado lo que buscas.',
     notOnSale: 'Esta sesión ya no está a la venta.',
     generic: 'Algo ha ido mal. Vuelve a probar.',
@@ -44,6 +45,13 @@ export const es: Messages = {
     footer: 'Proyecto de demostración: no se cobra dinero real.',
     switchToDark: 'Cambiar a modo oscuro',
     switchToLight: 'Cambiar a modo claro',
+  },
+  demo: {
+    label: 'Demo pública',
+    strip: (hours, next) =>
+      `Demo pública: prueba lo que quieras. Todo se reinicia ${hours === 24 ? 'cada día' : hours === 1 ? 'cada hora' : `cada ${hours} horas`}.` +
+      (next ? ` Próximo reinicio: ${next}.` : ''),
+    warning: 'Demo pública: no pongas emails reales ni contraseñas que uses en otros sitios.',
   },
   dialog: {
     close: 'Cerrar',
@@ -581,6 +589,7 @@ export const es: Messages = {
       durationTooLong: 'La duración no puede pasar de 400 minutos',
       ratingMissing: 'Elige una calificación por edad',
       posterUrl: 'El cartel tiene que ser una URL que empiece por https:// o una ruta /posters/<nombre>.svg',
+      posterOwn: 'El póster debe ser uno de la web, por ejemplo /posters/glass-orchard.svg',
       posterTooLong: 'El cartel no puede pasar de 500 caracteres',
     },
   },

@@ -6,6 +6,7 @@ import { App } from '../../App'
 import { AuthContext, type AuthContextValue } from '../../auth/context'
 import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
+import { demoApi } from '../../lib/demo'
 import { downloadSalesCsv, overviewApi, periodRange, type Overview, type PeriodTotals } from '../../lib/overview'
 import { button, click, mountAdmin } from './adminTestKit'
 import { AdminLayout } from './AdminLayout'
@@ -194,6 +195,7 @@ test('/admin lands on the Overview', async () => {
     logout: vi.fn(),
     hasRole: (...roles) => roles.includes('admin'),
   }
+  vi.spyOn(demoApi, 'status').mockResolvedValue({ publicDemo: false, resetEveryHours: null, nextResetAt: null })
   kit.render(
     <AuthContext.Provider value={admin}>
       <MemoryRouter initialEntries={['/admin']}>

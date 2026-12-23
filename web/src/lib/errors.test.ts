@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
 import { es } from '../i18n/es'
 import { ApiError } from './api'
-import { clientErrorMessage, humanError, isClientError } from './errors'
+import { checkoutFailure, clientErrorMessage, humanError, isClientError } from './errors'
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -77,4 +77,15 @@ test('a deactivated account is named, in both languages', () => {
   expect(clientErrorMessage(deactivated)).toBe('This account is deactivated. Ask the box office.')
   expect(humanError(deactivated)).toBe(t.errors.deactivated)
   expect(es.errors.deactivated).toBe('Esta cuenta está desactivada. Habla con la taquilla.')
+})
+
+test('a request turned away while the demo resets says so, in both languages', () => {
+  const restarting = new ApiError(503, 'The public demo is being reset.', { title: 'Demo restarting' })
+  const message = 'The demo is restarting. Try again in a few seconds.'
+
+  expect(humanError(restarting)).toBe(message)
+  expect(clientErrorMessage(restarting)).toBe(message)
+  expect(checkoutFailure(restarting).notice).toBe(message)
+  expect(es.errors.demoRestarting).toBe('La demo se está reiniciando. Inténtalo de nuevo en unos segundos.')
+  expect(humanError(new ApiError(503, 'x', { title: 'Service Unavailable' }))).toBe(t.errors.server)
 })

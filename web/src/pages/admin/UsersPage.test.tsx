@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../../i18n'
 import { activityKeys } from '../../lib/activity'
 import { ApiError } from '../../lib/api'
+import { demoApi } from '../../lib/demo'
 import { usersApi, type AdminUser, type AdminUserPage, type UserListParams } from '../../lib/users'
 import { button, click, field, mountAdmin, setValue } from './adminTestKit'
 import { UsersPage } from './UsersPage'
@@ -47,6 +48,7 @@ beforeEach(() => {
   }
   kit = mountAdmin()
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(demoApi, 'status').mockResolvedValue({ publicDemo: false, resetEveryHours: null, nextResetAt: null })
 })
 afterEach(() => {
   vi.useRealTimers()
