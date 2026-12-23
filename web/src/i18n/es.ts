@@ -895,6 +895,10 @@ export const es: Messages = {
       summary: (best: string, bestPercent: string, least: string, leastPercent: string) =>
         `La fila ${best} es la que más se vende, en el ${bestPercent} de las sesiones, y la ${least} la que menos, en el ${leastPercent}`,
       even: (percent: string) => `Todas las filas se venden más o menos igual: en el ${percent} de las sesiones`,
+      summaryOnce: (best: string, bestPercent: string, least: string, leastPercent: string) =>
+        `La fila ${best} es la que más se vende, con el ${bestPercent} de sus butacas vendidas, y la ${least} la que menos, con el ${leastPercent}`,
+      evenOnce: (percent: string) => `Todas las filas se venden más o menos igual: el ${percent} de sus butacas`,
+      few: 'Se vendieron muy pocas butacas de esta sala en este periodo.',
       none: 'No se vendió ninguna butaca de esta sala en este periodo.',
       loading: 'Cargando las butacas…',
       loadError: 'No se han podido cargar las butacas.',

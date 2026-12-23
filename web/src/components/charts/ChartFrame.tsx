@@ -41,6 +41,8 @@ interface ChartFrameProps {
   centredFor?: string
   /** Shown in place of the summary, the legend, the drawing and the table: there is nothing to draw. */
   instead?: ReactNode
+  /** Says the active mark aloud. A chart whose marks have a role and a name of their own turns it off. */
+  announces?: boolean
   /** Draws the chart at the given width in pixels, so its text stays at its real size on any screen. */
   children: (width: number) => ReactNode
 }
@@ -116,6 +118,7 @@ export function ChartFrame({
   minWidth = 0,
   centredFor,
   instead,
+  announces = true,
   children,
 }: ChartFrameProps) {
   const box = useRef<HTMLDivElement>(null)
@@ -142,13 +145,18 @@ export function ChartFrame({
   const centred = useRef<string>(undefined)
   useLayoutEffect(() => {
     const element = box.current
-    if (!element || !scrolls || centredFor === undefined || centred.current === centredFor) return
+    if (!element || !scrolls) {
+      // The box is gone or at rest, so its position is lost: the next time it scrolls it starts at the middle again.
+      centred.current = undefined
+      return
+    }
+    if (centredFor === undefined || centred.current === centredFor) return
     const hidden = element.scrollWidth - element.clientWidth
     // Nothing to scroll yet: this is the render before the box is measured.
     if (hidden <= 0) return
     element.scrollLeft = hidden / 2
     centred.current = centredFor
-  }, [centredFor, scrolls])
+  }, [centredFor, scrolls, drawn])
 
   const labels = table.labelColumns ?? 1
   const tip = instead ? null : tooltip(width)
@@ -183,9 +191,11 @@ export function ChartFrame({
                 ))}
             </div>
           </div>
-          <p aria-live="polite" className="sr-only">
-            {announcement}
-          </p>
+          {announces && (
+            <p aria-live="polite" className="sr-only">
+              {announcement}
+            </p>
+          )}
 
           <details className="mt-3 text-sm">
             <summary className="w-fit cursor-pointer py-1 font-semibold text-ink-soft transition-colors duration-150 hover:text-ink">

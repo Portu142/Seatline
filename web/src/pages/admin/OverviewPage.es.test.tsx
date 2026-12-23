@@ -9,7 +9,7 @@ vi.mock('../../i18n', async (importOriginal) => {
 })
 
 const { overviewApi } = await import('../../lib/overview')
-const { button, mountAdmin } = await import('./adminTestKit')
+const { button, mountAdmin, until } = await import('./adminTestKit')
 const { OverviewPage } = await import('./OverviewPage')
 
 const totals = (over: Partial<PeriodTotals> = {}): PeriodTotals => ({
@@ -65,7 +65,7 @@ test('the overview speaks Spanish: title, periods, figures, deltas and export', 
       <OverviewPage />
     </MemoryRouter>,
   )
-  await vi.waitFor(() => expect(kit.container.textContent).toContain('Dune'))
+  await until(() => expect(kit.container.textContent).toContain('Dune'))
   const text = kit.container.textContent ?? ''
   expect(kit.container.querySelector('h2')!.textContent).toBe('Resumen')
   expect(button(kit.container, 'Exportar CSV')).toBeTruthy()
@@ -77,6 +77,6 @@ test('the overview speaks Spanish: title, periods, figures, deltas and export', 
   expect(text).toContain('▼Baja 25\u00a0%')
   expect(text).toContain('Sube 10\u00a0p.\u00a0p.')
   expect(text).toContain('frente a los 30 días anteriores')
-  await vi.waitFor(() => expect(kit.container.textContent).toContain('¿Qué butacas se venden más?'))
+  await until(() => expect(kit.container.textContent).toContain('¿Qué butacas se venden más?'))
   expect(kit.container.textContent).toContain('4 sesiones')
 })

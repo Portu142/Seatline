@@ -34,13 +34,17 @@ const SWATCH = 'h-[15px] w-4 rounded-t-[7px] rounded-b-[3px] border-[1.5px] bord
 
 function summaryOf(hall: HallSeatSales): string {
   const summary = seatSalesSummary(hall)
+  // Of one screening, a row's average is the share of its seats that sold.
+  const single = hall.screenings === 1
   switch (summary.kind) {
     case 'none':
       return t.overview.seats.none
+    case 'few':
+      return t.overview.seats.few
     case 'even':
-      return t.overview.seats.even(formatPercent(summary.ratio))
+      return (single ? t.overview.seats.evenOnce : t.overview.seats.even)(formatPercent(summary.ratio))
     case 'rows':
-      return t.overview.seats.summary(
+      return (single ? t.overview.seats.summaryOnce : t.overview.seats.summary)(
         summary.best.row,
         formatPercent(summary.best.ratio),
         summary.least.row,
@@ -54,7 +58,7 @@ interface HallChoiceProps {
   /** The hall shown as chosen. */
   value: string | undefined
   onChoose: (hallId: string) => void
-  /** Leaves out the number of screenings, when the period's are not known. */
+  /** Leaves out the number of screenings, while it is not that of the map on screen. */
   bare: boolean
 }
 
@@ -106,15 +110,22 @@ function Placeholder() {
   )
 }
 
+interface SeatSalesChartProps {
+  from: string
+  to: string
+  /** The hall the admin chose, kept by the page; undefined for the first one with screenings. */
+  hallId: string | undefined
+  onChooseHall: (hallId: string) => void
+}
+
 /**
  * The plan of one hall, each seat as dark as the share of the period's screenings it was sold in. It loads apart from
  * the rest of the overview, so a failure here leaves the other charts.
  */
-export function SeatSalesChart({ from, to }: { from: string; to: string }) {
-  const [chosen, setChosen] = useState<string>()
+export function SeatSalesChart({ from, to, hallId, onChooseHall }: SeatSalesChartProps) {
   const query = useQuery({
-    queryKey: overviewKeys.seats(from, to, chosen),
-    queryFn: () => overviewApi.seats(from, to, chosen),
+    queryKey: overviewKeys.seats(from, to, hallId),
+    queryFn: () => overviewApi.seats(from, to, hallId),
     // Another hall or period keeps the last map on screen, dimmed, until its own arrives.
     placeholderData: keepPreviousData,
   })
@@ -125,8 +136,8 @@ export function SeatSalesChart({ from, to }: { from: string; to: string }) {
   const [last, setLast] = useState<SeatSales>()
   if (query.data && query.data !== last) setLast(query.data)
   const halls = (data ?? last)?.halls ?? []
-  const waiting = (stale || !data) && halls.some((h) => h.id === chosen)
-  const shownHall = waiting ? chosen : (data ?? last)?.hall?.id
+  const waiting = (stale || !data) && halls.some((h) => h.id === hallId)
+  const shownHall = waiting ? hallId : (data ?? last)?.hall?.id
 
   const hall = data?.hall
   const layout = useMemo(() => planLayout(hall?.seats ?? NO_SEATS, hall?.lines ?? 0, hall?.columns ?? 0), [hall])
@@ -230,13 +241,18 @@ export function SeatSalesChart({ from, to }: { from: string; to: string }) {
       <ChartFrame
         title={t.overview.seats.title}
         summary={summary}
-        controls={halls.length > 0 && <HallChoice halls={halls} value={shownHall} onChoose={setChosen} bare={!data} />}
+        controls={
+          halls.length > 0 && (
+            <HallChoice halls={halls} value={shownHall} onChoose={onChooseHall} bare={!data || stale} />
+          )
+        }
         legend={legend}
         table={table}
         tooltip={tooltip}
         minWidth={Math.ceil(layout.width * MIN_SCALE)}
         centredFor={hall?.id}
         instead={instead}
+        announces={false}
       >
         {(width) => {
           const { scale, left, height } = drawingAt(width)
@@ -246,7 +262,7 @@ export function SeatSalesChart({ from, to }: { from: string; to: string }) {
               width={width}
               height={height}
               className="block max-w-none overflow-visible"
-              role="img"
+              role="group"
               aria-label={summary}
             >
               <g transform={`translate(${left} 0) scale(${scale})`}>
@@ -284,6 +300,7 @@ export function SeatSalesChart({ from, to }: { from: string; to: string }) {
                     )}
                     <rect
                       {...markProps(i)}
+                      role="img"
                       aria-label={lines(seats[i]).join(', ')}
                       x={x - GAP / 2}
                       y={y - GAP / 2}

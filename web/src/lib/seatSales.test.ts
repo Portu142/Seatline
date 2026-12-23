@@ -70,3 +70,9 @@ test('rows that show the same percentage are even', () => {
 test('rows a hair apart that show different percentages are not even', () => {
   expect(seatSalesSummary(hallOf(1000, { A: [404], B: [406] })).kind).toBe('rows')
 })
+
+test('something sold, but so little that every row shows 0%, is few and names no row', () => {
+  expect(seatSalesSummary(hallOf(1000, { A: [1, 0], B: [0, 0] }))).toEqual({ kind: 'few' })
+  expect(seatSalesSummary(hallOf(1000, { A: [1] }))).toEqual({ kind: 'few' })
+  expect(seatSalesSummary(hallOf(1000, { A: [6], B: [0] })).kind).toBe('rows')
+})

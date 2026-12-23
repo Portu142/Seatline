@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from 'vitest'
 import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
 import { overviewApi, type HallSeatSales, type SeatSales, type SeatSalesSeat } from '../../lib/overview'
-import { button, click, field, mountAdmin, setValue } from '../../pages/admin/adminTestKit'
+import { button, click, field, mountAdmin, setValue, until } from '../../pages/admin/adminTestKit'
 import { SeatSalesChart } from './SeatSalesChart'
-import { shade } from './shade'
 
 const seat = (row: string, number: number, line: number, column: number, sold: number): SeatSalesSeat => ({
   id: `${row}${number}`,
@@ -63,13 +62,14 @@ beforeEach(() => {
   seats = vi
     .spyOn(overviewApi, 'seats')
     .mockImplementation(async (_from, _to, hallId) => answer({ hall: hallId === 'h2' ? hallTwo : hallOne }))
-  vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
   kit.unmount()
   vi.restoreAllMocks()
 })
 
+/** For a test that makes a request fail: the page logs the error it explains. */
+const expectError = () => vi.spyOn(console, 'error').mockImplementation(() => {})
 const text = () => kit.container.textContent ?? ''
 const marks = () => [...kit.container.querySelectorAll<SVGElement>('[data-mark]')]
 const mark = (name: string) => marks().find((m) => m.getAttribute('aria-label')!.startsWith(`${name},`))!
@@ -77,6 +77,7 @@ const drawn = (name: string) => mark(name).parentElement!
 const tooltip = () => kit.container.querySelector<HTMLElement>('[data-tooltip]')
 const tooltipLines = () => [...(tooltip()?.querySelectorAll('p') ?? [])].map((p) => p.textContent)
 const summary = () => kit.container.querySelector('[data-summary]')?.textContent
+const drawing = () => marks()[0].closest('svg')!
 const select = () => field(kit.container, t.halls.label) as HTMLSelectElement
 const chart = () => kit.container.querySelector('figure')!
 const hover = (element: Element) =>
@@ -86,10 +87,15 @@ const press = (key: string) => {
   act(() => void document.activeElement!.dispatchEvent(event))
   return event
 }
-const show = (from = '2026-12-01', to = '2026-12-07') => kit.render(<SeatSalesChart from={from} to={to} />)
+/** The page keeps the chosen hall. */
+function Chart({ from, to }: { from: string; to: string }) {
+  const [hallId, setHallId] = useState<string>()
+  return <SeatSalesChart from={from} to={to} hallId={hallId} onChooseHall={setHallId} />
+}
+const show = (from = '2026-12-01', to = '2026-12-07') => kit.render(<Chart from={from} to={to} />)
 const shown = async () => {
   show()
-  await vi.waitFor(() => expect(marks()).toHaveLength(7))
+  await until(() => expect(marks()).toHaveLength(7))
 }
 /** An answer that waits until the test gives it. */
 function pendingAnswer() {
@@ -110,7 +116,8 @@ describe('the map', () => {
     expect(chart().querySelector('h3')!.textContent).toBe('Which seats sell best?')
     const line = 'Row B sells best, in 80% of screenings, and row C least, in 5%'
     expect(summary()).toBe(line)
-    expect(kit.container.querySelector('svg[role="img"]')!.getAttribute('aria-label')).toBe(line)
+    expect(drawing().getAttribute('role')).toBe('group')
+    expect(drawing().getAttribute('aria-label')).toBe(line)
   })
 
   test('a hall where every row sells the same, or nothing sold, names no row', async () => {
@@ -125,11 +132,37 @@ describe('the map', () => {
     expect(summary()).toBe('No seats sold in this hall in this period.')
   })
 
+  test('with one screening the summary speaks of the seats of each row', async () => {
+    seats.mockResolvedValueOnce(
+      answer({ hall: { ...hallTwo, lines: 2, seats: [...hallTwo.seats, seat('B', 1, 1, 0, 1)] } }),
+    )
+    show()
+    await until(() => expect(marks()).toHaveLength(3))
+    expect(summary()).toBe('Row B sells best, with 100% of its seats sold, and row A least, with 50%')
+
+    kit.unmount()
+    kit = mountAdmin()
+    seats.mockResolvedValueOnce(answer({ hall: hallTwo }))
+    show()
+    await until(() => expect(marks()).toHaveLength(2))
+    expect(summary()).toBe('Every row sells about the same: 50% of its seats')
+  })
+
+  test('a few seats sold that round to nothing are not called even', async () => {
+    seats.mockResolvedValueOnce(
+      answer({
+        hall: { ...hallOne, screenings: 1000, seats: hallOne.seats.map((s, i) => ({ ...s, sold: i === 0 ? 1 : 0 })) },
+      }),
+    )
+    await shown()
+    expect(summary()).toBe('Very few seats sold in this hall in this period.')
+  })
+
   test('a seat is as dark as it sells, and one never sold has only its outline', async () => {
     await shown()
     const sold = drawn('Row A, seat 3').querySelector('path')!
     expect(sold.getAttribute('fill')).toBe('var(--ink)')
-    expect(Number(sold.getAttribute('fill-opacity'))).toBeCloseTo(shade(0.81))
+    expect(Number(sold.getAttribute('fill-opacity'))).toBeCloseTo(0.8474, 6)
     const never = drawn('Row C, seat 1').querySelector('path')!
     expect(never.getAttribute('fill')).toBe('none')
     expect(never.getAttribute('stroke')).toBe(sold.getAttribute('stroke'))
@@ -179,13 +212,14 @@ describe('the detail of a seat', () => {
     expect(tooltip()).toBeNull()
   })
 
-  test('focus shows it and announces it', async () => {
+  test('focus shows it, and only the name of the seat says it: nothing repeats it', async () => {
     await shown()
     act(() => mark('Row C, seat 1').focus())
     expect(tooltipLines()).toEqual(['Row C, seat 1', 'Sold in 0 of 100 screenings', '0%'])
-    expect(kit.container.querySelector('[aria-live]')!.textContent).toBe(
-      'Row C, seat 1, Sold in 0 of 100 screenings, 0%',
-    )
+    const focused = document.activeElement!
+    expect(focused.getAttribute('role')).toBe('img')
+    expect(focused.getAttribute('aria-label')).toBe('Row C, seat 1, Sold in 0 of 100 screenings, 0%')
+    expect(kit.container.querySelector('[aria-live]')).toBeNull()
   })
 
   test('one tab stop; the arrows move as on the customer map and never scroll the page', async () => {
@@ -220,7 +254,7 @@ describe('the hall', () => {
   test('a single hall is named as text', async () => {
     seats.mockResolvedValue(answer({ halls: [halls[1]], hall: hallTwo }))
     show()
-    await vi.waitFor(() => expect(marks()).toHaveLength(2))
+    await until(() => expect(marks()).toHaveLength(2))
     expect(kit.container.querySelector('select')).toBeNull()
     expect(text()).toContain('IMAX')
     expect(text()).toContain('1 screening')
@@ -235,27 +269,30 @@ describe('the hall', () => {
     const next = pendingAnswer()
     select().focus()
     setValue(select(), 'h2')
-    await vi.waitFor(() => expect(seats).toHaveBeenLastCalledWith('2026-12-01', '2026-12-07', 'h2'))
+    await until(() => expect(seats).toHaveBeenLastCalledWith('2026-12-01', '2026-12-07', 'h2'))
     expect(select().value).toBe('h2')
     expect(marks()).toHaveLength(7)
     expect(chart().closest('[aria-busy="true"]')!.className).toContain('opacity-50')
+    // The count would be another hall's than the map's.
+    expect(select().closest('div')!.textContent).not.toMatch(/screening/)
 
     await next.give(answer({ hall: hallTwo }))
-    await vi.waitFor(() => expect(marks()).toHaveLength(2))
+    await until(() => expect(marks()).toHaveLength(2))
     expect(select().value).toBe('h2')
     expect(document.activeElement).toBe(select())
     expect(kit.container.querySelector('[aria-busy="true"]')).toBeNull()
+    expect(select().closest('div')!.textContent).toContain('1 screening')
   })
 
   test('a new period keeps the chosen hall, and the choice follows the answer when that hall has no screenings', async () => {
     await shown()
     setValue(select(), 'h2')
-    await vi.waitFor(() => expect(marks()).toHaveLength(2))
+    await until(() => expect(marks()).toHaveLength(2))
 
     const third = { id: 'h3', name: 'Hall 3', screenings: 4 }
     seats.mockResolvedValueOnce(answer({ halls: [halls[0], third] }))
     show('2026-11-01', '2026-11-30')
-    await vi.waitFor(() => expect(marks()).toHaveLength(7))
+    await until(() => expect(marks()).toHaveLength(7))
     expect(seats).toHaveBeenLastCalledWith('2026-11-01', '2026-11-30', 'h2')
     expect(select().value).toBe('h1')
     expect(text()).toContain('100 screenings')
@@ -266,7 +303,7 @@ describe('the hall', () => {
     act(() => mark('Row C, seat 2').focus())
     seats.mockResolvedValueOnce(answer({ hall: hallTwo }))
     show('2026-11-01', '2026-11-30')
-    await vi.waitFor(() => expect(marks()).toHaveLength(2))
+    await until(() => expect(marks()).toHaveLength(2))
     expect(document.activeElement).toBe(marks()[0])
     expect(marks().map((m) => m.getAttribute('tabindex'))).toEqual(['0', '-1'])
     expect(tooltipLines()[0]).toBe('Row A, seat 1')
@@ -276,7 +313,7 @@ describe('the hall', () => {
     await shown()
     hover(mark('Row A, seat 2'))
     setValue(select(), 'h2')
-    await vi.waitFor(() => expect(marks()).toHaveLength(2))
+    await until(() => expect(marks()).toHaveLength(2))
     expect(tooltip()).toBeNull()
   })
 })
@@ -288,41 +325,43 @@ describe('states', () => {
     expect(kit.container.querySelector('[role="status"]')!.textContent).toContain(t.overview.seats.loading)
     expect(chart()).toBeNull()
     await first.give(answer())
-    await vi.waitFor(() => expect(kit.container.querySelector('[role="status"]')).toBeNull())
+    await until(() => expect(kit.container.querySelector('[role="status"]')).toBeNull())
     expect(marks()).toHaveLength(7)
   })
 
   test('a failed first load says so and tries again', async () => {
+    expectError()
     seats.mockRejectedValueOnce(new ApiError(500, 'Boom'))
     show()
-    await vi.waitFor(() => expect(kit.container.querySelector('[role="alert"]')).not.toBeNull())
+    await until(() => expect(kit.container.querySelector('[role="alert"]')).not.toBeNull())
     expect(text()).toContain('Which seats sell best?')
     expect(text()).toContain(t.overview.seats.loadError)
     expect(kit.container.querySelector('table')).toBeNull()
     await click(button(kit.container, t.errors.retry))
-    await vi.waitFor(() => expect(marks()).toHaveLength(7))
+    await until(() => expect(marks()).toHaveLength(7))
     expect(kit.container.querySelector('[role="alert"]')).toBeNull()
   })
 
   test('when a hall fails to load, its map is not drawn and another hall can still be chosen', async () => {
+    expectError()
     await shown()
     const next = pendingAnswer()
     select().focus()
     setValue(select(), 'h2')
     await next.fail(new ApiError(500, 'Boom'))
-    await vi.waitFor(() => expect(kit.container.querySelector('[role="alert"]')).not.toBeNull())
+    await until(() => expect(kit.container.querySelector('[role="alert"]')).not.toBeNull())
     expect(marks()).toHaveLength(0)
     expect(summary()).toBeUndefined()
     expect(select().value).toBe('h2')
     expect(document.activeElement).toBe(select())
     setValue(select(), 'h1')
-    await vi.waitFor(() => expect(marks()).toHaveLength(7))
+    await until(() => expect(marks()).toHaveLength(7))
   })
 
   test('no hall with screenings says so', async () => {
     seats.mockResolvedValue(answer({ halls: [], hall: null }))
     show()
-    await vi.waitFor(() => expect(text()).toContain(t.overview.slots.none))
+    await until(() => expect(text()).toContain(t.overview.slots.none))
     expect(kit.container.querySelector('svg')).toBeNull()
     expect(kit.container.querySelector('select')).toBeNull()
   })
@@ -352,9 +391,9 @@ describe('the size of the drawing', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200)
     seats.mockResolvedValue(answer({ hall }))
     show()
-    await vi.waitFor(() => expect(marks()).toHaveLength(hall.seats.length))
+    await until(() => expect(marks()).toHaveLength(hall.seats.length))
   }
-  const svg = () => kit.container.querySelector<SVGElement>('svg[role="img"]')!
+  const svg = drawing
   const scroller = () => svg().parentElement!.parentElement!
   /** Pixels from one seat to the next. */
   const pitch = () =>
@@ -397,7 +436,20 @@ describe('the size of the drawing', () => {
     expect(scroller().scrollLeft).toBe(10)
     seats.mockResolvedValue(answer({ hall: wide(27) }))
     show('2026-11-01', '2026-11-30')
-    await vi.waitFor(() => expect(marks()).toHaveLength(270))
+    await until(() => expect(marks()).toHaveLength(270))
+    expect(scroller().scrollLeft).toBe(160)
+  })
+
+  test('after a failure and a retry the same hall starts at its middle again', async () => {
+    expectError()
+    inBox(343)
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(663)
+    await draw(wide(26))
+    seats.mockRejectedValueOnce(new ApiError(500, 'Boom'))
+    show('2026-11-01', '2026-11-30')
+    await until(() => expect(kit.container.querySelector('[role="alert"]')).not.toBeNull())
+    await click(button(kit.container, t.errors.retry))
+    await until(() => expect(marks()).toHaveLength(260))
     expect(scroller().scrollLeft).toBe(160)
   })
 
@@ -420,6 +472,14 @@ describe('the size of the drawing', () => {
       expect(scroller().scrollLeft).toBe(0)
       box.mockReturnValue(343)
       content.mockReturnValue(1001)
+      act(() => resized())
+      expect(scroller().scrollLeft).toBe(329)
+
+      // And again after it fitted in between.
+      scroller().scrollLeft = 10
+      box.mockReturnValue(1200)
+      act(() => resized())
+      box.mockReturnValue(343)
       act(() => resized())
       expect(scroller().scrollLeft).toBe(329)
     } finally {
