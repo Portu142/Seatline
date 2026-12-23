@@ -1008,4 +1008,32 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         Assert.Equal(
             AuthConstants.AuthRateLimitPolicy, endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName);
     }
+
+    [Fact]
+    public async Task A_caller_that_hangs_up_while_the_reset_waits_does_not_stop_it()
+    {
+        await AddVisitorFilmAsync();
+        using var client = demo.Host.CreateClient();
+        using var request = ResetRequest(DemoResetFixture.Key);
+        using var hangUp = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var historyEnds = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var history = Reset.RunAloneAsync(() => historyEnds.Task, Ct);
+        Task<HttpResponseMessage> call;
+        try
+        {
+            call = client.SendAsync(request, hangUp.Token);
+            await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+            Assert.False(call.IsCompleted);
+            await hangUp.CancelAsync();
+            Assert.Contains(VisitorFilm, await TitlesAsync());
+        }
+        finally
+        {
+            historyEnds.SetResult(true);
+        }
+
+        await history;
+        await Assert.ThrowsAnyAsync<Exception>(() => call.WaitAsync(Patience, Ct)); // told only when the server is done
+        await AssertCleanDemoAsync();
+    }
 }
