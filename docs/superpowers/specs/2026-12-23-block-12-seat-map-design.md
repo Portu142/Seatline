@@ -32,11 +32,11 @@ Items marked *(call)* are my decisions; the rest was agreed in the conversation.
 - **Measure:** the share of the hall's screenings in the period in which that seat was sold. Screenings and sales are those of `SaleRows`: Scheduled screenings, tickets that are not Cancelled, of Paid orders, online and at the counter.
 - **Hall selector:** the halls with screenings in the period, in natural order, the first one chosen. An inactive hall appears if it had screenings. With a single hall its name is shown as text *(call)*. If a new period leaves out the chosen hall, the first one is shown and the selector says so *(call)*.
 - **Colour:** the ink scale of the weekday and time chart, with the same steps for every hall, so two halls can be compared. A seat never sold has only its outline.
-- **Summary above the map:** the row that sells most and the one that sells least, with their average, and beside the hall the number of screenings: "Row B sells best, in 80% of screenings, and row F least, in 14%". One row, or all rows equal: only the average *(call)*. Nothing sold: it says so.
+- **Summary above the map:** the row that sells most and the one that sells least, with their average, and beside the hall the number of screenings: "Row B sells best, in 80% of screenings, and row F least, in 14%". One row, or all rows equal: only the average *(call)*. Nothing sold, or so little that every row rounds to 0%: it says so. With one screening the sentence speaks of the row's seats ("with 80% of its seats sold").
 - **Detail:** hovering, focusing or tapping a seat shows "Row C, seat 5" and "Sold in 81 of 100 screenings (81%)". Accessible seats keep their mark and say so.
 - **Keyboard:** one tab stop; the arrows move between seats as on the customer map.
 - **Table view**, like the other charts: one line per seat with row, seat, percentage and screenings sold.
-- **Phone:** the map scrolls inside its box, never the page.
+- **Phone:** the map scrolls inside its box, never the page, starts at its middle and shows the "Swipe sideways" hint of the customer map.
 - **States:** its own loading, error with retry, and empty state, so a failure here does not hide the other charts *(call)*.
 
 ## API
