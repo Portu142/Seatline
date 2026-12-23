@@ -3,8 +3,8 @@
 [![CI](https://github.com/Portu142/seatline/actions/workflows/ci.yml/badge.svg)](https://github.com/Portu142/seatline/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Cinema ticketing for a 200-seat hall.** Pick your seat on a live seat map, pay, and walk in with a QR ticket
-that can't be forged or used twice. ASP.NET Core (.NET 10) + PostgreSQL + React 19, tested end to end.
+**Cinema ticketing for a cinema with several halls.** Pick your seat on a live seat map, pay, and walk in with a QR
+ticket that can't be forged or used twice. ASP.NET Core (.NET 10) + PostgreSQL + React 19, tested end to end.
 
 ![The Seatline billboard in dark mode: "The seat you want, without the queue." above the week's screenings](docs/media/hero.png)
 
@@ -19,11 +19,12 @@ git clone https://github.com/Portu142/seatline.git && cd seatline && docker comp
 ```
 
 Open http://localhost:4173. The API migrates the database and seeds a demo cinema on startup: six fictional films with
-original poster art, a rolling fortnight of screenings (last week and next week) and seats already sold, so every
-screen looks like a cinema in use. Right after startup the API also seeds 16 weeks of past screenings and sales in the
-background, so the admin Overview has history to chart within a minute or so. Payments are **simulated** out of the box
-(no account, no keys, no real money); [Stripe test mode](#paying-with-or-without-stripe) takes over when you add test
-keys. If `docker build` can't reach npm or NuGet on your machine, see [Docker builds behind a broken container network](#docker-builds-behind-a-broken-container-network).
+original poster art, three halls of different shapes (200, 104 and 46 seats), a rolling fortnight of screenings (last
+week and next week) and seats already sold, so every screen looks like a cinema in use. Right after startup the API also
+seeds 16 weeks of past screenings and sales in the background, so the admin Overview has history to chart within a
+minute or so. Payments are **simulated** out of the box (no account, no keys, no real money); [Stripe test
+mode](#paying-with-or-without-stripe) takes over when you add test keys. If `docker build` can't reach npm or NuGet on
+your machine, see [Docker builds behind a broken container network](#docker-builds-behind-a-broken-container-network).
 
 | What | URL |
 |---|---|
@@ -39,7 +40,7 @@ The sign-in page has a "Try it without an account" picker that fills these in fo
 | Who | Email | Role | Can |
 |---|---|---|---|
 | Lucía Ortega | `customer@seatline.dev` | customer | buy tickets, see them in **My tickets** |
-| Daniel Ruiz | `admin@seatline.dev` | admin (box office) | manage films and screenings, watch occupancy and sales, use the door |
+| Daniel Ruiz | `admin@seatline.dev` | admin (box office) | manage films, halls and screenings, watch occupancy and sales, use the door |
 | Sara Núñez | `validator@seatline.dev` | validator (door staff) | validate tickets at `/door` |
 
 Password for all three: `Seatline2026!` (local default; set it with `DEMO_PASSWORD`). While they are seeded, the box
@@ -47,8 +48,9 @@ office cannot change these three accounts ([Users and roles](#users-and-roles)).
 
 ## Feature tour
 
-**Pick a seat on a live map.** Every seat of Hall 1, with what is free, sold or being chosen by someone else right now
-(SignalR pushes changes as they commit). Up to 8 seats are held for 10 minutes while you pay.
+**Pick a seat on a live map.** Every seat of the screening's hall, drawn as the hall is, with what is free, sold or
+being chosen by someone else right now (SignalR pushes changes as they commit). Up to 8 seats are held for 10 minutes
+while you pay.
 
 ![Seat map of a screening with three seats chosen and the €25.50 total beside the Continue button](docs/media/seat-map.png)
 
@@ -73,8 +75,13 @@ characters of the order id, shown on the PDF and in Purchases), the tickets PDF 
 email address gets the tickets by email. A counter sale is an ordinary order with no customer account, so the door,
 sales and cancellations treat it like any other. See [Counter sales](#counter-sales).
 
-**Run the box office.** Films, screenings (overlaps are refused by the database), live occupancy per screening and a
-sales view with tickets, revenue and occupancy for any day of the fortnight.
+**Draw your own halls.** The box office paints a hall's plan cell by cell (seats, accessible seats, aisles) with the
+mouse, a finger or the keyboard, and the seat map customers see comes straight from it. Rows and seats are named for
+you, an unsaved drawing survives a reload, and a hall that has sold seats keeps its plan. See
+[Halls and the plan editor](#halls-and-the-plan-editor).
+
+**Run the box office.** Films, screenings in any hall (overlaps are refused by the database), live occupancy per
+screening and a sales view with tickets, revenue and occupancy for any day of the fortnight.
 
 ![Box office sales for one day: 483 tickets, €4,105.50 revenue, 60% average occupancy, one bar per screening](docs/media/sales.png)
 
@@ -147,7 +154,7 @@ sequenceDiagram
 - Advisory locks taken in a **fixed order** only make contenders queue instead of deadlocking.
 - Cancelling a screening locks its row first; holds re-check the status under a share lock, so no hold survives a
   cancellation, and a hold on a cancelled screening can never be confirmed as sold.
-- Two screenings can never overlap in the hall: a PostgreSQL **exclusion constraint** (`btree_gist`) enforces it.
+- Two screenings can never overlap in the same hall: a PostgreSQL **exclusion constraint** (`btree_gist`) enforces it.
 - Proven by tests on real PostgreSQL: **50 users racing for one seat produce exactly one winner**, and **300 buyers
   for 200 seats never sell more than 200 seats or the same seat twice**.
 
@@ -326,7 +333,7 @@ Full reasoning and alternatives: [ADR 0004](docs/adr/0004-ticket-email-outbox.md
 
 At the door, staff scan the QR with the phone camera (or type the code) and get a full-screen verdict: **Valid**,
 **Already used** or **Not valid** (with the reason: forged, unknown, cancelled, or a ticket for another screening, which
-names that screening).
+names that screening and its hall).
 
 - **Atomic, one-time acceptance.** Accepting is a single conditional update,
   `UPDATE "Tickets" SET "Status"='Used' ... WHERE "Id"=@id AND "Status"='Valid' AND "ScreeningId"=@screening`. Whoever
@@ -387,7 +394,7 @@ Everything has a working default in `docker-compose.yml`; copy `.env.example` to
 |---|---|
 | `Jwt__SigningKey` (`JWT_SIGNING_KEY`), `Tickets__SigningKey` (`TICKETS_SIGNING_KEY`) | Required, at least 32 characters each, never the same key. docker-compose has development defaults |
 | `Seed__DemoUsers`, `Seed__DemoPassword` (`DEMO_PASSWORD`) | The three demo accounts and their password |
-| `Seed__DemoCatalog` | Demo films, the rolling fortnight of screenings and their seeded sales (on in docker-compose) |
+| `Seed__DemoCatalog` | Demo films, the three demo halls, the rolling fortnight of screenings and their seeded sales (on in docker-compose) |
 | `Screenings__DoorOpensMinutesBefore` (`DOOR_OPENS_MINUTES_BEFORE`) | When the door starts admitting a screening (45 minutes before) |
 | `Cancellations__Window` | How long before a screening customers can still cancel (`02:00:00`, 2 hours) |
 | `Screenings__TimeZone` | The cinema's time zone (`Europe/Madrid`): cinema days, the billboard and the sales days follow it |
@@ -434,10 +441,12 @@ tariff and coupon; nothing is invented and no edit is seeded.
 
 ### End-to-end tests
 
-Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, a
-customer cancels one of two seats and keeps the other, door staff created in the panel lose access as soon as their
-account is deactivated, and no page overflows at 375 px. The `e2e` job in CI runs them on every pull request. Locally,
-start a throwaway stack (its own project name and database volume, no demo catalogue) and point the specs at it:
+Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, a customer
+cancels one of two seats and keeps the other, the box office draws a hall, schedules a film in it and the door admits a
+ticket for it, the back button asks before an unsaved drawing is left, door staff created in the panel lose access as
+soon as their account is deactivated, and no page overflows at 375 px, with the widest plan in the editor too. The `e2e`
+job in CI runs them on every pull request. Locally, start a throwaway stack (its own project name and database volume,
+no demo catalogue) and point the specs at it:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
@@ -446,7 +455,7 @@ docker compose -p seatline-e2e down -v
 ```
 
 The stack uses the same ports as the development one (stop it first with `docker compose stop`). Start from a fresh
-stack for every run: the specs schedule screenings in the single hall, so a second run soon after the first collides
+stack for every run: the specs schedule their screenings in Hall 1, so a second run soon after the first collides
 with it. `E2E_BASE_URL` and `E2E_API_URL` default to `http://localhost:4173` and `http://localhost:8080`;
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` points at an already installed Chromium.
 
@@ -527,33 +536,62 @@ docker compose up -d --no-build
 | Counter sales (admin) | `POST /api/admin/counter-sales` (sell a held selection, cash or card), `POST /api/admin/counter-sales/quote`, `GET /api/admin/orders/{id}/tickets.pdf` |
 | Public demo | `GET /api/demo` (public: whether this is a public demo and when it resets next), `POST /api/demo/reset` (header `X-Demo-Reset-Key`; 404 outside a public demo or without a key) |
 | Users (admin) | `GET /api/admin/users?search=&role=&page=` (accounts, 50 per page with the total), `POST /api/admin/users` (create box office or door staff), `PUT /api/admin/users/{id}/role`, `POST /api/admin/users/{id}/deactivate`, `POST /api/admin/users/{id}/activate` |
-| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/overview?from=&to=` (figures, previous period and per-day, per-film and per-slot aggregates for up to 366 days), `GET /api/admin/sales.csv?from=&to=` (the same range as a CSV, one row per screening), `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order), `GET /api/admin/activity?from=&to=&actor=&category=&before=` (the activity log, 50 per page, newest first), `GET /api/admin/emails?before=`, `GET /api/admin/emails/count`, `GET /api/admin/emails/{id}` (the stored email) and `POST /api/admin/emails/{id}/retry` (failed and retrying emails, and the retry of a failed cancellation notice) |
+| Halls (admin) | `GET/POST /api/admin/auditoriums` (every hall with its plan; create one), `GET/PUT/DELETE /api/admin/auditoriums/{id}`, `POST /api/admin/auditoriums/{id}/activate`, `POST /api/admin/auditoriums/{id}/deactivate`. A refusal is a 409 with a `reason`: `name_taken`, `has_screenings`, `has_upcoming_screenings`, `last_active` or `too_many` |
+| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `PUT /api/admin/screenings/{id}`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/overview?from=&to=` (figures, previous period and per-day, per-film and per-slot aggregates for up to 366 days), `GET /api/admin/sales.csv?from=&to=` (the same range as a CSV, one row per screening), `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order), `GET /api/admin/activity?from=&to=&actor=&category=&before=` (the activity log, 50 per page, newest first), `GET /api/admin/emails?before=`, `GET /api/admin/emails/count`, `GET /api/admin/emails/{id}` (the stored email) and `POST /api/admin/emails/{id}/retry` (failed and retrying emails, and the retry of a failed cancellation notice) |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
-`/admin` has twelve tabs: **Overview** (the landing tab: headline figures, three charts and the CSV export for the last
-7 or 30 days or 8 weeks), **Sell** (sell seats at the counter), **Movies** (list, create, edit, delete), **Screenings**
-(list by day, create with computed end time and inline overlap errors, cancel with confirmation, refunding any
-buyers), **Occupancy** (live sold / inside / held per screening), **Sales** (tickets, revenue and occupancy per day and
-per screening, updated live), **Purchases** (find a customer's orders by email, or any purchase by its code, and cancel
-it with a refund), **Activity** (who did what), **Emails** (failed and retrying emails), **Tariffs**, **Coupons** and
-**Users** (staff accounts and roles).
-Door staff use `/door`.
+`/admin` has thirteen tabs: **Overview** (the landing tab: headline figures, three charts and the CSV export for the
+last 7 or 30 days or 8 weeks), **Sell** (sell seats at the counter), **Movies** (list, create, edit, delete),
+**Screenings** (list by day, create in the hall you choose with computed end time and inline overlap errors, cancel with
+confirmation, refunding any buyers), **Halls** (draw, duplicate, deactivate), **Occupancy** (live sold / inside / held
+per screening), **Sales** (tickets, revenue and occupancy per day and per screening, updated live), **Purchases** (find
+a customer's orders by email, or any purchase by its code, and cancel it with a refund), **Activity** (who did what),
+**Emails** (failed and retrying emails), **Tariffs**, **Coupons** and **Users** (staff accounts and roles). Door staff
+use `/door`.
+
+## Halls and the plan editor
+
+A cinema has one or more halls, each with its own name, plan and seats. The **Halls** tab lists them with a miniature of
+each plan, the number of seats and the upcoming screenings; a screening is scheduled in one of the active halls, and two
+halls can show films at the same time.
+
+- **Drawing.** Choose the size (up to 20 rows and 30 columns, aisles included) and a tool (seat, accessible seat or
+  empty), then click or tap cells, or drag with the mouse or a pen. A letter or a number at the edge turns its whole row
+  or column into an aisle, or fills it with seats. With a finger, dragging scrolls the plan. The keyboard works too:
+  arrow keys move between cells, and Enter or Space paints.
+- **Names.** Rows with seats are lettered from the screen (A to T) and seats numbered from the left, skipping the
+  aisles. The empty rows and columns around the drawing are cut off when it is saved. A hall has 1 to 400 seats, its
+  name is unique and at most 40 characters long, and a cinema has at most 20 halls.
+- **Unsaved drawings.** A draft is kept in the browser tab, so a reload or an ended session does not lose it, and
+  leaving the editor with changes asks first, with the browser's back button too.
+- **What locks.** Tickets point at seats, so once a hall has had a screening its plan cannot change and it cannot be
+  deleted (409 `has_screenings`): duplicate it to draw a new one from its plan. Its name cannot change while it has
+  upcoming screenings (409 `has_upcoming_screenings`), because it is on tickets already sent.
+- **Deactivating.** An inactive hall takes no new screenings; those already scheduled go on. The last active hall can be
+  neither deactivated nor deleted (409 `last_active`).
+- **Where the hall shows.** On the billboard, the seat map, My tickets, the PDF and the emails, in every box office
+  list, at the door and in the last column of the sales CSV.
+- **Activity.** Creating, editing, activating, deactivating and deleting a hall writes its entry, under the **Halls**
+  kind of the Activity tab.
+- **Demo halls.** Hall 1 (200 seats) comes with the database. `Seed__DemoCatalog` adds Hall 2 (104) and Hall 3 (46),
+  with their screenings and sales, to a cinema that has only Hall 1. An existing database gets them on its next start,
+  and the seats and tickets of Hall 1 stay as they were.
 
 ## Activity log and emails
 
 The **Activity** and **Emails** tabs of the box office answer "who changed this?" and "which customer never got their
 email?".
 
-- **What is recorded.** Creating, editing and deleting films; creating and cancelling screenings; creating, editing,
-  activating and deactivating tariffs and coupons; box office cancels of an order; counter sales; creating staff
-  accounts, changing roles, deactivating and reactivating accounts; the order cancels the system makes when a
-  confirmation email cannot be delivered; and email retries. Each entry stores who (the staff member's name at that
-  moment, or the system), what, the subject's label (a film title, a coupon code, an order code, a person's name but
-  never their email) and, for edits, each field's before and after value. Long texts (synopsis, poster) are listed as
-  changed, not shown.
+- **What is recorded.** Creating, editing and deleting films; creating, editing and cancelling screenings; creating,
+  editing, activating, deactivating and deleting halls; creating, editing, activating and deactivating tariffs and
+  coupons; box office cancels of an order; counter sales; creating staff accounts, changing roles, deactivating and
+  reactivating accounts; the order cancels the system makes when a confirmation email cannot be delivered; and email
+  retries. Each entry stores who (the staff member's name at that moment, or the system), what, the subject's label (a
+  film title, a coupon code, an order code, a person's name but never their email) and, for edits, each field's before
+  and after value. Long texts (synopsis, poster) are listed as changed, not shown.
 - **What is not.** Reads, sign-ins, customer purchases and customer cancels (those are orders, visible in Purchases),
   and a save that changes nothing. Entries are append-only: no endpoint edits or deletes them.
 - **Same transaction.** An entry is added to the same `DbContext` as the change it describes and committed with it, so a
@@ -649,10 +687,11 @@ an account that has never signed in shows "Never". Dates are in cinema time.
 do. It is off by default, including in `docker compose up`.
 
 - **What resets.** Every 24 hours (`Demo__ResetHours`) everything visitors can change is erased and seeded again:
-  accounts and sessions, films, screenings, purchases and tickets, coupons, ticket types (back to the two defaults),
-  emails and the activity log. The hall, its seats and the roles stay. The API checks when it starts, before serving
-  requests, and every minute while it runs. During a reset requests answer 503 "Demo restarting" (about 2 seconds in a
-  local rehearsal) and everybody is signed out; the past weeks of sales come back in the background.
+  accounts and sessions, films, screenings, halls (back to the three demo halls with their own plans), purchases and
+  tickets, coupons, ticket types (back to the two defaults), emails and the activity log. Only the roles stay. The API
+  checks when it starts, before serving requests, and every minute while it runs. During a reset requests answer 503
+  "Demo restarting" (2.5 seconds in a local rehearsal) and everybody is signed out; the past weeks of sales come back in
+  the background.
 - **What is hidden.** The box office sees other people's email addresses as `m•••@example.com`, and Users only finds
   one when it is typed whole. The demo accounts and the made-up addresses of the seeded sales are shown in full.
 - **What is limited.** A film's poster must be one of the site's own (`/posters/<name>.svg`), wrong passwords never
@@ -662,8 +701,9 @@ do. It is off by default, including in `docker compose up`.
   counts as one address).
 - **What visitors see.** A strip on every page with the next reset, and a warning next to the fields that would take
   a real email or password.
-- **Safety.** The mode only starts on a database with no users, films or orders, or one it marked itself, so turning
-  it on over data you already have erases nothing: the API refuses to start.
+- **Safety.** The mode only starts on a database with no users, films or orders and no hall other than an untouched
+  Hall 1, or on one it marked itself, so turning it on over data you already have erases nothing: the API refuses to
+  start.
 
 Rehearse it on a throwaway stack (its own project name and database volume; it uses the same ports as the development
 one):
@@ -741,12 +781,13 @@ docker-compose.demo.yml  Override to rehearse the public demo mode: own project 
   - [x] **10b. Activity log and emails** (done 19/12/2026): an append-only log of what staff do, written in the same transaction as each change, an Activity tab with filters and an Emails tab that lists failed emails and retries failed cancellation notices, with demo content
   - [x] **10c. Editing screenings** (done 22/12/2026): admins edit the time and price of a screening, and the film while nothing is sold, with the 2 h rule and a time change email for every buyer
   - [x] **10d. Users and roles** (done 22/12/2026): the box office creates staff, changes roles and deactivates accounts, effective on the next request, with demo accounts locked and every change in the activity log
+- [x] **11. Several halls and plan editor** (done 23/12/2026): as many halls as the cinema has, each with its own plan, drawn cell by cell in the box office; screenings, seat maps, tickets, the door and the sales figures know their hall, and the demo cinema has three
 
 ### Next (phase 2 and later)
 
 Deliberately left out of the blocks above, so the demo does not offer them yet:
 
-- Several halls, and door staff assigned to one of them.
+- Door staff assigned to one hall.
 - Offline door validation (scanning without a connection and syncing later).
 - Several API instances (SignalR backplane, distributed locks for the background workers).
 
