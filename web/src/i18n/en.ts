@@ -22,6 +22,8 @@ export interface ActivitySentence {
   /** Seats of a hall now, and before the change; 0 when the entry does not say. */
   capacity: number
   fromCapacity: number
+  /** A hall's seats changed; false in the older entries, which say it only with `fromCapacity`. */
+  planChanged: boolean
   /** A renamed hall's name before; empty when it was not renamed. */
   fromName: string
 }
@@ -458,15 +460,15 @@ export const en = {
       'screening.created': (a) =>
         `${a.who} scheduled the ${a.date} ${a.time} screening of ${a.label} in ${a.auditorium}`,
       'screening.cancelled': (a) =>
-        `${a.who} cancelled the ${a.date} ${a.time} screening of ${a.label}: ${a.orders} ${a.orders === 1 ? 'order' : 'orders'} to refund, ${a.amount}`,
+        `${a.who} cancelled the ${a.date} ${a.time} screening of ${a.label}${a.auditorium && ` in ${a.auditorium}`}: ${a.orders} ${a.orders === 1 ? 'order' : 'orders'} to refund, ${a.amount}`,
       'screening.updated': (a) =>
-        `${a.who} changed the screening of ${a.label}${a.date === '—' ? '' : ` on ${a.date} at ${a.time}`}${a.notified > 0 ? ` and notified ${a.notified} ${a.notified === 1 ? 'buyer' : 'buyers'}` : ''}`,
+        `${a.who} changed the screening of ${a.label}${a.date === '—' ? '' : ` on ${a.date} at ${a.time}`}${a.auditorium && ` in ${a.auditorium}`}${a.notified > 0 ? ` and notified ${a.notified} ${a.notified === 1 ? 'buyer' : 'buyers'}` : ''}`,
       'hall.created': (a) =>
         `${a.who} created ${theHall(a.label)}${a.capacity > 0 ? ` (${hallSeats(a.capacity)})` : ''}`,
       'hall.updated': (a) => {
         const seats = a.fromCapacity > 0 && a.capacity > 0 ? `: ${a.fromCapacity} → ${hallSeats(a.capacity)}` : ''
         if (!a.fromName) return `${a.who} changed the plan of ${theHall(a.label)}${seats}`
-        return `${a.who} renamed ${theHall(a.fromName)} to ${a.label}${seats && ` and changed its plan${seats}`}`
+        return `${a.who} renamed ${theHall(a.fromName)} to ${a.label}${a.planChanged || seats ? ` and changed its plan${seats}` : ''}`
       },
       'hall.activated': (a) => `${a.who} activated ${theHall(a.label)}`,
       'hall.deactivated': (a) => `${a.who} deactivated ${theHall(a.label)}`,

@@ -382,7 +382,7 @@ public sealed class AdminScreeningsController(
                 ActivityActions.ScreeningUpdated,
                 screening.Id,
                 movie.Title,
-                new { startsAt = previousStartsAt, changes, notified },
+                new { startsAt = previousStartsAt, auditorium = hall.Name, changes, notified },
                 now);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
@@ -496,7 +496,13 @@ public sealed class AdminScreeningsController(
                 ActivityActions.ScreeningCancelled,
                 screening.Id,
                 screening.Movie.Title,
-                new { startsAt = screening.StartsAt, orders = paid.Count, amount = paid.Sum() },
+                new
+                {
+                    startsAt = screening.StartsAt,
+                    auditorium = hallName,
+                    orders = paid.Count,
+                    amount = paid.Sum(),
+                },
                 clock.GetUtcNow());
             await db.SaveChangesAsync(ct);
 

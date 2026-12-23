@@ -434,14 +434,14 @@ export const es: Messages = {
       'screening.created': (a) =>
         `${a.who} programó la sesión de ${a.label} del ${a.date} a las ${a.time} en ${a.auditorium}`,
       'screening.cancelled': (a) =>
-        `${a.who} canceló la sesión de ${a.label} del ${a.date} a las ${a.time}: ${a.orders} ${a.orders === 1 ? 'compra' : 'compras'} por reembolsar, ${a.amount}`,
+        `${a.who} canceló la sesión de ${a.label} del ${a.date} a las ${a.time}${a.auditorium && ` en ${a.auditorium}`}: ${a.orders} ${a.orders === 1 ? 'compra' : 'compras'} por reembolsar, ${a.amount}`,
       'screening.updated': (a) =>
-        `${a.who} cambió la sesión de ${a.label}${a.date === '—' ? '' : ` del ${a.date} a las ${a.time}`}${a.notified > 0 ? ` y avisó a ${a.notified} ${a.notified === 1 ? 'comprador' : 'compradores'}` : ''}`,
+        `${a.who} cambió la sesión de ${a.label}${a.date === '—' ? '' : ` del ${a.date} a las ${a.time}`}${a.auditorium && ` en ${a.auditorium}`}${a.notified > 0 ? ` y avisó a ${a.notified} ${a.notified === 1 ? 'comprador' : 'compradores'}` : ''}`,
       'hall.created': (a) => `${a.who} creó ${theHall(a.label)}${a.capacity > 0 ? ` (${hallSeats(a.capacity)})` : ''}`,
       'hall.updated': (a) => {
         const seats = a.fromCapacity > 0 && a.capacity > 0 ? `: ${a.fromCapacity} → ${hallSeats(a.capacity)}` : ''
         if (!a.fromName) return `${a.who} cambió el plano de ${theHall(a.label)}${seats}`
-        return `${a.who} cambió el nombre de ${theHall(a.fromName)} a ${a.label}${seats && ` y su plano${seats}`}`
+        return `${a.who} cambió el nombre de ${theHall(a.fromName)} a ${a.label}${a.planChanged || seats ? ` y su plano${seats}` : ''}`
       },
       'hall.activated': (a) => `${a.who} activó ${theHall(a.label)}`,
       'hall.deactivated': (a) => `${a.who} desactivó ${theHall(a.label)}`,

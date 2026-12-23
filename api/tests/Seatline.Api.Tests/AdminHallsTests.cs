@@ -423,9 +423,9 @@ public sealed class AdminHallsTests(SeatlineApiFactory factory) : IAsyncLifetime
             {
                 """hall.created Hall 423 {"capacity": 8}""",
                 """hall.updated Sala Azul {"capacity": 8, "fromName": "Hall 423"}""",
-                """hall.updated Sala Azul {"capacity": 6, "fromCapacity": 8}""",
-                """hall.updated Sala Azul {"capacity": 6}""",
-                """hall.updated Hall 424 {"capacity": 8, "fromName": "Sala Azul", "fromCapacity": 6}""",
+                """hall.updated Sala Azul {"capacity": 6, "planChanged": true, "fromCapacity": 8}""",
+                """hall.updated Sala Azul {"capacity": 6, "planChanged": true}""",
+                """hall.updated Hall 424 {"capacity": 8, "fromName": "Sala Azul", "planChanged": true, "fromCapacity": 6}""",
                 """hall.deactivated Hall 424 {"capacity": 8}""",
                 """hall.activated Hall 424 {"capacity": 8}""",
                 """hall.deleted Hall 424 {"capacity": 8}""",

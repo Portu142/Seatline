@@ -77,6 +77,31 @@ test('a price-only edit still names the screening, in cinema time', () => {
   expect(sentence(priced)).toBe('Daniel Ruiz changed the screening of Dune on 21/12 at 00:30')
 })
 
+test('an edited or cancelled screening names its hall', () => {
+  const at = { startsAt: '2026-12-20T19:00:00Z', auditorium: 'Hall 2' }
+  const cases: Array<[ActivityEntry, string, string]> = [
+    [
+      entry('screening.updated', 'Dune', { ...at, notified: 0 }),
+      'Daniel Ruiz changed the screening of Dune on 20/12 at 20:00 in Hall 2',
+      'Daniel Ruiz cambió la sesión de Dune del 20/12 a las 20:00 en Sala 2',
+    ],
+    [
+      entry('screening.updated', 'Dune', { ...at, notified: 1 }),
+      'Daniel Ruiz changed the screening of Dune on 20/12 at 20:00 in Hall 2 and notified 1 buyer',
+      'Daniel Ruiz cambió la sesión de Dune del 20/12 a las 20:00 en Sala 2 y avisó a 1 comprador',
+    ],
+    [
+      entry('screening.cancelled', 'Dune', { ...at, orders: 1, amount: 0 }),
+      'Daniel Ruiz cancelled the 20/12 20:00 screening of Dune in Hall 2: 1 order to refund, €0.00',
+      'Daniel Ruiz canceló la sesión de Dune del 20/12 a las 20:00 en Sala 2: 1 compra por reembolsar, 0,00 €',
+    ],
+  ]
+  for (const [e, english, spanish] of cases) {
+    expect(sentence(e)).toBe(english)
+    expect(describeEntry(e, es, ZONE, 'es-ES').replace(/\u00a0/g, ' ')).toBe(spanish)
+  }
+})
+
 test('an older edit entry without the start reads without a date', () => {
   const old = entry('screening.updated', 'Dune', { changes: [{ field: 'price', before: 8, after: 9.5 }], notified: 0 })
   expect(sentence(old)).toBe('Daniel Ruiz changed the screening of Dune')
@@ -317,6 +342,26 @@ test('hall changes read naturally in both languages, with the hall named in each
       entry('hall.updated', 'Hall 4', { capacity: 1, fromCapacity: 2, fromName: 'Dorada' }, 'Daniel'),
       'Daniel renamed the hall Dorada to Hall 4 and changed its plan: 2 → 1 seat',
       'Daniel cambió el nombre de la sala Dorada a Sala 4 y su plano: 2 → 1 butaca',
+    ],
+    [
+      entry('hall.updated', 'Hall 4', { capacity: 8, planChanged: true }, 'Daniel'),
+      'Daniel changed the plan of Hall 4',
+      'Daniel cambió el plano de Sala 4',
+    ],
+    [
+      entry('hall.updated', 'Dorada', { capacity: 8, planChanged: true, fromName: 'Hall 4' }, 'Daniel'),
+      'Daniel renamed Hall 4 to Dorada and changed its plan',
+      'Daniel cambió el nombre de Sala 4 a Dorada y su plano',
+    ],
+    [
+      entry(
+        'hall.updated',
+        'Hall 4',
+        { capacity: 96, fromCapacity: 104, planChanged: true, fromName: 'Dorada' },
+        'Daniel',
+      ),
+      'Daniel renamed the hall Dorada to Hall 4 and changed its plan: 104 → 96 seats',
+      'Daniel cambió el nombre de la sala Dorada a Sala 4 y su plano: 104 → 96 butacas',
     ],
     [
       entry('hall.updated', 'Hall 4', { capacity: 8 }, 'Daniel'),

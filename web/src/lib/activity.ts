@@ -176,6 +176,7 @@ export function describeEntry(
     from: roleName('from'),
     capacity: count(data, 'capacity'),
     fromCapacity: count(data, 'fromCapacity'),
+    planChanged: data.planChanged === true,
     fromName: hallName(text(data, 'fromName'), t),
   })
 }

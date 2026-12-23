@@ -125,7 +125,8 @@ public sealed class HallChanges(AppDbContext db, TimeProvider clock)
                     ActivityActions.HallUpdated,
                     hall with { Name = name, Plan = plan.ToLines(), Capacity = plan.Capacity },
                     ct,
-                    before: hall);
+                    before: hall,
+                    planChanged: newPlan);
             },
             ct);
 
@@ -226,12 +227,22 @@ public sealed class HallChanges(AppDbContext db, TimeProvider clock)
         hall.Active && !await db.Auditoriums.AnyAsync(a => a.Active && a.Id != hall.Id, ct);
 
     private async Task<HallResult> LoggedAsync(
-        ClaimsPrincipal user, string action, HallDto hall, CancellationToken ct, HallDto? before = null)
+        ClaimsPrincipal user,
+        string action,
+        HallDto hall,
+        CancellationToken ct,
+        HallDto? before = null,
+        bool planChanged = false)
     {
         var data = new Dictionary<string, object> { ["capacity"] = hall.Capacity };
         if (before is not null && before.Name != hall.Name)
         {
             data["fromName"] = before.Name;
+        }
+
+        if (planChanged)
+        {
+            data["planChanged"] = true;
         }
 
         if (before is not null && before.Capacity != hall.Capacity)

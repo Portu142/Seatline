@@ -148,6 +148,7 @@ public sealed class ActivityOrderTests(SeatlineApiFactory factory)
         Assert.Equal(3, data.GetProperty("orders").GetInt32());
         Assert.Equal(expected, data.GetProperty("amount").GetDecimal());
         Assert.Equal(screening.StartsAt, data.GetProperty("startsAt").GetDateTimeOffset());
+        Assert.Equal(screening.HallName, data.GetProperty("auditorium").GetString());
         await SettledAsync(screening.Id);
     }
 
