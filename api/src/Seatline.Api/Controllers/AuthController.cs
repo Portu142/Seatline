@@ -28,7 +28,7 @@ public sealed class AuthController(
     public async Task<IActionResult> Register(RegisterRequest request, CancellationToken ct)
     {
         // A demo address is taken even while its account is missing.
-        if (privacy.Public && DemoPrivacy.IsDemoAccount(request.Email))
+        if (privacy.IsSharedAccount(request.Email))
         {
             return AlreadyRegistered();
         }
@@ -81,7 +81,7 @@ public sealed class AuthController(
         }
 
         // The demo passwords are public, so locking would let anyone keep the others out.
-        var lockable = !(privacy.Public && DemoPrivacy.IsDemoAccount(user.Email));
+        var lockable = !privacy.IsSharedAccount(user.Email);
         var check = await signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: lockable);
         if (check.IsLockedOut)
         {

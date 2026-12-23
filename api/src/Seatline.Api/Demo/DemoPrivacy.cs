@@ -34,7 +34,12 @@ public sealed class DemoPrivacy(IOptions<DemoOptions> options)
         return at < 0 ? "•••" : $"{(at > length ? first.ToString() : "")}•••{email[at..]}";
     }
 
-    /// <summary>Whether the address is one of the demo accounts', whatever its case.</summary>
-    public static bool IsDemoAccount(string? email) =>
+    /// <summary>
+    /// Whether this is a public demo and the address is one of its demo accounts', whatever its case. Anyone can sign in
+    /// to those, so what protects a person's account must not let one visitor shut the others out.
+    /// </summary>
+    public bool IsSharedAccount(string? email) => Public && IsDemoAccount(email);
+
+    private static bool IsDemoAccount(string? email) =>
         DatabaseInitializer.DemoAccounts.Any(a => string.Equals(a.Email, email, StringComparison.OrdinalIgnoreCase));
 }

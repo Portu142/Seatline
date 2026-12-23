@@ -69,7 +69,7 @@ public sealed class StaffAccounts(
             async actor =>
             {
                 // A demo address is taken even while its account is missing.
-                if (privacy.Public && DemoPrivacy.IsDemoAccount(request.Email))
+                if (privacy.IsSharedAccount(request.Email))
                 {
                     return new StaffResult(Refusal: StaffRefusal.EmailTaken);
                 }
