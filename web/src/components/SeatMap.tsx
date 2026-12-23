@@ -41,7 +41,7 @@ const STROKE: Record<VisualState, string> = {
 
 /**
  * The hall as an SVG seat map. Each seat is a button; one seat at a time is in the tab order and the arrow keys
- * move between seats (a roving tab index), so the map is one tab stop instead of two hundred.
+ * move between seats (a roving tab index), so the map is one tab stop instead of one per seat.
  */
 export function SeatMap({ hall, seats, lines, columns, selected, mine, onToggle, readOnly = false }: SeatMapProps) {
   const helpId = useId()

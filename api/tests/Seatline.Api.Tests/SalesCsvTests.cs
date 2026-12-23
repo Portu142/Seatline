@@ -21,7 +21,8 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static ScreeningSalesDto Row(string title = "Dune", int capacity = 80, int sold = 10, decimal revenue = 8.5m, string hall = "Hall 1") =>
+    private static ScreeningSalesDto Row(
+        string title = "Dune", int capacity = 80, int sold = 10, decimal revenue = 8.5m, string hall = "Hall 1") =>
         new(
             Guid.NewGuid(),
             title,

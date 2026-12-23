@@ -348,7 +348,7 @@ describe('ScreeningForm and the halls', () => {
   const third = { ...hall, id: 'a3', name: 'Hall 3' }
   const refused = 'Hall 2 no longer takes new screenings. Check the hall and try again.'
   const alerts = () => [...kit.container.querySelectorAll('[role="alert"]')].map((node) => node.textContent)
-  /** The list of halls is read again, as when the window gets the focus back. */
+  /** The list of halls is read again, as after a refusal or when the connection comes back. */
   const refetch = (halls: Auditorium[]) =>
     act(async () => {
       kit.client.setQueryData(queryKeys.auditoriums, halls)

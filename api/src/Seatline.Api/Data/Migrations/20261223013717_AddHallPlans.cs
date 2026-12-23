@@ -49,8 +49,9 @@ namespace Seatline.Api.Data.Migrations
                 defaultValue: 0);
 
             // Written by hand instead of the scaffolded update per seat: every stored seat keeps its row and only gains
-            // the position it is drawn at today, with one aisle after half of the hall's seats per row. The first
-            // statement still reads that number from "Columns"; the second one adds the aisle to it.
+            // a position, with one aisle after half of the hall's seats per row. With an even number of them, as in
+            // Hall 1, that is where it is drawn today; with an odd one the middle seat moves across the aisle. The
+            // first statement still reads that number from "Columns"; the second one adds the aisle to it.
             migrationBuilder.Sql("""
                 UPDATE "Seats" s
                 SET "Line" = ascii(s."Row") - ascii('A'),
