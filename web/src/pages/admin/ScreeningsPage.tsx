@@ -212,7 +212,7 @@ export function ScreeningsPage() {
                 <th scope="col" className="py-2 pr-4 font-medium">
                   {t.screenings.movie}
                 </th>
-                <th scope="col" className="hidden py-2 pr-4 font-medium sm:table-cell">
+                <th scope="col" className="py-2 pr-4 font-medium">
                   {t.screenings.price}
                 </th>
                 <th scope="col" className="py-2 pr-4 font-medium">
@@ -239,14 +239,14 @@ export function ScreeningsPage() {
                       <span className="block min-w-20 [overflow-wrap:anywhere]">{hallName(s.hallName)}</span>
                     </td>
                     <td className={`py-3.5 pr-4 font-medium ${struck}`}>{s.movieTitle}</td>
-                    <td className={`hidden py-3.5 pr-4 sm:table-cell ${struck}`}>{euro.format(s.price)}</td>
+                    <td className={`py-3.5 pr-4 ${struck}`}>{euro.format(s.price)}</td>
                     <td className="py-3.5 pr-4 text-sm text-ink-soft">
                       {cancelled ? (
                         t.screenings.cancelled
                       ) : (
                         <div className="flex items-center gap-2.5">
                           <span
-                            className="hidden h-1.5 w-24 shrink-0 overflow-hidden sm:block rounded-[1px] bg-paper-2"
+                            className="h-1.5 w-24 shrink-0 overflow-hidden rounded-[1px] bg-paper-2"
                             aria-hidden="true"
                           >
                             <span
