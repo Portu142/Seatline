@@ -139,6 +139,7 @@ export interface PublicScreening {
   movieId: string
   movieTitle: string
   auditoriumId: string
+  hallName: string
   startsAt: string
   endsAt: string
   price: number

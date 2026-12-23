@@ -17,6 +17,7 @@ import {
 } from '../../lib/counter'
 import { formatDay, formatTime, localDate, nextDays } from '../../lib/dates'
 import { useDemo } from '../../lib/demo'
+import { hallName } from '../../lib/hallNames'
 import { checkoutSelection, priceReady, totalToShow } from '../../lib/pricing'
 import type { MyHold } from '../../lib/purchase'
 import { useHeldSeats } from '../../lib/useHeldSeats'
@@ -93,7 +94,10 @@ function ScreeningPicker({ onPick }: { onPick: (screening: AdminScreening) => vo
                 className="flex w-full items-baseline gap-x-4 py-3.5 text-left transition-colors hover:bg-paper-2"
               >
                 <span className="font-display text-2xl tabular-nums">{formatTime(s.startsAt)}</span>
-                <span className="min-w-0 flex-1 font-medium">{s.movieTitle}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-medium">{s.movieTitle}</span>{' '}
+                  <span className="block text-sm break-words text-ink-soft">{hallName(s.hallName)}</span>
+                </span>
                 <span className="text-sm text-ink-soft">{formatDay(localDate(s.startsAt))}</span>
                 <span className="text-sm text-ink-soft tabular-nums">{euro.format(s.price)}</span>
               </button>
@@ -180,7 +184,7 @@ function SellScreening({ screening, onChangeScreening, onNewSale }: SellScreenin
     <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
       <h2 className="font-display text-3xl">{screening.movieTitle}</h2>
       <p className="text-ink-soft">
-        {formatDay(localDate(screening.startsAt))}, {formatTime(screening.startsAt)} · {t.screening.hall} ·{' '}
+        {formatDay(localDate(screening.startsAt))}, {formatTime(screening.startsAt)} · {hallName(screening.hallName)} ·{' '}
         {t.screening.perSeat(euro.format(screening.price))}
       </p>
     </header>
@@ -361,7 +365,10 @@ function SellScreening({ screening, onChangeScreening, onNewSale }: SellScreenin
         <div className="mt-8 lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-12">
           <div className={closed ? 'opacity-60' : ''}>
             <SeatMap
+              hall={hallName(screening.hallName)}
               seats={seats}
+              lines={seatMap.data.lines}
+              columns={seatMap.data.columns}
               selected={selectedSet}
               mine={mine}
               onToggle={(seatId) => !closed && held.toggle(seatId)}

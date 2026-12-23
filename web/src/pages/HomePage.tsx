@@ -8,6 +8,7 @@ import { t } from '../i18n'
 import { LoadError } from '../components/LoadError'
 import { catalogApi, movieSynopsis, queryKeys, type Movie } from '../lib/catalog'
 import { formatDay, formatTime, localDate, nextDays } from '../lib/dates'
+import { hallName } from '../lib/hallNames'
 import { purchaseApi, type PublicScreening } from '../lib/purchase'
 
 /** Billboard rows whose poster is likely on screen at first paint, so it is not lazy-loaded. */
@@ -133,10 +134,17 @@ export function HomePage() {
                       <li key={screening.id}>
                         <Link
                           to={`/screenings/${screening.id}`}
-                          aria-label={t.billboard.timeLabel(entry.title, formatTime(screening.startsAt))}
-                          className="btn-secondary inline-block px-3 py-1.5 font-display text-xl"
+                          aria-label={t.billboard.timeLabel(
+                            entry.title,
+                            formatTime(screening.startsAt),
+                            hallName(screening.hallName),
+                          )}
+                          className="btn-secondary inline-block max-w-44 px-3 py-1.5 text-center"
                         >
-                          {formatTime(screening.startsAt)}
+                          <span className="font-display text-xl">{formatTime(screening.startsAt)}</span>{' '}
+                          <span className="block text-xs font-medium break-words text-ink-soft">
+                            {hallName(screening.hallName)}
+                          </span>
                         </Link>
                       </li>
                     ))}

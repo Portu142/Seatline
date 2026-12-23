@@ -80,7 +80,7 @@ export const en = {
   },
   home: {
     title: 'The seat you want, without the queue.',
-    lede: 'Pick your seat on a live map of Hall 1, pay in seconds and walk in with a QR ticket that can’t be copied.',
+    lede: 'Pick your seat on a live map of the hall, pay in seconds and walk in with a QR ticket that can’t be copied.',
   },
   ratings: {
     allAges: 'All ages',
@@ -100,16 +100,15 @@ export const en = {
     caption: (day: string) => `Movies on ${day}`,
     minutes: (n: number) => `${n} min`,
     times: (title: string) => `Start times for ${title}`,
-    timeLabel: (title: string, time: string) => `Choose seats for ${title} at ${time}`,
+    timeLabel: (title: string, time: string, hall: string) => `Choose seats for ${title} at ${time} in ${hall}`,
   },
   screening: {
     loading: 'Loading the screening…',
     notFound: 'This screening doesn’t exist.',
     loadError: 'Could not load the screening.',
     back: 'Back to the billboard',
-    hall: 'Hall 1',
     perSeat: (price: string) => `${price} per seat`,
-    mapLabel: 'Seat map of Hall 1',
+    mapLabel: (hall: string) => `Seat map of ${hall}`,
     mapHelp: 'Use the arrow keys to move between seats and Enter or Space to choose one.',
     scrollHint: 'Swipe sideways to see the whole hall.',
     screen: 'Screen',
@@ -372,8 +371,10 @@ export const en = {
       cancelled: 'Ticket cancelled',
       other: 'This ticket can’t be used here.',
     },
-    otherScreeningToday: (title: string, time: string) => `This ticket is for ${title}, today at ${time}.`,
-    otherScreeningOn: (title: string, day: string, time: string) => `This ticket is for ${title}, ${day} at ${time}.`,
+    otherScreeningToday: (title: string, time: string, hall: string) =>
+      `This ticket is for ${title}, today at ${time} in ${hall}.`,
+    otherScreeningOn: (title: string, day: string, time: string, hall: string) =>
+      `This ticket is for ${title}, ${day} at ${time} in ${hall}.`,
     notOpenYet: 'Too early',
     opensAt: (time: string) => `Entry opens at ${time}.`,
     opensAtHint: (time: string) => `Tickets can be scanned from ${time}.`,
@@ -919,20 +920,23 @@ export const en = {
         ? ` ${noEmail} counter ${noEmail === 1 ? 'purchase has' : 'purchases have'} no email: tell them at the box office.`
         : ''),
   },
+  halls: {
+    label: 'Hall',
+    /** The API stores a numbered hall as "Hall 4"; see `hallName`. */
+    numbered: (n: string) => `Hall ${n}`,
+  },
   screeningForm: {
     movie: 'Movie',
     chooseMovie: 'Choose a movie…',
     date: 'Date',
     startTime: 'Start time',
     price: 'Price (€)',
-    /** Hall names come from the API in English ("Hall 1"). */
-    hallName: (name: string) => name,
     noAuditorium: 'No hall is configured.',
     noMovies: 'Add a movie first, then schedule it here.',
     endsAt: (hall: string, end: string, minutes: number) =>
       `${hall}. Ends at ${end}, including ${minutes} minutes of cleaning.`,
     endPending: (hall: string) => `${hall}. The end time appears once you pick a movie and a start time.`,
-    overlap: 'It overlaps another screening in this hall, counting the cleaning time between them.',
+    overlap: (hall: string) => `It overlaps another screening in ${hall}, counting the cleaning time between them.`,
     editTitle: 'Edit screening',
     save: 'Save',
     movieLocked: 'It has sales; to change the film, cancel it and create a new one.',

@@ -6,6 +6,7 @@ import { LoadError } from '../components/LoadError'
 import { authApi } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
+import { hallName } from '../lib/hallNames'
 import { groupByScreening, ticketsApi } from '../lib/tickets'
 
 export function AccountPage() {
@@ -85,7 +86,7 @@ export function AccountPage() {
               </Link>
               <p className="mt-1 text-sm text-ink-soft">
                 {formatDay(localDate(next.screening.startsAt))} · {formatTime(next.screening.startsAt)} ·{' '}
-                {t.screeningForm.hallName(next.screening.hallName)}
+                {hallName(next.screening.hallName)}
               </p>
               <p className="mt-3 text-sm text-ink">{t.account.upcomingCount(upcomingTickets)}</p>
             </div>

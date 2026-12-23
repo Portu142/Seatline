@@ -12,6 +12,8 @@ const upcoming: AdminScreening = {
   id: 's1',
   movieId: 'm1',
   auditoriumId: 'a1',
+  hallName: 'Hall 3',
+  capacity: 46,
   startsAt: new Date(Date.now() + 2 * hour).toISOString(),
   endsAt: new Date(Date.now() + 4 * hour).toISOString(),
   price: 8,
@@ -51,6 +53,19 @@ function renderPage(rows: AdminScreening[]) {
   kit.render(<ScreeningsPage />)
 }
 const cancelName = (s: AdminScreening) => t.screenings.cancelLabel(s.movieTitle, formatCinemaTime(s.startsAt))
+
+describe('ScreeningsPage list', () => {
+  test('says the hall of each screening, on a phone and in the table', () => {
+    renderPage([upcoming])
+    expect(kit.container.querySelector('ul li')?.textContent).toContain('Hall 3')
+    expect([...kit.container.querySelectorAll('tbody td')].map((td) => td.textContent)).toContain('Hall 3')
+  })
+
+  test('the sold bar is measured against the capacity of its hall', () => {
+    renderPage([{ ...upcoming, soldSeats: 23 }])
+    expect(kit.container.querySelector<HTMLElement>('tbody [style*="width"]')?.style.width).toBe('50%')
+  })
+})
 
 describe('ScreeningsPage cancel', () => {
   test('a screening without sales asks the plain question', async () => {

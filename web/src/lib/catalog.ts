@@ -49,6 +49,7 @@ export interface Screening {
   id: string
   movieId: string
   auditoriumId: string
+  hallName: string
   startsAt: string
   endsAt: string
   price: number
@@ -57,6 +58,8 @@ export interface Screening {
 
 export interface AdminScreening extends Screening {
   movieTitle: string
+  /** Seats in its hall. */
+  capacity: number
   heldSeats: number
   soldSeats: number
   /** Paid orders on this screening; cancelling it refunds each one. */

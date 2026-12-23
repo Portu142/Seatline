@@ -8,6 +8,7 @@ import { LoadError } from '../components/LoadError'
 import { ApiError } from '../lib/api'
 import { formatTime } from '../lib/dates'
 import { cinemaDate, createDuplicateFilter, defaultScreening, doorApi, doorKeys, type TicketVerdict } from '../lib/door'
+import { hallName } from '../lib/hallNames'
 import { useOccupancyUpdates } from '../lib/useOccupancyUpdates'
 
 const CLOCK_TICK_MS = 60_000
@@ -143,7 +144,7 @@ export function DoorPage() {
               >
                 {list.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {t.door.option(s.movieTitle, formatTime(s.startsAt), t.screeningForm.hallName(s.hallName))}
+                    {t.door.option(s.movieTitle, formatTime(s.startsAt), hallName(s.hallName))}
                   </option>
                 ))}
               </select>

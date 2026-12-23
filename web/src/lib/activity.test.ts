@@ -127,6 +127,7 @@ test('the screening start is shown in cinema time across the DST change', () => 
   const summer = entry('screening.created', 'Dune', { startsAt: '2026-04-01T22:30:00Z', auditorium: 'Hall 1' })
   expect(sentence(winter)).toBe('Daniel Ruiz scheduled the 28/03 23:30 screening of Dune in Hall 1')
   expect(sentence(summer)).toBe('Daniel Ruiz scheduled the 02/04 00:30 screening of Dune in Hall 1')
+  expect(describeEntry(summer, es, ZONE, 'es-ES')).toContain('en Sala 1')
 })
 
 test('every action code has its sentence in English', () => {

@@ -14,6 +14,7 @@ import {
 } from '../../lib/adminOrders'
 import { formatShortDate, formatTime } from '../../lib/dates'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
+import { hallName } from '../../lib/hallNames'
 import { refundPreview } from '../../lib/refunds'
 import { formatEuro } from '../../lib/sales'
 
@@ -287,8 +288,7 @@ export function OrdersPage() {
               <div className="min-w-0">
                 <p className="font-medium text-ink">{order.movieTitle}</p>
                 <p className="text-sm text-ink-soft">
-                  {formatShortDate(order.startsAt)} · {formatTime(order.startsAt)} ·{' '}
-                  {t.screeningForm.hallName(order.auditorium)}
+                  {formatShortDate(order.startsAt)} · {formatTime(order.startsAt)} · {hallName(order.auditorium)}
                 </p>
                 <p className="text-sm text-ink-soft">
                   {t.adminOrders.code(order.code)} · {channelLabel(order)}

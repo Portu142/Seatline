@@ -18,6 +18,8 @@ const buyers: AdminScreening = {
   id: 's1',
   movieId: 'm1',
   auditoriumId: 'a1',
+  hallName: 'Hall 1',
+  capacity: 200,
   startsAt: FAR,
   endsAt: '2099-06-15T18:15:00.000Z',
   price: 8.5,
@@ -60,6 +62,16 @@ test('the form, the locked film and the confirmation speak Spanish', async () =>
       '1 compra de taquilla no tiene correo: avísale en taquilla.',
   )
   expect(onDone).toHaveBeenCalledWith('Guardado. Se avisará a 3 compradores.')
+})
+
+test('the hall and the overlap message speak Spanish', async () => {
+  expect(kit.container.querySelector('dt')?.textContent).toBe('Sala')
+  expect(kit.container.querySelector('dd')?.textContent).toBe('Sala 1')
+  vi.spyOn(catalogApi, 'updateScreening').mockRejectedValue(new ApiError(409, 'x', { reason: 'overlap' }))
+  await click(button(kit.container, 'Guardar'))
+  expect(kit.container.querySelector('[role="alert"]')?.textContent).toBe(
+    'Se solapa con otra sesión en Sala 1, contando el tiempo de limpieza entre ellas.',
+  )
 })
 
 test('the notes and refusals speak Spanish', async () => {

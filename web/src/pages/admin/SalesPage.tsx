@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
+import { hallName } from '../../lib/hallNames'
 import { formatPercent } from '../../lib/overview'
 import { averageOccupancy, formatEuro, salesApi, salesKeys, type ScreeningSales } from '../../lib/sales'
 import { useOccupancyUpdates } from '../../lib/useOccupancyUpdates'
@@ -41,8 +42,9 @@ function ScreeningRow({ s }: { s: ScreeningSales }) {
   return (
     <li className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3.5">
       <div className="w-full shrink-0 sm:w-48">
-        <span className="font-display text-2xl">{formatTime(s.startsAt)}</span>
-        <span className="ml-2 font-medium">{s.movieTitle}</span>
+        <span className="font-display text-2xl">{formatTime(s.startsAt)}</span>{' '}
+        <span className="ml-1 text-sm text-ink-soft">{hallName(s.hallName)}</span>{' '}
+        <span className="ml-1 font-medium">{s.movieTitle}</span>
       </div>
       <div className="flex min-w-48 flex-1 flex-col gap-1.5">
         <SalesBar ratio={ratio} />

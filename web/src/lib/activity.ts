@@ -2,6 +2,7 @@ import { locale } from '../i18n'
 import type { Messages } from '../i18n/en'
 import { apiFetch } from './api'
 import { cinemaDate } from './door'
+import { hallName } from './hallNames'
 
 /** The cinema's time zone: every time of the log is shown in it, whatever the device's. */
 export const CINEMA_ZONE = 'Europe/Madrid'
@@ -153,7 +154,7 @@ export function describeEntry(
     label: entry.subjectLabel,
     ...dateAndTime(data.startsAt, zone),
     notified: count(data, 'notified'),
-    auditorium: text(data, 'auditorium'),
+    auditorium: hallName(text(data, 'auditorium'), t),
     orders: count(data, 'orders'),
     seats: count(data, 'seats'),
     amount: money.format(count(data, 'amount')),

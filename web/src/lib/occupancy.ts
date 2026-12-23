@@ -6,6 +6,7 @@ export interface Occupancy {
   startsAt: string
   endsAt: string
   status: 'Scheduled' | 'Cancelled'
+  hallName: string
   capacity: number
   sold: number
   inside: number

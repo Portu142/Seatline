@@ -22,6 +22,8 @@ const screening = (over: Partial<AdminScreening>): AdminScreening => ({
   id: 'sc1',
   movieId: 'm1',
   auditoriumId: 'a1',
+  hallName: 'Hall 2',
+  capacity: 104,
   startsAt: hourFromNow,
   endsAt: new Date(Date.now() + 2 * 3_600_000).toISOString(),
   price: 8,
@@ -160,6 +162,17 @@ describe('SellPage', () => {
     expect(text).toContain('Dune')
     expect(text).not.toContain('Alien')
     expect(text).not.toContain('Heat')
+  })
+
+  test('the list, the sale and the map say which hall it is', async () => {
+    mount()
+    await settle()
+    const pick = buttons().find((b) => b.textContent?.includes('Dune'))!
+    expect(pick.textContent).toContain('Hall 2')
+    await click(pick)
+    await settle()
+    expect(kit.container.querySelector('header')?.textContent).toContain('Hall 2')
+    expect(labelled('Seat map of Hall 2')).toBeTruthy()
   })
 
   test('choosing a screening shows its seat map', async () => {

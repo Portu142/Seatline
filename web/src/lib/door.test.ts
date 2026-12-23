@@ -147,14 +147,31 @@ describe('verdictView', () => {
 
     const todayAt = '2026-12-04T20:00:00Z'
     expect(
-      verdictView({ ...base, reason: 'other_screening', otherScreening: { movieTitle: 'X', startsAt: todayAt } }, now),
-    ).toEqual({ tone: 'bad', title: t.door.notValid, detail: t.door.otherScreeningToday('X', formatTime(todayAt)) })
+      verdictView(
+        {
+          ...base,
+          reason: 'other_screening',
+          otherScreening: { movieTitle: 'X', startsAt: todayAt, hallName: 'Hall 2' },
+        },
+        now,
+      ),
+    ).toEqual({
+      tone: 'bad',
+      title: t.door.notValid,
+      detail: `This ticket is for X, today at ${formatTime(todayAt)} in Hall 2.`,
+    })
 
     const laterAt = '2026-12-06T20:00:00Z'
     expect(
-      verdictView({ ...base, reason: 'other_screening', otherScreening: { movieTitle: 'X', startsAt: laterAt } }, now)
-        .detail,
-    ).toBe(t.door.otherScreeningOn('X', formatDay(localDate(laterAt)), formatTime(laterAt)))
+      verdictView(
+        {
+          ...base,
+          reason: 'other_screening',
+          otherScreening: { movieTitle: 'X', startsAt: laterAt, hallName: 'Hall 2' },
+        },
+        now,
+      ).detail,
+    ).toBe(`This ticket is for X, ${formatDay(localDate(laterAt))} at ${formatTime(laterAt)} in Hall 2.`)
 
     expect(verdictView(base, now)).toEqual({ tone: 'bad', title: t.door.notValid, detail: t.door.reasons.other })
   })

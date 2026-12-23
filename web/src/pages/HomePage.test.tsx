@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { queryKeys, type Movie } from '../lib/catalog'
+import { formatTime } from '../lib/dates'
 import type { PublicScreening } from '../lib/purchase'
 import { HomePage } from './HomePage'
 
@@ -32,6 +33,7 @@ function screeningToday(): PublicScreening {
     movieId: movie.id,
     movieTitle: movie.title,
     auditoriumId: 'a1',
+    hallName: 'Hall 2',
     startsAt: start.toISOString(),
     endsAt: new Date(start.getTime() + 2 * 3_600_000).toISOString(),
     price: 9,
@@ -77,6 +79,20 @@ describe('HomePage billboard', () => {
     expect(container.textContent).toContain(movie.synopsis)
     expect(container.textContent).toContain('12+')
     expect(container.textContent).toContain('104 min')
+  })
+
+  test('says the hall under each time, and in the name of the link', () => {
+    const screening = screeningToday()
+    const other = { ...screening, id: 's2', hallName: 'Lumière' }
+    renderHome({ screenings: [screening, other], movies: [movie] })
+
+    const links = [...container.querySelectorAll('a')]
+    const time = formatTime(screening.startsAt)
+    expect(links.map((link) => link.textContent)).toEqual([`${time} Hall 2`, `${time} Lumière`])
+    expect(links.map((link) => link.getAttribute('aria-label'))).toEqual([
+      `Choose seats for The Glass Orchard at ${time} in Hall 2`,
+      `Choose seats for The Glass Orchard at ${time} in Lumière`,
+    ])
   })
 
   test('clamps the synopsis to two lines on mobile and three from md', () => {

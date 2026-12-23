@@ -5,6 +5,7 @@ import { OccupancyMap } from '../../components/OccupancyMap'
 import { t } from '../../i18n'
 import { LoadError } from '../../components/LoadError'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
+import { hallName } from '../../lib/hallNames'
 import { barSegments, occupancyApi, occupancyKeys, type Occupancy } from '../../lib/occupancy'
 import { useOccupancyUpdates } from '../../lib/useOccupancyUpdates'
 
@@ -91,8 +92,9 @@ export function OccupancyPage() {
                 <div className="w-full shrink-0 sm:w-48">
                   <span className={`font-display text-2xl ${cancelled ? 'text-ink-soft line-through' : ''}`}>
                     {formatTime(o.startsAt)}
-                  </span>
-                  <span className={`ml-2 font-medium ${cancelled ? 'text-ink-soft line-through' : ''}`}>
+                  </span>{' '}
+                  <span className="ml-1 text-sm text-ink-soft">{hallName(o.hallName)}</span>{' '}
+                  <span className={`ml-1 font-medium ${cancelled ? 'text-ink-soft line-through' : ''}`}>
                     {o.movieTitle}
                   </span>
                 </div>
@@ -130,7 +132,9 @@ export function OccupancyPage() {
       <Dialog
         open={openId !== null}
         onClose={() => setOpenId(null)}
-        title={open ? `${formatTime(open.startsAt)} · ${open.movieTitle}` : t.occupancy.title}
+        title={
+          open ? `${formatTime(open.startsAt)} · ${open.movieTitle} · ${hallName(open.hallName)}` : t.occupancy.title
+        }
         size="wide"
       >
         {map.isPending && (

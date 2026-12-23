@@ -7,12 +7,10 @@ import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys, type AdminScreening, type CounterRefunds } from '../../lib/catalog'
 import { clientErrorMessage } from '../../lib/errors'
 import { cinemaDays, formatCinemaTime, formatDay } from '../../lib/dates'
+import { hallName } from '../../lib/hallNames'
 import { ScreeningForm } from './ScreeningForm'
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
-
-/** The MVP has one hall of 10 rows × 20 seats; the sold bar is measured against it. */
-const HALL_SEATS = 200
 
 export function ScreeningsPage() {
   const queryClient = useQueryClient()
@@ -182,6 +180,8 @@ export function ScreeningsPage() {
                     </p>
                     <p className={`font-medium ${struck}`}>{s.movieTitle}</p>
                     <p className="text-sm text-ink-soft tabular-nums">
+                      <span className={struck}>{hallName(s.hallName)}</span>
+                      {' · '}
                       <span className={struck}>{euro.format(s.price)}</span>
                       {' · '}
                       {cancelled ? t.screenings.cancelled : t.screenings.soldHeld(s.soldSeats, s.heldSeats)}
@@ -198,6 +198,9 @@ export function ScreeningsPage() {
               <tr className="border-b border-rule">
                 <th scope="col" className="py-2 pr-4 font-medium">
                   {t.screenings.time}
+                </th>
+                <th scope="col" className="py-2 pr-4 font-medium">
+                  {t.halls.label}
                 </th>
                 <th scope="col" className="py-2 pr-4 font-medium">
                   {t.screenings.movie}
@@ -225,6 +228,7 @@ export function ScreeningsPage() {
                         {t.screenings.until(formatCinemaTime(s.endsAt))}
                       </span>
                     </td>
+                    <td className={`py-3.5 pr-4 text-sm ${struck}`}>{hallName(s.hallName)}</td>
                     <td className={`py-3.5 pr-4 font-medium ${struck}`}>{s.movieTitle}</td>
                     <td className={`hidden py-3.5 pr-4 sm:table-cell ${struck}`}>{euro.format(s.price)}</td>
                     <td className="py-3.5 pr-4 text-sm text-ink-soft">
@@ -238,7 +242,7 @@ export function ScreeningsPage() {
                           >
                             <span
                               className="block h-full origin-left animate-[grow_600ms_var(--ease-out)] bg-ink"
-                              style={{ width: `${(s.soldSeats / HALL_SEATS) * 100}%` }}
+                              style={{ width: `${(s.soldSeats / s.capacity) * 100}%` }}
                             />
                           </span>
                           <span className="whitespace-nowrap">{t.screenings.soldHeld(s.soldSeats, s.heldSeats)}</span>

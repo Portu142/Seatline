@@ -148,3 +148,14 @@ test('Spanish calls a screening a sesión in the activity log', () => {
   expect(sentences.map((f) => f(a as never)).join(' ')).not.toMatch(/\bpases?\b/i)
   expect(es.activity.kinds.screenings).toBe('Sesiones')
 })
+
+test('the home page names no hall', () => {
+  expect(en.home.lede).toContain('Pick your seat on a live map of the hall, ')
+  expect(es.home.lede).toContain('Elige tu butaca en el mapa en directo de la sala, ')
+})
+
+test('the hall is named in the map and at the door, in Spanish too', () => {
+  expect(es.screening.mapLabel('Sala 2')).toBe('Mapa de butacas: Sala 2')
+  expect(es.door.otherScreeningToday('Dune', '20:00', 'Sala 2')).toBe('Es para Dune, hoy a las 20:00 en Sala 2.')
+  expect(es.screeningForm.overlap('Sala 2')).toContain('Sala 2')
+})

@@ -8,6 +8,7 @@ import { t } from '../i18n'
 import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatShortDate, formatTime, localDate } from '../lib/dates'
+import { hallName } from '../lib/hallNames'
 import { groupByScreening, pastGroupsShown, ticketsApi, type Ticket, type TicketGroup } from '../lib/tickets'
 
 export function TicketsPage() {
@@ -117,8 +118,7 @@ function ScreeningGroup({
       <header>
         <h3 className="font-display text-3xl">{screening.movieTitle}</h3>
         <p className="mt-1 text-sm text-ink-soft">
-          {formatDay(localDate(screening.startsAt))} · {formatTime(screening.startsAt)} ·{' '}
-          {t.screeningForm.hallName(screening.hallName)}
+          {formatDay(localDate(screening.startsAt))} · {formatTime(screening.startsAt)} · {hallName(screening.hallName)}
         </p>
       </header>
 

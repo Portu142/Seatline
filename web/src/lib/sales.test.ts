@@ -5,6 +5,7 @@ const screening = (s: Partial<ScreeningSales>): ScreeningSales => ({
   screeningId: 's1',
   movieTitle: 'Movie',
   startsAt: '2026-12-04T19:00:00Z',
+  hallName: 'Hall 1',
   capacity: 200,
   ticketsSold: 0,
   revenue: 0,

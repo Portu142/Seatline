@@ -6,9 +6,10 @@ import { z } from 'zod'
 import { t } from '../../i18n'
 import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
-import { catalogApi, movieTitle, queryKeys, type AdminScreening } from '../../lib/catalog'
+import { catalogApi, movieTitle, queryKeys, type AdminScreening, type CreateScreeningInput } from '../../lib/catalog'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
 import { cinemaDays, cinemaFields, cinemaToUtcIso } from '../../lib/dates'
+import { hallName } from '../../lib/hallNames'
 
 const CLEANING_GAP_MINUTES = 15
 
@@ -51,12 +52,12 @@ const refusals: Record<string, string> = {
   has_sales: t.screeningForm.refusals.has_sales,
   sale_in_progress: t.screeningForm.refusals.sale_in_progress,
   too_close: t.screeningForm.tooClose,
-  overlap: t.screeningForm.overlap,
 }
 
-function editFailure(error: unknown): string {
+function editFailure(error: unknown, hall: string): string {
   if (!isClientError(error)) return humanError(error)
   const reason = typeof error.body?.reason === 'string' ? error.body.reason : null
+  if (error.status === 409 && reason === 'overlap') return t.screeningForm.overlap(hall)
   if (error.status === 409 && reason && refusals[reason]) return refusals[reason]
   return error.status === 409 ? t.screeningForm.refusals.unknown : clientErrorMessage(error)
 }
@@ -71,7 +72,13 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
 
   const movies = useQuery({ queryKey: queryKeys.movies, queryFn: catalogApi.movies })
   const auditoriums = useQuery({ queryKey: queryKeys.auditoriums, queryFn: catalogApi.auditoriums })
-  const auditorium = auditoriums.data?.[0]
+  /** Where a new screening can go. */
+  const halls = auditoriums.data?.filter((a) => a.active) ?? []
+  const [chosenHallId, setChosenHallId] = useState<string | null>(null)
+  // A screening never changes hall, so editing takes its own, also when that hall is no longer active.
+  const hall = screening
+    ? { id: screening.auditoriumId, name: screening.hallName }
+    : (halls.find((a) => a.id === chosenHallId) ?? halls[0])
 
   /** Seats sold or held, or buyers: the film stays. */
   const hasSales = !!screening && screening.soldSeats + screening.heldSeats + screening.paidOrders > 0
@@ -112,12 +119,12 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
   const toTell = screening ? screening.paidOrders - screening.buyersWithoutEmail : 0
 
   const save = useMutation({
-    mutationFn: (input: Parameters<typeof catalogApi.createScreening>[0]) => {
+    mutationFn: ({ input }: { input: CreateScreeningInput; shownHall: string }) => {
       if (!screening) return catalogApi.createScreening(input)
       const { movieId, startsAt, price } = input
       return catalogApi.updateScreening(screening.id, { movieId, startsAt, price })
     },
-    onSuccess: async (data, input) => {
+    onSuccess: async (data, { input }) => {
       const dates = new Set([defaultDate, cinemaFields(input.startsAt).date])
       if (screening) dates.add(cinemaFields(screening.startsAt).date)
       await Promise.all(
@@ -130,17 +137,17 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
         onDone(timeChanged && told > 0 ? t.screenings.savedTold(told) : t.screenings.saved)
       }
     },
-    onError: async (error) => {
+    onError: async (error, { shownHall }) => {
       if (error instanceof ApiError && error.status === 409) {
         // The row behind the form is stale (it started, was cancelled, sold): show what the server sees now.
         await queryClient.invalidateQueries({ queryKey: ['admin-screenings'] })
       }
       setServerError(
         screening
-          ? editFailure(error)
+          ? editFailure(error, shownHall)
           : isClientError(error)
             ? error.status === 409
-              ? t.screeningForm.overlap
+              ? t.screeningForm.overlap(shownHall)
               : clientErrorMessage(error)
             : humanError(error),
       )
@@ -148,7 +155,7 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
   })
 
   const onSubmit = (values: ScreeningFormValues) => {
-    if (!auditorium) return
+    if (!hall) return
     if (screening && hasBuyers && timeChanged) {
       const question = t.screenings.confirmMove(
         screening.soldSeats,
@@ -160,10 +167,13 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
     }
     setServerError(null)
     save.mutate({
-      movieId: screening && hasSales ? screening.movieId : values.movieId,
-      auditoriumId: auditorium.id,
-      startsAt: screening && !timeChanged ? screening.startsAt : cinemaToUtcIso(values.date, values.time),
-      price: values.price,
+      input: {
+        movieId: screening && hasSales ? screening.movieId : values.movieId,
+        auditoriumId: hall.id,
+        startsAt: screening && !timeChanged ? screening.startsAt : cinemaToUtcIso(values.date, values.time),
+        price: values.price,
+      },
+      shownHall: hallName(hall.name),
     })
   }
 
@@ -175,8 +185,6 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
     )
   const describedBy = (name: keyof ScreeningFormValues) => (errors[name] ? id(`${name}-error`) : undefined)
 
-  const hallName = auditorium ? t.screeningForm.hallName(auditorium.name) : ''
-
   if (movies.isPending || auditoriums.isPending) {
     return (
       <p role="status" className="text-ink-soft">
@@ -187,7 +195,7 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
   if (movies.isError || auditoriums.isError) {
     return <LoadError className="text-alert" error={movies.error ?? auditoriums.error} />
   }
-  if (!auditorium) {
+  if (!hall) {
     return (
       <p role="alert" className="text-alert">
         {t.screeningForm.noAuditorium}
@@ -198,6 +206,7 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
     return <p className="text-ink-soft">{t.screeningForm.noMovies}</p>
   }
 
+  const shownHall = hallName(hall.name)
   const timeDescribedBy = [describedBy('time'), tooClose ? id('time-too-close') : undefined].filter(Boolean).join(' ')
 
   return (
@@ -228,6 +237,31 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
         )}
         {fieldError('movieId')}
       </div>
+
+      {screening || halls.length === 1 ? (
+        <dl>
+          <dt className="text-sm font-medium">{t.halls.label}</dt>
+          <dd className="mt-1 break-words">{shownHall}</dd>
+        </dl>
+      ) : (
+        <div>
+          <label htmlFor={id('hall')} className="text-sm font-medium">
+            {t.halls.label}
+          </label>
+          <select
+            id={id('hall')}
+            className={inputClass}
+            value={hall.id}
+            onChange={(event) => setChosenHallId(event.target.value)}
+          >
+            {halls.map((a) => (
+              <option key={a.id} value={a.id}>
+                {hallName(a.name)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-4">
         <div>
@@ -292,8 +326,8 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
 
       <p className="text-sm text-ink-soft">
         {endLabel
-          ? t.screeningForm.endsAt(hallName, endLabel, CLEANING_GAP_MINUTES)
-          : t.screeningForm.endPending(hallName)}
+          ? t.screeningForm.endsAt(shownHall, endLabel, CLEANING_GAP_MINUTES)
+          : t.screeningForm.endPending(shownHall)}
       </p>
 
       {serverError && (

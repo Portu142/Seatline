@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { apiFetch } from './api'
 import { formatDay, formatTime, localDate } from './dates'
+import { hallName } from './hallNames'
 
 export type VerdictResult = 'Valid' | 'AlreadyUsed' | 'NotValid'
 export type NotValidReason = 'forged' | 'unknown' | 'cancelled' | 'other_screening' | 'not_open_yet'
@@ -13,7 +14,7 @@ export interface TicketVerdict {
   usedAt: string | null
   /** Display name of the staff member who let the ticket in. */
   usedBy: string | null
-  otherScreening: { movieTitle: string; startsAt: string } | null
+  otherScreening: { movieTitle: string; startsAt: string; hallName: string } | null
   /** When the door starts admitting the screening; only with reason `not_open_yet`. */
   opensAt?: string | null
   /** The ticket's type, only on a Valid verdict; `requiresProof` means staff check the proof at the door. */
@@ -170,9 +171,10 @@ function notValidDetail(verdict: TicketVerdict, now: Date): string {
       if (!other) return t.door.reasons.other
       const time = formatTime(other.startsAt)
       const day = localDate(other.startsAt)
+      const hall = hallName(other.hallName)
       return day === localDate(now.toISOString())
-        ? t.door.otherScreeningToday(other.movieTitle, time)
-        : t.door.otherScreeningOn(other.movieTitle, formatDay(day), time)
+        ? t.door.otherScreeningToday(other.movieTitle, time, hall)
+        : t.door.otherScreeningOn(other.movieTitle, formatDay(day), time, hall)
     }
     default:
       return t.door.reasons.other

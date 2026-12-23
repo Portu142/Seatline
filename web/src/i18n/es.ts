@@ -58,7 +58,7 @@ export const es: Messages = {
   },
   home: {
     title: 'La butaca que quieres, sin colas.',
-    lede: 'Elige tu butaca en el mapa en directo de la Sala 1, paga en segundos y entra con una entrada QR que no se puede copiar.',
+    lede: 'Elige tu butaca en el mapa en directo de la sala, paga en segundos y entra con una entrada QR que no se puede copiar.',
   },
   ratings: {
     allAges: 'Todos los públicos',
@@ -78,16 +78,15 @@ export const es: Messages = {
     caption: (day: string) => `Películas del ${day}`,
     minutes: (n: number) => `${n} min`,
     times: (title: string) => `Horarios de ${title}`,
-    timeLabel: (title: string, time: string) => `Elegir butacas para ${title} a las ${time}`,
+    timeLabel: (title: string, time: string, hall: string) => `Elegir butacas para ${title} a las ${time} en ${hall}`,
   },
   screening: {
     loading: 'Cargando la sesión…',
     notFound: 'Esta sesión no existe.',
     loadError: 'No se ha podido cargar la sesión.',
     back: 'Volver a la cartelera',
-    hall: 'Sala 1',
     perSeat: (price: string) => `${price} por butaca`,
-    mapLabel: 'Mapa de butacas de la Sala 1',
+    mapLabel: (hall: string) => `Mapa de butacas: ${hall}`,
     mapHelp: 'Usa las flechas para moverte entre butacas e Intro o Espacio para elegir una.',
     scrollHint: 'Desliza hacia los lados para ver toda la sala.',
     screen: 'Pantalla',
@@ -353,8 +352,10 @@ export const es: Messages = {
       cancelled: 'Entrada anulada',
       other: 'Esta entrada no vale aquí.',
     },
-    otherScreeningToday: (title: string, time: string) => `Es para ${title}, hoy a las ${time}.`,
-    otherScreeningOn: (title: string, day: string, time: string) => `Es para ${title}, ${day}, a las ${time}.`,
+    otherScreeningToday: (title: string, time: string, hall: string) =>
+      `Es para ${title}, hoy a las ${time} en ${hall}.`,
+    otherScreeningOn: (title: string, day: string, time: string, hall: string) =>
+      `Es para ${title}, ${day}, a las ${time} en ${hall}.`,
     notOpenYet: 'Aún no se puede entrar',
     opensAt: (time: string) => `La entrada abre a las ${time}.`,
     opensAtHint: (time: string) => `Las entradas se pueden validar desde las ${time}.`,
@@ -905,19 +906,22 @@ export const es: Messages = {
         ? ` ${noEmail} ${noEmail === 1 ? 'compra de taquilla no tiene correo: avísale' : 'compras de taquilla no tienen correo: avísales'} en taquilla.`
         : ''),
   },
+  halls: {
+    label: 'Sala',
+    numbered: (n: string) => `Sala ${n}`,
+  },
   screeningForm: {
     movie: 'Película',
     chooseMovie: 'Elige una película…',
     date: 'Fecha',
     startTime: 'Hora de inicio',
     price: 'Precio (€)',
-    hallName: (name: string) => name.replace(/^Hall\b/, 'Sala'),
     noAuditorium: 'No hay ninguna sala configurada.',
     noMovies: 'Primero añade una película y luego prográmala aquí.',
     endsAt: (hall: string, end: string, minutes: number) =>
       `${hall}. Termina a las ${end}, con ${minutes} minutos de limpieza incluidos.`,
     endPending: (hall: string) => `${hall}. La hora de fin aparece cuando eliges película y hora de inicio.`,
-    overlap: 'Se solapa con otra sesión de esta sala, contando el tiempo de limpieza entre ellas.',
+    overlap: (hall: string) => `Se solapa con otra sesión en ${hall}, contando el tiempo de limpieza entre ellas.`,
     editTitle: 'Editar sesión',
     save: 'Guardar',
     movieLocked: 'Tiene ventas; para cambiar la película, cancélala y crea otra.',

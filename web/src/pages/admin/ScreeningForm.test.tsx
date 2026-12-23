@@ -19,6 +19,8 @@ const screening = (over: Partial<AdminScreening> = {}): AdminScreening => ({
   id: 's1',
   movieId: 'm1',
   auditoriumId: 'a1',
+  hallName: 'Hall 1',
+  capacity: 200,
   startsAt: FAR,
   endsAt: '2099-06-15T18:15:00.000Z',
   price: 8.5,
@@ -248,7 +250,7 @@ describe('ScreeningForm in edit mode', () => {
     ['has_sales', t.screeningForm.refusals.has_sales],
     ['too_close', t.screeningForm.tooClose],
     ['sale_in_progress', t.screeningForm.refusals.sale_in_progress],
-    ['overlap', t.screeningForm.overlap],
+    ['overlap', t.screeningForm.overlap('Hall 1')],
   ])('a 409 %s explains itself', async (reason, message) => {
     vi.spyOn(catalogApi, 'updateScreening').mockRejectedValue(
       new ApiError(409, 'x', { title: 'x', detail: 'Hall 1 is busy from 18:00 to 20:15 with Dune', reason }),
@@ -267,7 +269,7 @@ describe('ScreeningForm in edit mode', () => {
       await click(save())
       const shown = kit.container.querySelector('[role="alert"]')?.textContent
       expect(shown).toBe(t.screeningForm.refusals.unknown)
-      expect(shown).not.toBe(t.screeningForm.overlap)
+      expect(shown).not.toBe(t.screeningForm.overlap('Hall 1'))
     },
   )
 
@@ -292,5 +294,76 @@ describe('ScreeningForm in edit mode', () => {
     open(screening())
     await click(save())
     expect(kit.container.querySelector('[role="alert"]')?.textContent).toBe(t.errors.notFound)
+  })
+})
+
+describe('ScreeningForm and the halls', () => {
+  const second = { ...hall, id: 'a2', name: 'Hall 2' }
+  const closed = { ...hall, id: 'a0', name: 'Hall 0', active: false }
+  const add = (halls: Auditorium[]) => {
+    kit.client.setQueryData(queryKeys.auditoriums, halls)
+    kit.render(<ScreeningForm defaultDate="2099-06-15" onDone={onDone} />)
+  }
+  const hallSelect = () => field(kit.container, 'Hall') as HTMLSelectElement
+  const hallText = () => kit.container.querySelector('dd')?.textContent
+  const fill = () => {
+    setValue(movieSelect(), 'm1')
+    setValue(timeInput(), '18:00')
+  }
+  const submit = () => click(button(kit.container, t.screenings.add))
+
+  test('offers the active halls, the first one chosen', () => {
+    add([closed, hall, second])
+    expect([...hallSelect().options].map((option) => option.textContent)).toEqual(['Hall 1', 'Hall 2'])
+    expect(hallSelect().value).toBe('a1')
+    fill()
+    expect(text()).toContain(t.screeningForm.endsAt('Hall 1', '20:15', 15))
+  })
+
+  test('sends the first hall when nobody touches the select', async () => {
+    const create = vi.spyOn(catalogApi, 'createScreening').mockResolvedValue(screening())
+    add([closed, hall, second])
+    fill()
+    await submit()
+    expect(create.mock.calls[0][0].auditoriumId).toBe('a1')
+  })
+
+  test('sends the chosen hall, and the end time and overlap texts name it', async () => {
+    const create = vi.spyOn(catalogApi, 'createScreening').mockRejectedValue(new ApiError(409, 'x', {}))
+    add([hall, second])
+    setValue(hallSelect(), 'a2')
+    expect(text()).toContain(t.screeningForm.endPending('Hall 2'))
+    fill()
+    expect(text()).toContain(t.screeningForm.endsAt('Hall 2', '20:15', 15))
+    await submit()
+    expect(create.mock.calls[0][0].auditoriumId).toBe('a2')
+    const alert = () => kit.container.querySelector('[role="alert"]')?.textContent
+    expect(alert()).toBe('It overlaps another screening in Hall 2, counting the cleaning time between them.')
+    // The message is about the hall that was refused, not the one chosen afterwards.
+    setValue(hallSelect(), 'a1')
+    expect(alert()).toContain('Hall 2')
+  })
+
+  test('one active hall is shown as text', async () => {
+    const create = vi.spyOn(catalogApi, 'createScreening').mockResolvedValue(screening())
+    add([closed, second])
+    expect(hallText()).toBe('Hall 2')
+    expect(() => hallSelect()).toThrow()
+    fill()
+    await submit()
+    expect(create.mock.calls[0][0].auditoriumId).toBe('a2')
+  })
+
+  test('without an active hall there is nothing to schedule in', () => {
+    add([closed])
+    expect(text()).toBe(t.screeningForm.noAuditorium)
+  })
+
+  test('editing shows the hall of the screening as text, also when it is not active', () => {
+    kit.client.setQueryData(queryKeys.auditoriums, [closed, hall, second])
+    open(screening({ auditoriumId: 'a0', hallName: 'Hall 0' }))
+    expect(hallText()).toBe('Hall 0')
+    expect(() => hallSelect()).toThrow()
+    expect(text()).toContain(t.screeningForm.endsAt('Hall 0', '20:15', 15))
   })
 })
