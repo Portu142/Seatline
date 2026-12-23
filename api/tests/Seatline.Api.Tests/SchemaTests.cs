@@ -128,11 +128,13 @@ public sealed class SchemaTests(SeatlineApiFactory factory)
     [Fact]
     public async Task Default_ticket_types_exist_after_migration()
     {
-        var types = await factory.WithDbAsync(db =>
+        var all = await factory.WithDbAsync(db =>
             db.TicketTypes.OrderBy(t => t.SortOrder).ToListAsync(TestContext.Current.CancellationToken));
 
+        // Other tests on the shared database add types of their own, so only the two seeded ones are counted.
+        var types = all.Where(t => t.Id == DefaultTicketTypes.GeneralId || t.Id == DefaultTicketTypes.ReducedId).ToList();
         Assert.Equal(2, types.Count);
-        Assert.Equal(1, types.Count(t => t.IsDefault));
+        Assert.Equal(1, all.Count(t => t.IsDefault));
 
         var general = types[0];
         Assert.Equal(DefaultTicketTypes.GeneralId, general.Id);
