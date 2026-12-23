@@ -327,9 +327,12 @@ function HallEditor({
   }
   /** The hall these changes started from. */
   const base = useRef(draft?.base)
+  /** The first render still has the hall's own name: a draft with only a name is not yet back in the form. */
+  const nameApplied = useRef(recoveredName === undefined)
   const storedName = hall?.name
   useEffect(() => {
-    if (settled.current) return
+    if (name === recoveredName) nameApplied.current = true
+    if (settled.current || !nameApplied.current) return
     if (!nameChanged && !planChanged) {
       base.current = undefined
       clearDraft(storageKey)
@@ -341,7 +344,7 @@ function HallEditor({
       ...(planChanged ? { plan } : {}),
       base: base.current,
     })
-  }, [storageKey, nameChanged, planChanged, name, plan, storedName, startPlan])
+  }, [storageKey, nameChanged, planChanged, name, recoveredName, plan, storedName, startPlan])
   /** Somebody saved the hall after the recovered changes were started. */
   const changedSince =
     !!hall && !!draft?.base && (hall.name !== draft.base.name || !samePlan(hall.plan, draft.base.plan))

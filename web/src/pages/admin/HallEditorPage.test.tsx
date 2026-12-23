@@ -500,6 +500,26 @@ describe('a hall that changed after the draft was started', () => {
     expect(text()).toContain(CHANGED)
   })
 
+  test('is told every time a draft with only a name comes back', async () => {
+    await open('/admin/halls/h4')
+    setValue(field(kit.container, 'Name'), 'Dorada')
+    await settle()
+    for (let i = 0; i < 3; i++) {
+      await reopen({ ...fresh, plan: ['SS'] })
+      expect(field(kit.container, 'Name').value).toBe('Dorada')
+      expect(text()).toContain(CHANGED)
+    }
+  })
+
+  test('a recovered name that the hall has by now is no longer a draft', async () => {
+    await open('/admin/halls/h4')
+    setValue(field(kit.container, 'Name'), 'Dorada')
+    await settle()
+    await reopen({ ...fresh, name: 'Dorada' })
+    expect(text()).not.toContain('recovered')
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+  })
+
   test('counts from the first change, whatever is read while drawing', async () => {
     await open('/admin/halls/h4')
     await paint(0, 0)
