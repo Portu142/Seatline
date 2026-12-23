@@ -13,16 +13,21 @@ public sealed record SaleScreening(Guid Id, Guid MovieId, string MovieTitle, Dat
 public sealed record SoldCount(Guid ScreeningId, int Sold, decimal Revenue, int CounterSold, decimal CounterRevenue);
 
 /// <summary>
-/// The one sale rule behind the box office day and the overview: a sale is a ticket that is not Cancelled, of a Paid
-/// order, of a Scheduled screening; revenue is what the tickets were paid; counter means the order's provider.
+/// The one sale rule behind the box office day, the overview and the seat map: a sale is a ticket that is not
+/// Cancelled, of a Paid order, of a Scheduled screening; revenue is what the tickets were paid; counter means the
+/// order's provider.
 /// </summary>
 public static class SaleRows
 {
-    /// <summary>Scheduled screenings starting in [<paramref name="from"/>, <paramref name="to"/>), soonest first.</summary>
+    /// <summary>Scheduled screenings starting in [<paramref name="from"/>, <paramref name="to"/>).</summary>
+    public static IQueryable<Screening> ScheduledBetween(AppDbContext db, DateTimeOffset from, DateTimeOffset to) =>
+        db.Screenings.AsNoTracking()
+            .Where(s => s.StartsAt >= from && s.StartsAt < to && s.Status == ScreeningStatus.Scheduled);
+
+    /// <summary>The screenings of <see cref="ScheduledBetween"/> with their film and hall, soonest first.</summary>
     public static IQueryable<SaleScreening> ScreeningsBetween(
         AppDbContext db, DateTimeOffset from, DateTimeOffset to, bool spanish) =>
-        db.Screenings.AsNoTracking()
-            .Where(s => s.StartsAt >= from && s.StartsAt < to && s.Status == ScreeningStatus.Scheduled)
+        ScheduledBetween(db, from, to)
             .OrderBy(s => s.StartsAt)
             .Join(
                 db.Auditoriums,
@@ -41,13 +46,8 @@ public static class SaleRows
         AppDbContext db, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         var wanted = ids.ToList();
-        return db.Tickets.AsNoTracking()
-            .Where(t => wanted.Contains(t.ScreeningId) && t.Status != TicketStatus.Cancelled)
-            .Join(
-                db.Orders.Where(o => o.Status == OrderStatus.Paid),
-                t => t.OrderId,
-                o => o.Id,
-                (t, o) => new { t.ScreeningId, t.PaidPrice, Counter = o.Provider == PaymentProviders.Counter })
+        return SoldTickets(db)
+            .Where(t => wanted.Contains(t.ScreeningId))
             .GroupBy(t => t.ScreeningId)
             .Select(g => new SoldCount(
                 g.Key,
@@ -56,5 +56,41 @@ public static class SaleRows
                 g.Count(t => t.Counter),
                 g.Where(t => t.Counter).Sum(t => t.PaidPrice)))
             .ToDictionaryAsync(c => c.ScreeningId, ct);
+    }
+
+    /// <summary>In how many of the given screenings each seat was sold; a seat never sold is absent.</summary>
+    public static Task<Dictionary<Guid, int>> SoldBySeatAsync(
+        AppDbContext db, IQueryable<Screening> screenings, CancellationToken ct) =>
+        SoldTickets(db)
+            .Join(screenings, t => t.ScreeningId, s => s.Id, (t, s) => t.SeatId)
+            .GroupBy(seatId => seatId)
+            .Select(g => new { SeatId = g.Key, Sold = g.Count() })
+            .ToDictionaryAsync(c => c.SeatId, c => c.Sold, ct);
+
+    private static IQueryable<SoldTicket> SoldTickets(AppDbContext db) =>
+        db.Tickets.AsNoTracking()
+            .Where(t => t.Status != TicketStatus.Cancelled)
+            .Join(
+                db.Orders.Where(o => o.Status == OrderStatus.Paid),
+                t => t.OrderId,
+                o => o.Id,
+                (t, o) => new SoldTicket
+                {
+                    ScreeningId = t.ScreeningId,
+                    SeatId = t.SeatId,
+                    PaidPrice = t.PaidPrice,
+                    Counter = o.Provider == PaymentProviders.Counter,
+                });
+
+    /// <summary>A ticket that is not Cancelled, of a Paid order; its screening's status is the caller's filter.</summary>
+    private sealed record SoldTicket
+    {
+        public Guid ScreeningId { get; init; }
+
+        public Guid SeatId { get; init; }
+
+        public decimal PaidPrice { get; init; }
+
+        public bool Counter { get; init; }
     }
 }

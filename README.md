@@ -86,12 +86,12 @@ screening and a sales view with tickets, revenue and occupancy for any day of th
 ![Box office sales for one day: 483 tickets, €4,105.50 revenue, 60% average occupancy, one bar per screening](docs/media/sales.png)
 
 **See how the cinema is doing.** The admin **Overview** tab opens on four headline figures (revenue, tickets sold,
-average occupancy and counter share, each against the previous period of the same length) and three charts: revenue by
-day split online and at the counter, occupancy per film, and a day-by-time heatmap of which slots fill up. The period is
-the last 7 or 30 days or 8 weeks, ending yesterday. The charts are hand-written SVG (no chart library), readable with a
-keyboard and a screen reader, each with a "View data" table. **Export CSV** downloads one row per screening for the
-period, in English or Spanish to match the site (the Spanish file uses ";" and decimal commas; cells that look like
-formulas are neutralised).
+average occupancy and counter share, each against the previous period of the same length) and four charts: revenue by
+day split online and at the counter, occupancy per film, a day-by-time heatmap of which slots fill up, and the plan of
+each hall with every seat darker the more often it sells. The period is the last 7 or 30 days or 8 weeks, ending
+yesterday. The charts are hand-written SVG (no chart library), readable with a keyboard and a screen reader, each with a
+"View data" table. **Export CSV** downloads one row per screening for the period, in English or Spanish to match the
+site (the Spanish file uses ";" and decimal commas; cells that look like formulas are neutralised).
 
 **Ticket types and discount codes.** Each held seat gets a ticket type (General, or Reduced (25 % off by default)
 with proof asked at the door) and the order can carry one discount code. The server prices everything from the
@@ -539,13 +539,13 @@ docker compose up -d --no-build
 | Public demo | `GET /api/demo` (public: whether this is a public demo and when it resets next), `POST /api/demo/reset` (header `X-Demo-Reset-Key`; 404 outside a public demo or without a key) |
 | Users (admin) | `GET /api/admin/users?search=&role=&page=` (accounts, 50 per page with the total), `POST /api/admin/users` (create box office or door staff), `PUT /api/admin/users/{id}/role`, `POST /api/admin/users/{id}/deactivate`, `POST /api/admin/users/{id}/activate` |
 | Halls (admin) | `GET/POST /api/admin/auditoriums` (every hall with its plan; create one), `GET/PUT/DELETE /api/admin/auditoriums/{id}`, `POST /api/admin/auditoriums/{id}/activate`, `POST /api/admin/auditoriums/{id}/deactivate`. A refusal is a 409 with a `reason`: `name_taken`, `has_screenings`, `has_upcoming_screenings`, `last_active` or `too_many` |
-| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `PUT /api/admin/screenings/{id}`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/overview?from=&to=` (figures, previous period and per-day, per-film and per-slot aggregates for up to 366 days), `GET /api/admin/sales.csv?from=&to=` (the same range as a CSV, one row per screening), `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order), `GET /api/admin/activity?from=&to=&actor=&category=&before=` (the activity log, 50 per page, newest first), `GET /api/admin/emails?before=`, `GET /api/admin/emails/count`, `GET /api/admin/emails/{id}` (the stored email) and `POST /api/admin/emails/{id}/retry` (failed and retrying emails, and the retry of a failed cancellation notice) |
+| Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `PUT /api/admin/screenings/{id}`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/overview?from=&to=` (figures, previous period and per-day, per-film and per-slot aggregates for up to 366 days), `GET /api/admin/overview/seats?from=&to=&auditoriumId=` (the halls with screenings in the range, and how many of its screenings each seat of one hall was sold in; the first hall by default), `GET /api/admin/sales.csv?from=&to=` (the same range as a CSV, one row per screening), `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order), `GET /api/admin/activity?from=&to=&actor=&category=&before=` (the activity log, 50 per page, newest first), `GET /api/admin/emails?before=`, `GET /api/admin/emails/count`, `GET /api/admin/emails/{id}` (the stored email) and `POST /api/admin/emails/{id}/retry` (failed and retrying emails, and the retry of a failed cancellation notice) |
 
 Full contract in Swagger UI. Errors are RFC 7807 problem details.
 
 ## Admin pages
 
-`/admin` has thirteen tabs: **Overview** (the landing tab: headline figures, three charts and the CSV export for the
+`/admin` has thirteen tabs: **Overview** (the landing tab: headline figures, four charts and the CSV export for the
 last 7 or 30 days or 8 weeks), **Sell** (sell seats at the counter), **Movies** (list, create, edit, delete),
 **Screenings** (list by day, create in the hall you choose with computed end time and inline overlap errors, cancel with
 confirmation, refunding any buyers), **Halls** (draw, duplicate, deactivate), **Occupancy** (live sold / inside / held
@@ -577,7 +577,7 @@ halls can show films at the same time.
   neither deactivated nor deleted (409 `last_active`).
 - **Where the hall shows.** On the billboard and the seat map, on the payment and purchase pages, in My tickets, the PDF
   and the emails, at the door, in the Screenings, Sell, Occupancy, Sales and Purchases tabs of the box office, in the
-  screening entries of its Activity tab and in the last column of the sales CSV.
+  screening entries of its Activity tab, in the seat map of its Overview tab and in the last column of the sales CSV.
 - **Activity.** Creating, editing, activating, deactivating and deleting a hall writes its entry, under the **Halls**
   kind of the Activity tab.
 - **Demo halls.** Hall 1 (200 seats) comes with the database. `Seed__DemoCatalog` adds Hall 2 (104) and Hall 3 (46),
@@ -786,6 +786,7 @@ docker-compose.demo.yml  Override to rehearse the public demo mode: own project 
   - [x] **10c. Editing screenings** (done 22/12/2026): admins edit the time and price of a screening, and the film while nothing is sold, with the 2 h rule and a time change email for every buyer
   - [x] **10d. Users and roles** (done 22/12/2026): the box office creates staff, changes roles and deactivates accounts, effective on the next request, with demo accounts locked and every change in the activity log
 - [x] **11. Several halls and plan editor** (done 23/12/2026): as many halls as the cinema has, each with its own plan, drawn cell by cell in the box office; screenings, seat maps, tickets, the door and the sales figures know their hall, and the demo cinema has three
+- [x] **12. Best-selling seats map** (done 23/12/2026): the overview draws the plan of each hall with every seat as dark as the share of the period's screenings it was sold in, with the rows that sell most and least, a detail per seat and a table
 
 ### Next (phase 2 and later)
 

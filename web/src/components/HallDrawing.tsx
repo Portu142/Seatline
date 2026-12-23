@@ -46,7 +46,7 @@ export function HallDrawing({ layout, scrollLabel, children, ...svg }: HallDrawi
 
   return (
     <>
-      {wider && <p className="mb-2 text-xs text-ink-soft">{t.screening.scrollHint}</p>}
+      {wider && <ScrollHint />}
       <div
         ref={scroller}
         {...(wider && scrollLabel ? { tabIndex: 0, role: 'region', 'aria-label': scrollLabel } : {})}
@@ -64,22 +64,34 @@ export function HallDrawing({ layout, scrollLabel, children, ...svg }: HallDrawi
           }
           {...svg}
         >
-          <g aria-hidden="true">
-            <path
-              d={`M${LABEL + 8} 22 Q${width / 2} 2 ${width - LABEL - 8} 22`}
-              stroke="currentColor"
-              strokeWidth="2.5"
-              fill="none"
-              strokeLinecap="round"
-            />
-            <text x={width / 2} y="34" textAnchor="middle" fontSize="9" fill="var(--ink-soft)">
-              {t.screening.screen}
-            </text>
-          </g>
+          <HallScreen width={width} />
           {children}
         </svg>
       </div>
     </>
+  )
+}
+
+/** Says that a hall's map is wider than its box. */
+export function ScrollHint() {
+  return <p className="mb-2 text-xs text-ink-soft">{t.screening.scrollHint}</p>
+}
+
+/** The screen at the front of a hall's map, in the units of the plan. */
+export function HallScreen({ width }: { width: number }) {
+  return (
+    <g aria-hidden="true">
+      <path
+        d={`M${LABEL + 8} 22 Q${width / 2} 2 ${width - LABEL - 8} 22`}
+        stroke="currentColor"
+        strokeWidth="2.5"
+        fill="none"
+        strokeLinecap="round"
+      />
+      <text x={width / 2} y="34" textAnchor="middle" fontSize="9" fill="var(--ink-soft)">
+        {t.screening.screen}
+      </text>
+    </g>
   )
 }
 

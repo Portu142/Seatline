@@ -27,6 +27,24 @@ export function mountAdmin() {
   }
 }
 
+/**
+ * Waits for a check to pass, always inside `act`, so that what a request updates on arrival is part of the test. With
+ * `vi.waitFor` it lands between two tries and React warns.
+ */
+export async function until(check: () => void) {
+  const deadline = Date.now() + 2000
+  for (;;) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
+    try {
+      return check()
+    } catch (error) {
+      if (Date.now() > deadline) throw error
+    }
+  }
+}
+
 /** The control a label points at. */
 export function field(container: HTMLElement, label: string): HTMLInputElement | HTMLSelectElement {
   const match = [...container.querySelectorAll('label')].find((l) => l.textContent === label)

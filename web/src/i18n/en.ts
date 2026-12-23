@@ -912,6 +912,31 @@ export const en = {
       emptier: 'Emptier',
       fuller: 'Fuller',
     },
+    seats: {
+      title: 'Which seats sell best?',
+      summary: (best: string, bestPercent: string, least: string, leastPercent: string) =>
+        `Row ${best} sells best, in ${bestPercent} of screenings, and row ${least} least, in ${leastPercent}`,
+      even: (percent: string) => `Every row sells about the same: ${percent} of screenings`,
+      /** The same two, for a period with one screening in the hall. */
+      summaryOnce: (best: string, bestPercent: string, least: string, leastPercent: string) =>
+        `Row ${best} sells best, with ${bestPercent} of its seats sold, and row ${least} least, with ${leastPercent}`,
+      evenOnce: (percent: string) => `Every row sells about the same: ${percent} of its seats`,
+      few: 'Very few seats sold in this hall in this period.',
+      none: 'No seats sold in this hall in this period.',
+      loading: 'Loading the seats…',
+      loadError: 'Could not load the seats.',
+      screenings: (n: number) => (n === 1 ? '1 screening' : `${n} screenings`),
+      name: (row: string, number: number) => `Row ${row}, seat ${number}`,
+      soldIn: (sold: number, screenings: number) =>
+        `Sold in ${sold} of ${screenings} ${screenings === 1 ? 'screening' : 'screenings'}`,
+      row: 'Row',
+      seat: 'Seat',
+      percent: 'Percentage',
+      soldScreenings: 'Sold / screenings',
+      never: 'Never sold',
+      less: 'Less often',
+      more: 'More often',
+    },
   },
   screenings: {
     add: 'Add screening',

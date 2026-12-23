@@ -52,18 +52,61 @@ export interface Overview {
   slots: OverviewSlot[]
 }
 
+/** A hall with Scheduled screenings in the range. */
+export interface SeatSalesHall {
+  id: string
+  /** As stored; show it with `hallName`. */
+  name: string
+  screenings: number
+}
+
+export interface SeatSalesSeat {
+  id: string
+  row: string
+  number: number
+  line: number
+  column: number
+  kind: 'Standard' | 'Accessible'
+  /** The screenings it was sold in. */
+  sold: number
+}
+
+/** Every seat of a hall; its `screenings` are what each seat's figure is a share of. */
+export interface HallSeatSales {
+  id: string
+  lines: number
+  columns: number
+  screenings: number
+  seats: SeatSalesSeat[]
+}
+
+export interface SeatSales {
+  from: string
+  to: string
+  /** In natural order. */
+  halls: SeatSalesHall[]
+  /** The hall asked for, or the first one when it had no screenings; null when no hall had any. */
+  hall: HallSeatSales | null
+}
+
 export type PeriodDays = 7 | 30 | 56
 
 const period = (from: string, to: string) => `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
 
 export const overviewApi = {
   range: (from: string, to: string) => apiFetch<Overview>(`/api/admin/overview?${period(from, to)}`),
+  seats: (from: string, to: string, hallId?: string) =>
+    apiFetch<SeatSales>(
+      `/api/admin/overview/seats?${period(from, to)}${hallId ? `&auditoriumId=${encodeURIComponent(hallId)}` : ''}`,
+    ),
   salesCsvUrl: (from: string, to: string) => `/api/admin/sales.csv?${period(from, to)}`,
 }
 
 export const overviewKeys = {
   all: ['admin', 'overview'] as const,
   range: (from: string, to: string) => ['admin', 'overview', from, to] as const,
+  seats: (from: string, to: string, hallId?: string) =>
+    ['admin', 'overview', 'seats', from, to, hallId ?? null] as const,
 }
 
 /**

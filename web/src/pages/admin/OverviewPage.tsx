@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { FilmOccupancyChart } from '../../components/charts/FilmOccupancyChart'
 import { RevenueByDayChart } from '../../components/charts/RevenueByDayChart'
+import { SeatSalesChart } from '../../components/charts/SeatSalesChart'
 import { SlotHeatmap } from '../../components/charts/SlotHeatmap'
 import { LoadError } from '../../components/LoadError'
 import { locale, t } from '../../i18n'
@@ -181,6 +182,8 @@ function ExportButton({ from, to, disabled }: { from: string; to: string; disabl
 
 export function OverviewPage() {
   const [days, setDays] = useState<PeriodDays>(30)
+  // Here and not in the map, which leaves the page in a period without screenings.
+  const [hallId, setHallId] = useState<string>()
   // Per render, not memoised: a tab left open past midnight moves to the new day's range on its next render.
   const { from, to } = periodRange(days)
 
@@ -255,6 +258,12 @@ export function OverviewPage() {
               <SlotHeatmap slots={data.slots} />
             </div>
           </div>
+        </div>
+      )}
+      {/* Outside the figures' box: it loads on its own, so it dims on its own. */}
+      {data && !empty && (
+        <div className="mt-14">
+          <SeatSalesChart from={from} to={to} hallId={hallId} onChooseHall={setHallId} />
         </div>
       )}
     </section>
