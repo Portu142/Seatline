@@ -499,6 +499,8 @@ docker compose up -d --no-build
 - Login, register and refresh are rate-limited per IP, and 5 wrong passwords lock the account for 5 minutes. Door
   validation is rate-limited per user (120 per minute by default), and holds, quotes and checkouts share a per-user
   limit (30 per minute by default), which also stops coupon codes being guessed through checkout's 409 reasons.
+  The per-IP address is the last entry of `X-Forwarded-For`: check it on the first deploy, because if that is a proxy's
+  address, all visitors share the limit.
 - Role checks are policies: `/api/admin/*` needs `admin`; `/api/door/*` accepts `validator` or `admin`.
 - The access token carries the account's **session version** (`sv`). On every authenticated request the API compares it
   with the account's, and checks that the account exists and is not deactivated (one primary-key read). A token that
@@ -664,7 +666,17 @@ one):
 docker compose stop
 export DEMO_RESET_KEY="$(openssl rand -base64 48)"
 docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build --wait
-curl -i -X POST http://localhost:8080/api/demo/reset -H "X-Demo-Reset-Key: $DEMO_RESET_KEY"   # reset on demand
+```
+
+Once http://localhost:4173 is up and lists the films, reset on demand from the same terminal:
+
+```bash
+curl -i -X POST http://localhost:8080/api/demo/reset -H "X-Demo-Reset-Key: $DEMO_RESET_KEY"
+```
+
+When you finish, throw the stack away and start the development one again:
+
+```bash
 docker compose -p seatline-demo down -v && docker compose start
 ```
 

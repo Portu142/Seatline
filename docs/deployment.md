@@ -37,7 +37,7 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Screenings__TimeZone` | no | The cinema's IANA time zone (default `Europe/Madrid`): cinema days, the billboard and the sales days follow it. The API refuses to start with an unknown id |
 | `Cancellations__Window` | no | How long before the screening starts customer cancellations close (a full refund until then), as a `hh:mm:ss` time span, never negative (default `02:00:00`). The web copy ("cancellations close 2 hours before the screening") assumes the default 2 h |
 | `Screenings__CleaningMinutes` | no | Minutes the hall stays blocked after a screening (default 15) |
-| `RateLimiting__AuthRequestsPerMinute` | no | Login, register and refresh requests per IP per minute (default 20) |
+| `RateLimiting__AuthRequestsPerMinute` | no | Login, register, refresh and demo reset requests per IP per minute (default 20). Check it on the first deploy: the address is the last entry of `X-Forwarded-For`, and if that is a proxy's, all visitors share the limit |
 | `RateLimiting__HoldRequestsPerMinute` | no | Seat hold, quote and checkout requests per signed-in user per minute (default 30) |
 | `RateLimiting__DoorRequestsPerMinute` | no | Door validations per signed-in user per minute (default 120); over it the API answers 429 |
 | `Web__BaseUrl` | yes for payments | Public web URL (no trailing slash). Stripe and the simulated payment page send the customer back here |
@@ -84,9 +84,11 @@ Invoke-RestMethod -Method Post -Uri "https://<api-host>/api/demo/reset" -Headers
 curl -i -X POST "https://<api-host>/api/demo/reset" -H "X-Demo-Reset-Key: <reset-key>"
 ```
 
-204 means done. 401 is a wrong key, 404 means the mode is off or no key is set, and 429 means too many requests: the
-reset shares the per-IP limit of sign-in (`RateLimiting__AuthRequestsPerMinute`). A reset that fails halfway is retried
-by the API within a minute.
+204 means done (PowerShell prints nothing on success). 401 is a wrong key, 404 means the mode is off or no key is set,
+and 429 means too many requests: the reset shares the per-IP limit of sign-in (`RateLimiting__AuthRequestsPerMinute`).
+Check that limit on the first deploy: the API takes the client address from the last entry of `X-Forwarded-For`, and if
+that is a proxy's address, all visitors share the limit. A reset that fails halfway is retried by the API within a
+minute.
 
 ### A real cinema
 
@@ -96,7 +98,9 @@ first box office account, so before you share the URL:
 
 1. Start once with `Seed__DemoUsers=true` and a private `Seed__DemoPassword` (not the published one).
 2. Sign in as `admin@seatline.dev` and create your own account: **Users → Add staff member** (role *Box office*).
-3. Set `Seed__DemoUsers=false` and restart the API. The demo accounts stay in the database and can now be changed.
+3. Set `Seed__DemoUsers=false` and restart the API. If you deploy with `render.yaml`, change it there too: the file
+   sets it to `"true"`, and a later Blueprint sync would turn the demo users on again. The demo accounts stay in the
+   database and can now be changed.
 4. Sign in with your own account and deactivate the three demo accounts.
 
 ## Payments (Stripe test mode)
@@ -189,8 +193,11 @@ fly secrets set ConnectionStrings__Default="postgresql://..." Jwt__SigningKey="$
 fly deploy
 ```
 
-Use Neon for the database (Fly's managed Postgres is paid). For a [public demo](#public-demo) also set the secrets
-`Demo__Public=true` and, to reset on demand, `Demo__ResetKey`.
+Use Neon for the database (Fly's managed Postgres is paid).
+
+For a [public demo](#public-demo) also set the secrets `Demo__Public=true` and, to reset on demand, `Demo__ResetKey`
+before deploying, and deploy with `fly deploy --ha=false`. The demo needs exactly one Machine, and `fly deploy` creates
+two by default for an app with services. If the app already has two, run `fly scale count 1`.
 
 ## Checklist before going public
 
