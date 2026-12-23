@@ -170,7 +170,7 @@ export function ScreeningsPage() {
       {screenings.data && screenings.data.length > 0 && (
         <>
           <ul
-            className="mt-4 divide-y divide-rule border-y border-rule md:hidden"
+            className="mt-4 divide-y divide-rule border-y border-rule lg:hidden"
             aria-label={t.screenings.caption(formatDay(date))}
           >
             {screenings.data.map((s) => {
@@ -199,7 +199,7 @@ export function ScreeningsPage() {
               )
             })}
           </ul>
-          <table className="mt-4 hidden w-full text-left md:table">
+          <table className="mt-4 hidden w-full text-left lg:table">
             <caption className="sr-only">{t.screenings.caption(formatDay(date))}</caption>
             <thead className="text-sm text-ink-soft">
               <tr className="border-b border-rule">

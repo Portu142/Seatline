@@ -151,7 +151,7 @@ test('a hall name of 40 characters without spaces stays in its column', async ({
   const longHall = 'Auditorioprincipaldelteatromunicipal2026'
   expect(longHall).toHaveLength(40)
   const adminToken = await apiLogin(request, accounts.admin)
-  const movieId = await createMovie(request, adminToken, 'The Long Hall')
+  const movieId = await createMovie(request, adminToken, 'An Extraordinarily Long Hall')
   // Twenty hours out: clear of the other specs' screenings in Hall 1.
   const startsInMinutes = 1200
   const screeningId = await createScreening(request, adminToken, movieId, startsInMinutes)
@@ -167,7 +167,7 @@ test('a hall name of 40 characters without spaces stays in its column', async ({
 
   await signIn(page, accounts.admin)
   for (const path of ['/admin/screenings', '/admin/occupancy', '/admin/sales', `/screenings/${screeningId}`]) {
-    for (const width of [WIDTH, 768]) {
+    for (const width of [WIDTH, 768, 1024]) {
       await page.setViewportSize({ width, height: 812 })
       await page.goto(path)
       await expect(page.getByText(longHall, { exact: true }).filter({ visible: true }).first()).toBeVisible()
