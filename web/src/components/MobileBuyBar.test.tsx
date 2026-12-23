@@ -83,7 +83,13 @@ describe('MobileBuyBar', () => {
   test('keeps the ticket types and coupon in a sheet that opens on demand', () => {
     act(() =>
       root.render(
-        <MobileBuyBar seats={[seat]} total="€9.50" remaining={125} details={<p>sheet content</p>} action={action(125)} />,
+        <MobileBuyBar
+          seats={[seat]}
+          total="€9.50"
+          remaining={125}
+          details={<p>sheet content</p>}
+          action={action(125)}
+        />,
       ),
     )
     expect(container.textContent).not.toContain('sheet content')

@@ -1,12 +1,20 @@
 import { describe, expect, test, vi } from 'vitest'
 
-vi.mock('../i18n', async (importOriginal) => ({ ...(await importOriginal<typeof import('../i18n')>()), language: 'es' }))
+vi.mock('../i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../i18n')>()),
+  language: 'es',
+}))
 
 const { byShownTitle, movieSynopsis, movieTitle } = await import('./catalog')
 
 describe('movieTitle and movieSynopsis on a Spanish page', () => {
   test('show the Spanish texts', () => {
-    const movie = { title: 'Saffron and Static', titleEs: 'Azafrán y estática', synopsis: 'Radio.', synopsisEs: 'Radio en español.' }
+    const movie = {
+      title: 'Saffron and Static',
+      titleEs: 'Azafrán y estática',
+      synopsis: 'Radio.',
+      synopsisEs: 'Radio en español.',
+    }
     expect(movieTitle(movie)).toBe('Azafrán y estática')
     expect(movieSynopsis(movie)).toBe('Radio en español.')
   })

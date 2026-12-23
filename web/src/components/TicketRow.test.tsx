@@ -84,7 +84,12 @@ describe('TicketRow on the purchase page', () => {
       root.render(
         <MemoryRouter>
           <ul>
-            <TicketRow ticket={ticket} now={new Date('2026-12-10T10:00:00Z')} onShowQr={() => {}} showPurchaseLink={false} />
+            <TicketRow
+              ticket={ticket}
+              now={new Date('2026-12-10T10:00:00Z')}
+              onShowQr={() => {}}
+              showPurchaseLink={false}
+            />
           </ul>
         </MemoryRouter>,
       ),

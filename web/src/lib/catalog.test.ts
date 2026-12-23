@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { movieSchema, movieSynopsis, movieTitle } from './catalog'
+import { t } from '../i18n'
+import { demoMovieSchema, movieSchema, movieSynopsis, movieTitle } from './catalog'
 
 const valid = {
   title: 'The Glass Orchard',
@@ -51,8 +52,20 @@ describe('movieSchema Spanish texts', () => {
 
 describe('movieTitle and movieSynopsis on an English page', () => {
   test('show the original texts', () => {
-    const movie = { title: 'Saffron and Static', titleEs: 'Azafrán y estática', synopsis: 'Radio.', synopsisEs: 'Radio en español.' }
+    const movie = {
+      title: 'Saffron and Static',
+      titleEs: 'Azafrán y estática',
+      synopsis: 'Radio.',
+      synopsisEs: 'Radio en español.',
+    }
     expect(movieTitle(movie)).toBe('Saffron and Static')
     expect(movieSynopsis(movie)).toBe('Radio.')
   })
+})
+
+test('the public demo poster keeps the length limit', () => {
+  const poster = demoMovieSchema.shape.posterUrl
+  expect(poster.safeParse(`/posters/${'a'.repeat(487)}.svg`).success).toBe(true)
+  const long = poster.safeParse(`/posters/${'a'.repeat(488)}.svg`)
+  expect(long.error?.issues[0]?.message).toBe(t.movieForm.errors.posterTooLong)
 })

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Demo;
 using Seatline.Api.Emails;
 using Seatline.Api.Tickets;
 
@@ -21,7 +22,10 @@ public sealed class SeedOptions
     public bool DemoCatalog { get; init; }
 }
 
-/// <summary>Applies pending EF Core migrations and seeds roles and demo users. Safe to run on every start.</summary>
+/// <summary>
+/// Applies pending EF Core migrations, keeps the public demo mark and seeds roles and demo data. Safe to run on every
+/// start.
+/// </summary>
 public static partial class DatabaseInitializer
 {
     public static readonly IReadOnlyList<(string Email, string DisplayName, string Role)> DemoAccounts =
@@ -45,6 +49,8 @@ public static partial class DatabaseInitializer
         var sp = scope.ServiceProvider;
         var config = sp.GetRequiredService<IConfiguration>();
         var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseInitializer));
+        // Read before anything else: it validates the demo settings, and ValidateOnStart only runs after this method.
+        var demo = sp.GetRequiredService<IOptions<DemoOptions>>().Value;
 
         if (config.GetValue("Database:MigrateOnStartup", true))
         {
@@ -52,6 +58,9 @@ public static partial class DatabaseInitializer
             await db.Database.MigrateAsync(ct);
             LogMigrated(logger);
         }
+
+        // Before anything writes: a database that may not be erased must be left as it was.
+        await ApplyDemoMarkAsync(sp, demo, ct);
 
         // Orders paid before tickets and emails existed get theirs. Idempotent, so it runs on every start.
         var backfilled = await sp.GetRequiredService<TicketBackfill>().RunAsync(ct);
@@ -69,13 +78,79 @@ public static partial class DatabaseInitializer
             }
         }
 
+        if (demo.Public)
+        {
+            await sp.GetRequiredService<DemoReset>().StartAsync(ct);
+        }
+        else
+        {
+            await SeedDemoAsync(sp, ct);
+        }
+    }
+
+    /// <summary>
+    /// Writes the public demo mark into an empty database, or removes it while the mode is off. Throws when the mode is
+    /// on and the database holds data but no mark.
+    /// </summary>
+    private static async Task ApplyDemoMarkAsync(IServiceProvider sp, DemoOptions demo, CancellationToken ct)
+    {
+        var db = sp.GetRequiredService<AppDbContext>();
+        if (!demo.Public)
+        {
+            await db.DemoStates.ExecuteDeleteAsync(ct);
+            return;
+        }
+
+        if (await db.DemoStates.AnyAsync(ct))
+        {
+            return;
+        }
+
+        // Checked and marked under locks that stop writers, so nothing can be added between the two.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync(
+            """LOCK TABLE "AspNetUsers", "Movies", "Orders" IN SHARE ROW EXCLUSIVE MODE""", ct);
+        if (await db.DemoStates.AnyAsync(ct))
+        {
+            return; // another instance marked it while this one waited
+        }
+
+        if (await db.Users.AnyAsync(ct) || await db.Movies.AnyAsync(ct) || await db.Orders.AnyAsync(ct))
+        {
+            throw new InvalidOperationException(
+                "Demo:Public is true, but this database holds users, films or orders and is not marked as a demo, "
+                + "so the API will not start: a public demo erases its database. Set Demo:Public to false, or point "
+                + "ConnectionStrings:Default at an empty database.");
+        }
+
+        db.DemoStates.Add(new DemoState
+        {
+            LastResetAt = sp.GetRequiredService<TimeProvider>().GetUtcNow(),
+            SeedingPending = true,
+            HistoryPending = true,
+        });
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// The demo accounts, the demo catalogue and its sales, each as far as the Seed settings ask for them. False when
+    /// the catalogue or the sales failed and were skipped. <paramref name="restoreMissing"/> is for a public demo whose
+    /// seeding is pending (see <see cref="DemoCatalogSeeder.SeedAsync"/>).
+    /// </summary>
+    public static async Task<bool> SeedDemoAsync(
+        IServiceProvider sp, CancellationToken ct, bool restoreMissing = false)
+    {
+        var config = sp.GetRequiredService<IConfiguration>();
+        var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseInitializer));
         var seed = config.GetSection(SeedOptions.SectionName).Get<SeedOptions>() ?? new SeedOptions();
         var clock = sp.GetRequiredService<TimeProvider>();
         if (seed.DemoUsers)
         {
-            await SeedDemoUsersAsync(sp, logger, clock, seed);
+            await SeedDemoUsersAsync(sp, logger, clock, seed, ct);
         }
 
+        var complete = true;
         if (seed.DemoCatalog)
         {
             // Demo data must never block startup: a constraint violation here (e.g. another instance seeding
@@ -87,13 +162,15 @@ public static partial class DatabaseInitializer
                     db,
                     clock,
                     sp.GetRequiredService<IOptions<ScreeningOptions>>().Value,
-                    ct);
+                    ct,
+                    restoreMissing);
                 LogSeededCatalog(logger, result.MoviesCreated, result.ScreeningsCreated);
             }
             catch (DbUpdateException e)
             {
                 db.ChangeTracker.Clear();
                 LogDemoCatalogSkipped(logger, e);
+                complete = false;
             }
 
             // Same rule for the seeded sales (each screening is its own transaction, so a failure keeps the others).
@@ -113,12 +190,15 @@ public static partial class DatabaseInitializer
             {
                 db.ChangeTracker.Clear();
                 LogDemoSalesSkipped(logger, e);
+                complete = false;
             }
         }
+
+        return complete;
     }
 
     private static async Task SeedDemoUsersAsync(
-        IServiceProvider sp, ILogger logger, TimeProvider clock, SeedOptions seed)
+        IServiceProvider sp, ILogger logger, TimeProvider clock, SeedOptions seed, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(seed.DemoPassword))
         {
@@ -126,6 +206,8 @@ public static partial class DatabaseInitializer
         }
 
         var userManager = sp.GetRequiredService<UserManager<AppUser>>();
+        var db = sp.GetRequiredService<AppDbContext>();
+        var publicDemo = sp.GetRequiredService<IOptions<DemoOptions>>().Value.Public;
         foreach (var (email, displayName, role) in DemoAccounts)
         {
             if (await userManager.FindByEmailAsync(email) is { } existing)
@@ -135,6 +217,11 @@ public static partial class DatabaseInitializer
                 {
                     existing.DisplayName = displayName;
                     await userManager.UpdateAsync(existing);
+                }
+
+                if (publicDemo && !await userManager.IsInRoleAsync(existing, role))
+                {
+                    Check(await userManager.AddToRoleAsync(existing, role), email);
                 }
 
                 continue;
@@ -149,15 +236,21 @@ public static partial class DatabaseInitializer
                 CreatedAt = clock.GetUtcNow(),
             };
 
-            var result = await userManager.CreateAsync(user, seed.DemoPassword);
+            // Both or neither: an account that already exists is not looked at again outside a public demo.
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            Check(await userManager.CreateAsync(user, seed.DemoPassword), email);
+            Check(await userManager.AddToRoleAsync(user, role), email);
+            await transaction.CommitAsync(ct);
+            LogSeededUser(logger, email, role);
+        }
+
+        static void Check(IdentityResult result, string email)
+        {
             if (!result.Succeeded)
             {
                 throw new InvalidOperationException(
                     $"Could not seed {email}: {string.Join("; ", result.Errors.Select(e => e.Description))}");
             }
-
-            await userManager.AddToRoleAsync(user, role);
-            LogSeededUser(logger, email, role);
         }
     }
 
@@ -173,14 +266,14 @@ public static partial class DatabaseInitializer
     private static partial void LogSeededCatalog(ILogger logger, int movies, int screenings);
 
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "Demo catalog seeding failed and was skipped; the API starts without the new demo screenings")]
+        Message = "Demo catalog seeding failed and was skipped; the API runs without the new demo screenings")]
     private static partial void LogDemoCatalogSkipped(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo sales into {Screenings} screenings")]
     private static partial void LogSeededSales(ILogger logger, int screenings);
 
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "Demo sales seeding failed and was skipped; the API starts without the remaining demo sales")]
+        Message = "Demo sales seeding failed and was skipped; the API runs without the remaining demo sales")]
     private static partial void LogDemoSalesSkipped(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded demo user {Email} with role {Role}")]

@@ -7,6 +7,7 @@ import { ApiError } from '../../lib/api'
 import { catalogApi, type AdminScreening } from '../../lib/catalog'
 import { counterApi } from '../../lib/counter'
 import { nextDays } from '../../lib/dates'
+import { demoApi } from '../../lib/demo'
 import type { Quote, TicketTypeOption } from '../../lib/pricing'
 import { pricingApi } from '../../lib/pricing'
 import { purchaseApi, type Hold, type MyHold, type SeatMap } from '../../lib/purchase'
@@ -86,6 +87,7 @@ beforeEach(() => {
   kit = mountAdmin()
   holdsNow = null
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(demoApi, 'status').mockResolvedValue({ publicDemo: false, resetEveryHours: null, nextResetAt: null })
   const today = nextDays(7)[0]
   vi.spyOn(catalogApi, 'adminScreenings').mockImplementation(async (date) =>
     date === today ? [started, screening({}), cancelled] : [],
@@ -164,6 +166,13 @@ describe('SellPage', () => {
     await chooseScreening()
     expect(labelled(t.screening.seatLabel('A', 1, t.screening.seatStates.available))).toBeTruthy()
     expect(purchaseApi.seatMap).toHaveBeenCalledWith('sc1')
+  })
+
+  test('a hold turned away while the demo resets says so', async () => {
+    vi.mocked(purchaseApi.hold).mockRejectedValue(new ApiError(503, 'x', { title: 'Demo restarting' }))
+    await holdSeat()
+    expect(kit.container.textContent).toContain(t.errors.demoRestarting)
+    expect(kit.container.textContent).not.toContain(t.screening.holdFailed)
   })
 
   test('selecting seats holds them and shows the server total', async () => {
@@ -287,6 +296,26 @@ describe('SellPage', () => {
     expect(kit.container.textContent).toContain(t.sell.emailInvalid)
     await click(button(kit.container, t.sell.paidCash))
     expect(sell).not.toHaveBeenCalled()
+  })
+
+  test('in the public demo the email field carries the warning', async () => {
+    vi.mocked(demoApi.status).mockResolvedValue({ publicDemo: true, resetEveryHours: 24, nextResetAt: null })
+    await holdSeat()
+    const warning = 'Public demo: do not enter real emails or passwords you use elsewhere.'
+    const described = () =>
+      field(kit.container, t.sell.emailLabel)
+        .getAttribute('aria-describedby')!
+        .split(' ')
+        .map((id) => kit.container.querySelector(`[id="${id}"]`)?.textContent)
+    expect(described()).toEqual([warning])
+    setValue(field(kit.container, t.sell.emailLabel), 'ana@')
+    expect(described()).toEqual([t.sell.emailInvalid, warning])
+  })
+
+  test('outside the public demo the email field has no warning', async () => {
+    await holdSeat()
+    expect(kit.container.textContent).not.toContain('do not enter real emails')
+    expect(field(kit.container, t.sell.emailLabel).getAttribute('aria-describedby')).toBeNull()
   })
 
   test('Sell is the first tab and its copy is English by default', () => {

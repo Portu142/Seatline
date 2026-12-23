@@ -1,17 +1,19 @@
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Auth;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 
 namespace Seatline.Api.Users;
 
 /// <summary>The box office's list of accounts.</summary>
-public sealed class UserQueries(AppDbContext db, StaffAccounts accounts)
+public sealed class UserQueries(AppDbContext db, StaffAccounts accounts, DemoPrivacy privacy)
 {
     public const int PageSize = 50;
 
     /// <summary>
     /// Admins first, then validators, then customers, each by display name and id. <paramref name="search"/> matches
-    /// any part of the name or email, ignoring case; <paramref name="role"/> is the account's effective role.
+    /// any part of the name or email, ignoring case; <paramref name="role"/> is the account's effective role. In a public
+    /// demo an address that is not shown whole is only found by typing all of it.
     /// </summary>
     public async Task<AdminUserPageDto> PageAsync(
         Guid actorId, string? search, string? role, int page, CancellationToken ct)
@@ -21,8 +23,23 @@ public sealed class UserQueries(AppDbContext db, StaffAccounts accounts)
         {
             var text = search.Trim().Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
             var pattern = $"%{text}%";
-            users = users.Where(u =>
-                EF.Functions.ILike(u.DisplayName, pattern, @"\") || EF.Functions.ILike(u.Email!, pattern, @"\"));
+            if (privacy.Public)
+            {
+                // Matching part of a hidden address would let it be guessed letter by letter.
+                var whole = search.Trim().ToUpperInvariant();
+                var demoAccounts = DatabaseInitializer.DemoAccounts.Select(a => a.Email.ToUpperInvariant()).ToList();
+                users = users.Where(u =>
+                    EF.Functions.ILike(u.DisplayName, pattern, @"\")
+                    || u.NormalizedEmail == whole
+                    || ((demoAccounts.Contains(u.NormalizedEmail!)
+                            || EF.Functions.ILike(u.Email!, "%" + DemoPrivacy.SeededDomain))
+                        && EF.Functions.ILike(u.Email!, pattern, @"\")));
+            }
+            else
+            {
+                users = users.Where(u =>
+                    EF.Functions.ILike(u.DisplayName, pattern, @"\") || EF.Functions.ILike(u.Email!, pattern, @"\"));
+            }
         }
 
         var admins = HoldersOf(Roles.Admin);

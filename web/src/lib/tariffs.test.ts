@@ -51,7 +51,8 @@ describe('couponSchema', () => {
 
   test('a percentage is a whole number from 1 to 90', () => {
     for (const ok of [1, 10, 90]) expect(couponSchema.safeParse({ ...coupon, value: ok }).success).toBe(true)
-    for (const bad of [0, 91, 10.5, Number.NaN]) expect(couponSchema.safeParse({ ...coupon, value: bad }).success).toBe(false)
+    for (const bad of [0, 91, 10.5, Number.NaN])
+      expect(couponSchema.safeParse({ ...coupon, value: bad }).success).toBe(false)
   })
 
   test('a fixed amount is from 0.50 to 50.00 euros with up to two decimals', () => {
@@ -63,7 +64,8 @@ describe('couponSchema', () => {
 
   test('max uses is a whole number from 1 to 100 000', () => {
     for (const ok of [1, 100_000]) expect(couponSchema.safeParse({ ...coupon, maxUses: ok }).success).toBe(true)
-    for (const bad of [0, 100_001, 2.5, Number.NaN]) expect(couponSchema.safeParse({ ...coupon, maxUses: bad }).success).toBe(false)
+    for (const bad of [0, 100_001, 2.5, Number.NaN])
+      expect(couponSchema.safeParse({ ...coupon, maxUses: bad }).success).toBe(false)
   })
 
   test('the expiry is empty or a calendar date', () => {

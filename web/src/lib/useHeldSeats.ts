@@ -4,6 +4,7 @@ import { t } from '../i18n'
 import { ApiError } from './api'
 import { queryKeys } from './catalog'
 import { remainingSeconds, serverOffsetMs } from './countdown'
+import { isDemoRestarting } from './errors'
 import { purchaseApi, type MyHold, type SeatMap as SeatMapData, type SeatMapSeat } from './purchase'
 import {
   MAX_SEATS,
@@ -188,7 +189,7 @@ export function useHeldSeats(id: string, { signedIn, persistSelection, onUnautho
         setClosedBySale(true)
         setNotice(null)
       } else {
-        setNotice(t.screening.holdFailed)
+        setNotice(isDemoRestarting(error) ? t.errors.demoRestarting : t.screening.holdFailed)
       }
     },
     onSettled: () => {

@@ -28,11 +28,17 @@ export function isClientError(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429
 }
 
+/** The API turns requests away while a public demo resets itself. */
+export function isDemoRestarting(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 503 && error.body?.title === 'Demo restarting'
+}
+
 /**
  * A translated message for a rejected request. The API's own sentences are English and written for developers, so
  * they are never shown: a known problem gets its message, any other validation failure a generic one.
  */
 export function clientErrorMessage(error: ApiError): string {
+  if (isDemoRestarting(error)) return t.errors.demoRestarting
   const title = typeof error.body?.title === 'string' ? error.body.title : error.message
   if (error.body?.reason === 'screening_started') return t.errors.screeningStarted
   if (title === 'Coupon not accepted.') return couponRejectionMessage(error.body?.reason)
@@ -46,6 +52,7 @@ export function humanError(error: unknown): string {
   console.error(error)
   if (error instanceof ApiError) {
     if (error.status === 429) return t.errors.tooMany
+    if (isDemoRestarting(error)) return t.errors.demoRestarting
     if (error.status >= 500) return t.errors.server
     return KNOWN_TITLES[error.message] ?? t.errors.generic
   }

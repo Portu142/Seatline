@@ -25,8 +25,20 @@ afterEach(() => {
   container.remove()
 })
 
-const general: TicketTypeOption = { id: 'general', name: 'General', discountPercent: 0, requiresProof: false, isDefault: true }
-const reduced: TicketTypeOption = { id: 'reduced', name: 'Reduced', discountPercent: 25, requiresProof: true, isDefault: false }
+const general: TicketTypeOption = {
+  id: 'general',
+  name: 'General',
+  discountPercent: 0,
+  requiresProof: false,
+  isDefault: true,
+}
+const reduced: TicketTypeOption = {
+  id: 'reduced',
+  name: 'Reduced',
+  discountPercent: 25,
+  requiresProof: true,
+  isDefault: false,
+}
 const types = [general, reduced]
 const seats = [
   { id: 's1', row: 'G', number: 8 },
@@ -36,8 +48,24 @@ const seats = [
 function quoteOf(overrides: Partial<Quote> = {}): Quote {
   return {
     lines: [
-      { seatId: 's1', row: 'G', number: 8, ticketTypeId: 'general', ticketTypeName: 'General', listPrice: 10, paidPrice: 10 },
-      { seatId: 's2', row: 'G', number: 9, ticketTypeId: 'reduced', ticketTypeName: 'Reduced', listPrice: 7.5, paidPrice: 7.5 },
+      {
+        seatId: 's1',
+        row: 'G',
+        number: 8,
+        ticketTypeId: 'general',
+        ticketTypeName: 'General',
+        listPrice: 10,
+        paidPrice: 10,
+      },
+      {
+        seatId: 's2',
+        row: 'G',
+        number: 9,
+        ticketTypeId: 'reduced',
+        ticketTypeName: 'Reduced',
+        listPrice: 7.5,
+        paidPrice: 7.5,
+      },
     ],
     subtotal: 17.5,
     discount: 0,

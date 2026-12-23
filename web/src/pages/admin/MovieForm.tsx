@@ -3,11 +3,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { t } from '../../i18n'
+import { useDemo } from '../../lib/demo'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
 import { ratingLabel } from '../../lib/ratings'
 import {
   AGE_RATINGS,
   catalogApi,
+  demoMovieSchema,
   movieSchema,
   queryKeys,
   type Movie,
@@ -27,13 +29,14 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
   const [serverError, setServerError] = useState<string | null>(null)
   const uid = useId()
   const id = (name: string) => `${uid}-${name}`
+  const { publicDemo } = useDemo()
 
   const {
     register,
     handleSubmit,
     formState: { errors },
   } = useForm<MovieFormValues>({
-    resolver: zodResolver(movieSchema),
+    resolver: zodResolver(publicDemo ? demoMovieSchema : movieSchema),
     defaultValues: {
       title: movie?.title ?? '',
       synopsis: movie?.synopsis ?? '',
@@ -182,12 +185,18 @@ export function MovieForm({ movie, onDone }: MovieFormProps) {
         <input
           id={id('posterUrl')}
           type="url"
-          placeholder="https://"
+          placeholder={publicDemo ? '/posters/glass-orchard.svg' : 'https://'}
           className={inputClass}
           aria-invalid={!!errors.posterUrl}
-          aria-describedby={describedBy('posterUrl')}
+          aria-describedby={describedBy('posterUrl') ?? (publicDemo ? id('posterUrl-hint') : undefined)}
           {...register('posterUrl')}
         />
+        {/* The hint and the error are the same sentence, so only one of them shows. */}
+        {publicDemo && !errors.posterUrl && (
+          <p id={id('posterUrl-hint')} className="mt-1 text-sm text-ink-soft">
+            {t.movieForm.errors.posterOwn}
+          </p>
+        )}
         {fieldError('posterUrl')}
       </div>
 

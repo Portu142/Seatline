@@ -65,7 +65,10 @@ describe('refreshSession', () => {
   })
 
   test('a request answered 401 whose refresh is also rejected signs out (role changed or account turned off)', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(null, { status: 401 })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => new Response(null, { status: 401 })),
+    )
 
     await expect(apiFetch('/api/admin/users')).rejects.toMatchObject({ status: 401 })
     expect(tokens.refreshToken).toBeNull()

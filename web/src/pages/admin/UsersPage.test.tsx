@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../../i18n'
 import { activityKeys } from '../../lib/activity'
 import { ApiError } from '../../lib/api'
+import { demoApi } from '../../lib/demo'
 import { usersApi, type AdminUser, type AdminUserPage, type UserListParams } from '../../lib/users'
 import { button, click, field, mountAdmin, setValue } from './adminTestKit'
 import { UsersPage } from './UsersPage'
@@ -28,7 +29,14 @@ const me: AdminUser = {
   locked: 'self',
 }
 const demo: AdminUser = { ...ana, id: 'u3', displayName: 'Sara Núñez', email: 'sara@seatline.dev', locked: 'demo' }
-const off: AdminUser = { ...ana, id: 'u4', displayName: 'Luis Gil', email: 'luis@cine.es', role: 'customer', active: false }
+const off: AdminUser = {
+  ...ana,
+  id: 'u4',
+  displayName: 'Luis Gil',
+  email: 'luis@cine.es',
+  role: 'customer',
+  active: false,
+}
 
 const page = (users: AdminUser[], total = users.length, number = 1): AdminUserPage => ({
   users,
@@ -47,6 +55,7 @@ beforeEach(() => {
   }
   kit = mountAdmin()
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(demoApi, 'status').mockResolvedValue({ publicDemo: false, resetEveryHours: null, nextResetAt: null })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -387,15 +396,18 @@ describe('changing a role', () => {
       .map((id) => document.getElementById(id)?.textContent ?? '')
       .join(' ')
 
-  test.each(['admin', 'validator'])('giving a customer the %s role warns that emails are not verified', async (role) => {
-    await openRole({ ...ana, role: 'customer' })
-    expect(dialog()!.textContent).not.toContain(unverified)
-    setValue(select(), role)
-    expect(described()).toContain(unverified)
-    expect(described().includes(t.roleForm.adminWarning)).toBe(role === 'admin')
-    setValue(select(), 'customer')
-    expect(dialog()!.textContent).not.toContain(unverified)
-  })
+  test.each(['admin', 'validator'])(
+    'giving a customer the %s role warns that emails are not verified',
+    async (role) => {
+      await openRole({ ...ana, role: 'customer' })
+      expect(dialog()!.textContent).not.toContain(unverified)
+      setValue(select(), role)
+      expect(described()).toContain(unverified)
+      expect(described().includes(t.roleForm.adminWarning)).toBe(role === 'admin')
+      setValue(select(), 'customer')
+      expect(dialog()!.textContent).not.toContain(unverified)
+    },
+  )
 
   test.each([
     ['validator', 'admin'],

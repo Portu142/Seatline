@@ -1,6 +1,7 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { useAuth } from '../auth/useAuth'
 import { t } from '../i18n'
+import { DemoStrip } from './DemoStrip'
 import { Logo } from './Logo'
 import { MobileMenu } from './MobileMenu'
 import { ThemeToggle } from './ThemeToggle'
@@ -58,6 +59,7 @@ export function Layout() {
       >
         {t.layout.skipToContent}
       </a>
+      <DemoStrip />
       <header className="relative border-b border-rule">
         <nav
           aria-label={t.layout.mainNav}

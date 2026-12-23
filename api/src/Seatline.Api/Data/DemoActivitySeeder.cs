@@ -15,6 +15,8 @@ namespace Seatline.Api.Data;
 /// <remarks>
 /// Runs once: it does nothing when the log already has an entry. The failed emails are each created only when no
 /// failed email of that kind exists, so a run that finds them (entries lost or never written) adds no duplicate.
+/// In a public demo visitors act while the history is still being seeded, so there <c>HistoryPending</c> decides instead
+/// of an empty log: the caller asks for a run only while it is set, and the run clears it in the same commit.
 /// </remarks>
 public static class DemoActivitySeeder
 {
@@ -28,11 +30,19 @@ public static class DemoActivitySeeder
     private const string CustomerNormalizedEmail = "CUSTOMER@SEATLINE.DEV";
     private const string SmtpError = "550 5.1.1 Mailbox unavailable";
 
-    /// <summary>Returns the number of activity entries written.</summary>
+    /// <summary>
+    /// Returns the number of activity entries written. With <paramref name="publicDemo"/>, what the log already tells
+    /// (the same action on the same subject) is left out, and both failed emails belong to seeded audience orders.
+    /// </summary>
     public static async Task<int> SeedAsync(
-        AppDbContext db, TicketDocuments documents, TicketEmailComposer composer, DateTimeOffset now, CancellationToken ct)
+        AppDbContext db,
+        TicketDocuments documents,
+        TicketEmailComposer composer,
+        DateTimeOffset now,
+        CancellationToken ct,
+        bool publicDemo = false)
     {
-        if (await db.ActivityEntries.AnyAsync(ct))
+        if (!publicDemo && await db.ActivityEntries.AnyAsync(ct))
         {
             return 0;
         }
@@ -46,7 +56,7 @@ public static class DemoActivitySeeder
             .FirstOrDefaultAsync(ct);
 
         await FailConfirmationAsync(db, documents, composer, since, now, ct);
-        await FailCancellationNoticeAsync(db, ct);
+        await FailCancellationNoticeAsync(db, publicDemo, ct);
         var written = db.ChangeTracker.Entries<ActivityEntry>().Count();
 
         written += await AddCounterSalesAsync(db, since, now, ct);
@@ -56,9 +66,30 @@ public static class DemoActivitySeeder
             written += await AddCreatedAsync(db, admin, now, ct);
         }
 
+        if (publicDemo)
+        {
+            written -= await DropLoggedAsync(db, ct);
+            await db.DemoStates.ExecuteUpdateAsync(state => state.SetProperty(x => x.HistoryPending, false), ct);
+        }
+
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return written;
+    }
+
+    /// <summary>
+    /// Drops the entries about to be written whose action and subject are in the log already, and returns how many. An
+    /// action commits together with its entry, so reading the log after the rows it is compared with misses none.
+    /// </summary>
+    private static async Task<int> DropLoggedAsync(AppDbContext db, CancellationToken ct)
+    {
+        var logged = (await db.ActivityEntries.AsNoTracking().Select(e => new { e.Action, e.SubjectId }).ToListAsync(ct))
+            .ToHashSet();
+        var repeated = db.ChangeTracker.Entries<ActivityEntry>()
+            .Where(e => logged.Contains(new { e.Entity.Action, e.Entity.SubjectId }))
+            .ToList();
+        repeated.ForEach(e => e.State = EntityState.Detached);
+        return repeated.Count;
     }
 
     /// <summary>
@@ -144,8 +175,11 @@ public static class DemoActivitySeeder
             failedAt);
     }
 
-    /// <summary>The lowest-id customer-cancelled order's cancellation notice, which never left (so Retry can be tried).</summary>
-    private static async Task FailCancellationNoticeAsync(AppDbContext db, CancellationToken ct)
+    /// <summary>
+    /// The lowest-id customer-cancelled order's cancellation notice, which never left (so Retry can be tried). With
+    /// <paramref name="audienceOnly"/> it is a seeded order of the audience, which only the seeder can have cancelled.
+    /// </summary>
+    private static async Task FailCancellationNoticeAsync(AppDbContext db, bool audienceOnly, CancellationToken ct)
     {
         if (await db.OutgoingEmails.AnyAsync(
                 e => e.Status == OutgoingEmailStatus.Failed && e.Kind == OutgoingEmailKind.Cancellation, ct))
@@ -158,7 +192,10 @@ public static class DemoActivitySeeder
                 && e.Status == OutgoingEmailStatus.NotSent
                 && db.Orders.Any(o => o.Id == e.OrderId
                     && o.Status == OrderStatus.Refunded
-                    && o.RefundReason == RefundReasons.CustomerCancelled))
+                    && o.RefundReason == RefundReasons.CustomerCancelled
+                    && (!audienceOnly
+                        || (o.ProviderPaymentId!.StartsWith(DemoSalesSeeder.PaymentIdPrefix)
+                            && !db.Users.Any(u => u.Id == o.UserId && u.NormalizedEmail == CustomerNormalizedEmail)))))
             .OrderBy(e => e.OrderId)
             .FirstOrDefaultAsync(ct);
         if (notice is null)

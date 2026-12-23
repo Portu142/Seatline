@@ -30,6 +30,7 @@ export const en = {
     offline: 'Couldn’t reach Seatline. Check your connection and try again.',
     tooMany: 'Too many requests. Wait a minute and try again.',
     server: 'Seatline had a problem on its side. Try again in a moment.',
+    demoRestarting: 'The demo is restarting. Try again in a few seconds.',
     notFound: 'We couldn’t find that.',
     notOnSale: 'This screening is no longer on sale.',
     generic: 'Something went wrong. Try again.',
@@ -65,6 +66,14 @@ export const en = {
     footer: 'Demo project: no real money is charged.',
     switchToDark: 'Switch to dark mode',
     switchToLight: 'Switch to light mode',
+  },
+  demo: {
+    label: 'Public demo',
+    /** `next` is the date and time of the next reset, already formatted; null when it is not known. */
+    strip: (hours: number, next: string | null) =>
+      `Public demo: try anything you like. Everything resets ${hours === 24 ? 'every day' : hours === 1 ? 'every hour' : `every ${hours} hours`}.` +
+      (next ? ` Next reset: ${next}.` : ''),
+    warning: 'Public demo: do not enter real emails or passwords you use elsewhere.',
   },
   dialog: {
     close: 'Close dialog',
@@ -595,6 +604,7 @@ export const en = {
       durationTooLong: 'Duration must be 400 minutes or fewer',
       ratingMissing: 'Choose an age rating',
       posterUrl: 'Poster must be an https:// URL or a /posters/<name>.svg path',
+      posterOwn: "Poster must be one of the site's own, such as /posters/glass-orchard.svg",
       posterTooLong: 'Poster must be 500 characters or fewer',
     },
   },
@@ -718,7 +728,8 @@ export const en = {
     refusals: {
       own_account: 'You cannot change your own account.',
       demo_account: 'The demo accounts cannot be changed.',
-      email_taken: 'An account with this email already exists. Emails are not verified: check with the person that it is theirs before you change its role.',
+      email_taken:
+        'An account with this email already exists. Emails are not verified: check with the person that it is theirs before you change its role.',
     },
   },
   staffForm: {

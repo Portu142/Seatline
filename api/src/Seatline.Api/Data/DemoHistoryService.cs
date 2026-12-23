@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
+using Seatline.Api.Demo;
 using Seatline.Api.Emails;
 using Seatline.Api.Tickets;
 
@@ -14,14 +15,16 @@ namespace Seatline.Api.Data;
 /// history right after, in the background, then the demo activity (<see cref="DemoActivitySeeder"/>). Gated by the
 /// same <c>Seed:DemoCatalog</c> setting, uses its own scope,
 /// stops with the host and, like the other demo seeding, logs a failure instead of crashing (a later start resumes,
-/// because every screening is filled at most once).
+/// because every screening is filled at most once). In a public demo it seeds again after every reset, and never while
+/// one is running (<see cref="DemoReset"/>), which also asks for it again while it has not finished.
 /// </summary>
 public sealed partial class DemoHistoryService(
     IServiceScopeFactory scopes,
     IConfiguration config,
     TimeProvider clock,
     IOptions<ScreeningOptions> screening,
-    ILogger<DemoHistoryService> logger) : BackgroundService
+    ILogger<DemoHistoryService> logger,
+    DemoReset? reset = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -34,31 +37,51 @@ public sealed partial class DemoHistoryService(
         await Task.Yield(); // never hold up the host start
         try
         {
-            await SeedAsync(stoppingToken);
+            do
+            {
+                try
+                {
+                    await SeedAsync(stoppingToken);
+                }
+                catch (Exception e) when (!stoppingToken.IsCancellationRequested)
+                {
+                    LogSkipped(logger, e);
+                }
+            }
+            while (reset is not null && await reset.WaitUntilHistoryWantedAsync(stoppingToken));
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
-        catch (Exception e) when (!stoppingToken.IsCancellationRequested)
-        {
-            LogSkipped(logger, e);
-        }
     }
 
     /// <summary>Creates the missing past screenings and fills them; exposed for tests.</summary>
-    public async Task<(int Created, int Filled)> SeedAsync(CancellationToken ct)
+    public Task<(int Created, int Filled)> SeedAsync(CancellationToken ct) =>
+        reset is null ? SeedOnceAsync(ct) : reset.RunAloneAsync(() => SeedOnceAsync(ct), ct);
+
+    private async Task<(int Created, int Filled)> SeedOnceAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var publicDemo = reset is { IsPublic: true };
+        var mark = publicDemo ? await db.DemoStates.AsNoTracking().SingleOrDefaultAsync(ct) : null;
+        if (mark is { SeedingPending: true })
+        {
+            return (0, 0); // there is no complete demo to build on yet; the run that completes it asks for the history
+        }
+
         var created = await DemoCatalogSeeder.SeedHistoryAsync(db, clock, screening.Value, ct);
         var filled = await DemoSalesSeeder.SeedHistoryAsync(
             db, scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>(), clock, screening.Value, ct);
-        var entries = await DemoActivitySeeder.SeedAsync(
-            db,
-            scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
-            scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
-            clock.GetUtcNow(),
-            ct);
+        var entries = publicDemo && mark is not { HistoryPending: true }
+            ? 0
+            : await DemoActivitySeeder.SeedAsync(
+                db,
+                scope.ServiceProvider.GetRequiredService<TicketDocuments>(),
+                scope.ServiceProvider.GetRequiredService<TicketEmailComposer>(),
+                clock.GetUtcNow(),
+                ct,
+                publicDemo);
         LogSeeded(logger, created, filled, entries);
         return (created, filled);
     }

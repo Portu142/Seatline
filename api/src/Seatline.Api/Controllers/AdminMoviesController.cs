@@ -6,6 +6,7 @@ using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 
 namespace Seatline.Api.Controllers;
 
@@ -13,7 +14,8 @@ namespace Seatline.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthPolicies.Admin)]
 [Route("api/admin/movies")]
-public sealed partial class AdminMoviesController(AppDbContext db, TimeProvider clock) : ControllerBase
+public sealed partial class AdminMoviesController(AppDbContext db, DemoPrivacy privacy, TimeProvider clock)
+    : ControllerBase
 {
     [HttpPost]
     [ProducesResponseType<MovieDto>(StatusCodes.Status201Created)]
@@ -99,13 +101,17 @@ public sealed partial class AdminMoviesController(AppDbContext db, TimeProvider 
     {
         if (request.PosterUrl is null
             || SitePoster().IsMatch(request.PosterUrl)
-            || (Uri.TryCreate(request.PosterUrl, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps))
+            // A public demo takes no outside image: any visitor could put one on the billboard.
+            || (!privacy.Public && Uri.TryCreate(request.PosterUrl, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps))
         {
             return null;
         }
 
         ModelState.AddModelError(
-            nameof(MovieRequest.PosterUrl), "PosterUrl must be an absolute https URL or a /posters/<name>.svg path.");
+            nameof(MovieRequest.PosterUrl),
+            privacy.Public
+                ? "PosterUrl must be a /posters/<name>.svg path in the public demo."
+                : "PosterUrl must be an absolute https URL or a /posters/<name>.svg path.");
         return ValidationProblem(ModelState);
     }
 

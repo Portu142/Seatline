@@ -44,9 +44,7 @@ const staffErrors = t.staffForm.errors
 export const staffSchema = z.object({
   displayName: z.string().trim().min(2, staffErrors.name).max(80, staffErrors.name),
   email: z.string().trim().max(256, staffErrors.email).pipe(z.email(staffErrors.email)),
-  password: z
-    .string()
-    .regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])[\s\S]{8,128}$/, staffErrors.password),
+  password: z.string().regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])[\s\S]{8,128}$/, staffErrors.password),
   role: z.enum(STAFF_ROLES, staffErrors.role),
 })
 

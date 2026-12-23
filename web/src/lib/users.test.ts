@@ -9,7 +9,9 @@ const messages = (input: object) =>
 
 describe('staffSchema', () => {
   test('accepts a complete staff account and trims the name and email, never the password', () => {
-    expect(staffSchema.parse({ ...valid, displayName: '  Ana ', email: ' ana@cine.es ', password: ' Secreta1 ' })).toEqual({
+    expect(
+      staffSchema.parse({ ...valid, displayName: '  Ana ', email: ' ana@cine.es ', password: ' Secreta1 ' }),
+    ).toEqual({
       ...valid,
       displayName: 'Ana',
       email: 'ana@cine.es',
@@ -84,7 +86,13 @@ describe('usersApi', () => {
       method: 'PUT',
       body: '{"role":"admin"}',
     })
-    expect(await sent(() => usersApi.deactivate('u1'))).toMatchObject({ path: '/api/admin/users/u1/deactivate', method: 'POST' })
-    expect(await sent(() => usersApi.activate('u1'))).toMatchObject({ path: '/api/admin/users/u1/activate', method: 'POST' })
+    expect(await sent(() => usersApi.deactivate('u1'))).toMatchObject({
+      path: '/api/admin/users/u1/deactivate',
+      method: 'POST',
+    })
+    expect(await sent(() => usersApi.activate('u1'))).toMatchObject({
+      path: '/api/admin/users/u1/activate',
+      method: 'POST',
+    })
   })
 })

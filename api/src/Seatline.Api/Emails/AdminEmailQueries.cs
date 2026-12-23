@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Activity;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 using Seatline.Api.Payments;
 using Seatline.Api.Tickets;
 
@@ -25,7 +26,7 @@ public static class EmailRetryRefusals
 /// cancellation or time-change notice. Scoped: it works through the request's <see cref="AppDbContext"/>.
 /// </summary>
 public sealed class AdminEmailQueries(
-    AppDbContext db, IOptions<EmailOptions> options, TimeProvider clock)
+    AppDbContext db, IOptions<EmailOptions> options, DemoPrivacy privacy, TimeProvider clock)
 {
     public const int PageSize = 50;
 
@@ -97,13 +98,14 @@ public sealed class AdminEmailQueries(
             [.. page.Select(r => new AdminEmailDto(
                 r.Id,
                 r.CreatedAt,
-                r.To,
+                privacy.Show(r.To),
                 KindName(r.Kind),
                 r.Status == OutgoingEmailStatus.Failed ? "failed" : "retrying",
                 r.Attempts,
                 EmailRetry.MaxAttempts,
                 r.Status == OutgoingEmailStatus.Pending ? r.NextAttemptAt : null,
-                r.LastError,
+                // A mail server's answer can repeat the address.
+                r.LastError?.Replace(r.To, privacy.Show(r.To), StringComparison.OrdinalIgnoreCase),
                 r.OrderId,
                 OrderCode.For(r.OrderId),
                 Outcome(r.Kind, r.Status, r.OrderStatus)))],
@@ -148,7 +150,7 @@ public sealed class AdminEmailQueries(
 
         html = await EmailViewer.WithQrImagesAsync(html, email.OrderId, documents, qr, ct);
         return new OrderEmailDto(
-            email.To, subject, html, email.Status.ToString(), email.SentAt, TicketPdf.FileName(email.OrderId));
+            privacy.Show(email.To), subject, html, email.Status.ToString(), email.SentAt, TicketPdf.FileName(email.OrderId));
     }
 
     /// <summary>

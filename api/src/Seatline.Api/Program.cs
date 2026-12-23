@@ -15,6 +15,7 @@ using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Controllers;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.OpenApi;
@@ -144,6 +145,16 @@ services.AddOptions<CancellationOptions>()
     .Validate(o => o.Window >= TimeSpan.Zero, "Cancellations:Window must not be negative.")
     .ValidateOnStart();
 
+// --- Public demo ------------------------------------------------------------------------------
+services.AddSingleton<IValidateOptions<DemoOptions>, DemoOptionsValidator>();
+services.AddOptions<DemoOptions>()
+    .BindConfiguration(DemoOptions.SectionName)
+    .ValidateOnStart();
+services.AddSingleton<DemoPrivacy>();
+services.AddSingleton<DemoPause>();
+services.AddSingleton<DemoReset>();
+services.AddHostedService<DemoResetService>();
+
 // --- Payments ---------------------------------------------------------------------------------
 services.AddPayments();
 services.AddScoped<CheckoutService>();
@@ -208,9 +219,9 @@ services.AddOptions<Microsoft.AspNetCore.Mvc.MvcOptions>().Configure<IConfigurat
             new RemoveControllerConvention<StripeWebhookController>()
         : new RemoveControllerConvention<SimulatedPaymentsController>()));
 
-// --- Rate limiting (login / register / refresh per IP; holds and door scans per user) ----------
+// --- Rate limiting (login / register / refresh per IP; holds and door scans per user, see RateLimitPartitions) ---
 services.AddRateLimiter(options => options.RejectionStatusCode = StatusCodes.Status429TooManyRequests);
-services.AddOptions<RateLimiterOptions>().Configure<IConfiguration>((options, config) =>
+services.AddOptions<RateLimiterOptions>().Configure<IConfiguration, DemoPrivacy>((options, config, privacy) =>
 {
     var permitsPerMinute = config.GetValue("RateLimiting:AuthRequestsPerMinute", 20);
     options.AddPolicy(AuthConstants.AuthRateLimitPolicy, context =>
@@ -225,9 +236,7 @@ services.AddOptions<RateLimiterOptions>().Configure<IConfiguration>((options, co
     var holdsPerMinute = config.GetValue("RateLimiting:HoldRequestsPerMinute", 30);
     options.AddPolicy(HoldOptions.RateLimitPolicy, context =>
         RateLimitPartition.GetFixedWindowLimiter(
-            context.User.TryGetUserId(out var userId)
-                ? $"user:{userId}"
-                : $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}",
+            RateLimitPartitions.ForUser(context, privacy),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = holdsPerMinute,
@@ -237,9 +246,7 @@ services.AddOptions<RateLimiterOptions>().Configure<IConfiguration>((options, co
     var doorScansPerMinute = config.GetValue("RateLimiting:DoorRequestsPerMinute", 120);
     options.AddPolicy(DoorValidation.RateLimitPolicy, context =>
         RateLimitPartition.GetFixedWindowLimiter(
-            context.User.TryGetUserId(out var userId)
-                ? $"user:{userId}"
-                : $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}",
+            RateLimitPartitions.ForUser(context, privacy),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = doorScansPerMinute,
@@ -284,8 +291,9 @@ if (app.Configuration.GetValue("Swagger:Enabled", true))
 }
 
 app.UseCors();
+app.UseMiddleware<DemoPauseMiddleware>();
 app.UseAuthentication();
-app.UseRateLimiter(); // after authentication so the "holds" policy can partition by the sub claim
+app.UseRateLimiter(); // after authentication so the "holds" and door policies know the user
 app.UseAuthorization();
 
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();

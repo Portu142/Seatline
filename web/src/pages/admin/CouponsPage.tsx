@@ -4,13 +4,7 @@ import { Dialog } from '../../components/Dialog'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
-import {
-  couponQueryKeys,
-  couponsApi,
-  couponValueText,
-  formatExpiry,
-  type AdminCoupon,
-} from '../../lib/tariffs'
+import { couponQueryKeys, couponsApi, couponValueText, formatExpiry, type AdminCoupon } from '../../lib/tariffs'
 import { CouponForm } from './CouponForm'
 
 type Editing = { kind: 'new' } | { kind: 'edit'; coupon: AdminCoupon } | null

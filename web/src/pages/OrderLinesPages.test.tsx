@@ -3,10 +3,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
+import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
-import type { Order } from '../lib/purchase'
+import { purchaseApi, type Order } from '../lib/purchase'
 import { OrderPage } from './OrderPage'
 import { SimulatedPaymentPage } from './SimulatedPaymentPage'
 
@@ -27,6 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.restoreAllMocks()
 })
 
 function order(status: Order['status']): Order {
@@ -93,5 +95,21 @@ describe('order and payment pages', () => {
     const old = { ...order('Pending'), lines: undefined, discount: undefined, couponCode: undefined }
     renderAt('/pay/o1', '/pay/:orderId', <SimulatedPaymentPage />, old)
     expect(container.textContent).toContain('G8, G9')
+  })
+})
+
+describe('the payment page while the demo resets', () => {
+  test.each([
+    ['simulatedPay', t.payment.pay('€15.75')],
+    ['simulatedCancel', t.payment.cancel],
+  ] as const)('%s turned away says so', async (call, label) => {
+    vi.spyOn(purchaseApi, call).mockRejectedValue(new ApiError(503, 'x', { title: 'Demo restarting' }))
+    renderAt('/pay/o1', '/pay/:orderId', <SimulatedPaymentPage />, order('Pending'))
+    await act(async () => {
+      const button = [...container.querySelectorAll('button')].find((b) => b.textContent === label)!
+      button.click()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(t.errors.demoRestarting)
   })
 })

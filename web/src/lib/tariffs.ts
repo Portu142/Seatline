@@ -55,7 +55,9 @@ const whole = (message: string) => z.number(message).int(message)
 export const ticketTypeSchema = z.object({
   name: z.string().trim().min(1, tariffErrors.nameMissing).max(40, tariffErrors.nameTooLong),
   nameEs: z.string().trim().min(1, tariffErrors.nameEsMissing).max(40, tariffErrors.nameTooLong),
-  discountPercent: whole(tariffErrors.discountRange).min(0, tariffErrors.discountRange).max(90, tariffErrors.discountRange),
+  discountPercent: whole(tariffErrors.discountRange)
+    .min(0, tariffErrors.discountRange)
+    .max(90, tariffErrors.discountRange),
   requiresProof: z.boolean(),
   sortOrder: whole(tariffErrors.sortOrder).min(0, tariffErrors.sortOrder),
 })

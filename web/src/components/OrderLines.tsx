@@ -28,7 +28,9 @@ export function OrderLines({ lines, discount, couponCode }: OrderLinesProps) {
       ))}
       {discount != null && discount > 0 && (
         <li className="flex items-baseline justify-between gap-3 py-2">
-          <span className="text-ink-soft">{couponCode ? t.pricing.discountWithCode(couponCode) : t.pricing.discount}</span>
+          <span className="text-ink-soft">
+            {couponCode ? t.pricing.discountWithCode(couponCode) : t.pricing.discount}
+          </span>
           <span className="shrink-0 tabular-nums">−{euro.format(discount)}</span>
         </li>
       )}

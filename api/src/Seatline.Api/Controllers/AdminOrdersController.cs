@@ -5,6 +5,7 @@ using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Tickets;
@@ -16,8 +17,8 @@ namespace Seatline.Api.Controllers;
 [Authorize(Policy = AuthPolicies.Admin)]
 [Route("api/admin/orders")]
 [Produces("application/json")]
-public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler payments, TimeProvider clock)
-    : ControllerBase
+public sealed class AdminOrdersController(
+    AppDbContext db, PaymentEventHandler payments, DemoPrivacy privacy, TimeProvider clock) : ControllerBase
 {
     private const int MaxOrders = 50;
 
@@ -65,7 +66,7 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
                 .Where(u => u.NormalizedEmail == normalized)
                 .Select(u => new { u.Id, u.DisplayName, u.Email })
                 .FirstOrDefaultAsync(ct);
-            customer = user is null ? null : new AdminCustomerDto(user.DisplayName, user.Email ?? "");
+            customer = user is null ? null : new AdminCustomerDto(user.DisplayName, privacy.Show(user.Email) ?? "");
             var userId = user?.Id;
             listed = listed.Where(o => (userId != null && o.UserId == userId)
                 || (o.Provider == PaymentProviders.Counter && o.CustomerEmail != null
@@ -214,7 +215,7 @@ public sealed class AdminOrdersController(AppDbContext db, PaymentEventHandler p
                 [.. orderTickets.Select(t => new AdminOrderTicketDto(t.Id, t.Row, t.Number, t.Status.ToString(), t.PaidPrice))],
                 refunded.GetValueOrDefault(id),
                 OrderCode.For(id), r.Provider == PaymentProviders.Counter ? "counter" : "online",
-                r.PaymentMethod, r.Email);
+                r.PaymentMethod, privacy.Show(r.Email));
         })];
     }
 }

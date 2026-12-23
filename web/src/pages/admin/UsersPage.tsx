@@ -104,9 +104,7 @@ export function UsersPage() {
           type="button"
           onClick={() => onToggle(user)}
           disabled={toggle.isPending}
-          aria-label={
-            user.active ? t.users.deactivateLabel(user.displayName) : t.users.activateLabel(user.displayName)
-          }
+          aria-label={user.active ? t.users.deactivateLabel(user.displayName) : t.users.activateLabel(user.displayName)}
           className={`${actionClass} ${user.active ? 'text-alert' : 'text-ink'} disabled:opacity-60`}
         >
           {user.active ? t.users.deactivateAction : t.users.activateAction}
@@ -271,7 +269,12 @@ export function UsersPage() {
           <p role="status" className="text-sm text-ink-soft">
             {t.users.pageOf(page, pageCount)}
           </p>
-          <button type="button" onClick={() => setPage(page + 1)} disabled={page >= pageCount} className="btn-secondary">
+          <button
+            type="button"
+            onClick={() => setPage(page + 1)}
+            disabled={page >= pageCount}
+            className="btn-secondary"
+          >
             {t.users.next}
           </button>
         </nav>

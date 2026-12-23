@@ -1,0 +1,23 @@
+# Overrides to rehearse the public demo mode on this machine only.
+#
+# Start (it uses the ports of the development stack, so that one stops first):
+#   docker compose stop
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build --wait
+#
+# When you have finished (erases the rehearsal's database and starts the development stack again):
+#   docker compose -p seatline-demo down -v
+#   docker compose start
+# Its own project name means its own `pgdata` volume: the mode only starts on an empty database and erases it on every
+# reset, so it must never point at the development one.
+name: seatline-demo
+
+services:
+  api:
+    environment:
+      Demo__Public: "true"
+      # At least 32 characters. Empty means there is no reset on demand.
+      Demo__ResetKey: ${DEMO_RESET_KEY:-}
+      # The mode refuses email sending and Stripe, whatever the host environment or .env says.
+      Email__Enabled: "false"
+      Stripe__SecretKey: ""
+      Stripe__WebhookSecret: ""

@@ -7,7 +7,9 @@ afterEach(() => {
 })
 
 function stubFetch() {
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ orderId: 'o1', paymentUrl: '/pay' }), { status: 200 }))
+  const fetchMock = vi.fn(
+    async () => new Response(JSON.stringify({ orderId: 'o1', paymentUrl: '/pay' }), { status: 200 }),
+  )
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }

@@ -3,6 +3,7 @@
 #   API + Swagger  -> http://localhost:8080/swagger
 #   Web            -> http://localhost:4173
 #   Mailpit (SMTP) -> http://localhost:8025   (ticket emails)
+# The public demo mode is off here; docker-compose.demo.yml rehearses it on a throwaway project.
 name: seatline
 
 services:

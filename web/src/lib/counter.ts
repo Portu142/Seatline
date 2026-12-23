@@ -1,5 +1,6 @@
 import { t, type Language } from '../i18n'
 import { ApiError, apiFetch, apiFetchBlob } from './api'
+import { isDemoRestarting } from './errors'
 import { couponRejectionMessage, type Quote, type SeatTypeChoice } from './pricing'
 
 export type PaymentMethod = 'cash' | 'card'
@@ -79,7 +80,7 @@ export interface CounterFailure {
   holdGone: boolean
 }
 
-/** A known refusal keeps its translated message; anything else is the generic "could not complete the sale". */
+/** A known refusal or a restarting demo keeps its message; anything else is the generic "could not complete the sale". */
 export function counterFailure(error: unknown): CounterFailure {
   const none: CounterFailure = {
     notice: t.sell.failed,
@@ -89,6 +90,7 @@ export function counterFailure(error: unknown): CounterFailure {
     holdGone: false,
   }
   if (!(error instanceof ApiError)) return none
+  if (isDemoRestarting(error)) return { ...none, notice: t.errors.demoRestarting }
   const title = typeof error.body?.title === 'string' ? error.body.title : error.message
   const reason = error.body?.reason
   if (error.status === 404) return { ...none, notice: t.sell.holdGone, holdGone: true }

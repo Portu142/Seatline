@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
+using Seatline.Api.Demo;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Pricing;
@@ -42,6 +43,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<ActivityEntry> ActivityEntries => Set<ActivityEntry>();
 
+    public DbSet<DemoState> DemoStates => Set<DemoState>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -75,6 +78,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         ConfigureTickets(builder);
         ConfigureOutbox(builder);
         ConfigureActivity(builder);
+        ConfigureDemo(builder);
+    }
+
+    private static void ConfigureDemo(ModelBuilder builder)
+    {
+        builder.Entity<DemoState>(state =>
+        {
+            state.ToTable("DemoState", t => t.HasCheckConstraint(
+                "CK_DemoState_single_row", $"\"Id\" = {DemoState.SingleId}"));
+            state.HasKey(s => s.Id);
+            state.Property(s => s.Id).ValueGeneratedNever();
+        });
     }
 
     private static void ConfigureActivity(ModelBuilder builder)

@@ -179,17 +179,17 @@ test('account changes name the person and the roles, in both languages', () => {
     ],
     [
       entry('user.role_changed', 'Ana', { from: 'customer', to: 'admin' }, 'Daniel'),
-      'Daniel changed Ana\'s role: Customer → Box office',
+      "Daniel changed Ana's role: Customer → Box office",
       'Daniel cambió el rol de Ana: Cliente → Taquilla',
     ],
     [
       entry('user.deactivated', 'Ana', {}, 'Daniel'),
-      'Daniel deactivated Ana\'s account',
+      "Daniel deactivated Ana's account",
       'Daniel desactivó la cuenta de Ana',
     ],
     [
       entry('user.activated', 'Ana', {}, 'Daniel'),
-      'Daniel reactivated Ana\'s account',
+      "Daniel reactivated Ana's account",
       'Daniel reactivó la cuenta de Ana',
     ],
   ]
@@ -204,7 +204,7 @@ test('a role code this build does not know is shown as logged', () => {
     'Daniel added Ana (projectionist)',
   )
   expect(sentence(entry('user.role_changed', 'Ana', { from: 'constructor', to: 'toString' }, 'Daniel'))).toBe(
-    'Daniel changed Ana\'s role: constructor → toString',
+    "Daniel changed Ana's role: constructor → toString",
   )
 })
 

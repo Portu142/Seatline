@@ -8,8 +8,9 @@ namespace Seatline.Api.Data;
 public readonly record struct DemoCatalogResult(int MoviesCreated, int ScreeningsCreated);
 
 /// <summary>
-/// Seeds fictional movies (only into an empty catalog) and keeps a rolling fortnight of screenings (a week back, a week ahead) topped up,
-/// so a freshly deployed demo always has upcoming screenings. Safe to run on every start: slots that would overlap
+/// Seeds fictional movies (into an empty catalog, or in a public demo whose seeding is pending, whichever of them are
+/// missing) and keeps a rolling fortnight of screenings (a week back, a week ahead) topped up, so a freshly deployed
+/// demo always has upcoming screenings. Safe to run on every start: slots that would overlap
 /// an existing Scheduled screening are skipped (and <see cref="DatabaseInitializer"/> never lets a failure here
 /// block startup).
 /// </summary>
@@ -26,7 +27,10 @@ public static class DemoCatalogSeeder
     public const decimal Price = 8.50m;
     public const decimal WednesdayPrice = 6.00m;
 
-    /// <summary>The demo coupon: 10 % off, 500 uses, no expiry. Created only when the database has no coupon.</summary>
+    /// <summary>
+    /// The demo coupon: 10 % off, 500 uses, no expiry. Created when the database has no coupon or, in a public demo whose
+    /// seeding is pending, when this one is missing.
+    /// </summary>
     public const string DemoCouponCode = "ESTRENO10";
 
     /// <summary>Local wall-clock start times, in <see cref="ScreeningOptions.TimeZone"/>.</summary>
@@ -103,16 +107,32 @@ public static class DemoCatalogSeeder
     public static string? PosterPath(string title) =>
         PosterSlugs.TryGetValue(title, out var slug) ? $"/posters/{slug}.svg" : null;
 
+    /// <summary>
+    /// Seeds the films and the coupon into an empty catalog and tops up the fortnight. With
+    /// <paramref name="restoreMissing"/> (a public demo whose seeding is pending) a film or coupon a visitor added
+    /// meanwhile does not count: each seeded one that is missing is added, and only seeded films are scheduled.
+    /// </summary>
     public static async Task<DemoCatalogResult> SeedAsync(
-        AppDbContext db, TimeProvider clock, ScreeningOptions options, CancellationToken ct)
+        AppDbContext db,
+        TimeProvider clock,
+        ScreeningOptions options,
+        CancellationToken ct,
+        bool restoreMissing = false)
     {
         var now = clock.GetUtcNow();
         var zone = TimeZoneInfo.FindSystemTimeZoneById(options.TimeZone);
 
-        var moviesCreated = 0;
-        if (!await db.Movies.AnyAsync(ct))
+        var seededTitles = Movies.Select(m => m.Title).ToList();
+        var missing = await db.Movies.AnyAsync(ct) ? [] : Movies;
+        if (restoreMissing)
         {
-            db.Movies.AddRange(Movies.Select(m => new Movie
+            var present = await db.Movies.Where(m => seededTitles.Contains(m.Title)).Select(m => m.Title).ToListAsync(ct);
+            missing = [.. Movies.Where(m => !present.Contains(m.Title))];
+        }
+
+        if (missing.Length > 0)
+        {
+            db.Movies.AddRange(missing.Select(m => new Movie
             {
                 Title = m.Title,
                 Synopsis = m.Synopsis,
@@ -124,12 +144,10 @@ public static class DemoCatalogSeeder
                 CreatedAt = now,
             }));
             await db.SaveChangesAsync(ct);
-            moviesCreated = Movies.Length;
         }
 
         // Movies seeded by an earlier version may lack a poster or the Spanish texts: fill only the seeded titles,
         // and only what is missing, so a custom poster or translation written at the box office is never overwritten.
-        var seededTitles = Movies.Select(m => m.Title).ToList();
         var incomplete = await db.Movies
             .Where(m => (m.PosterUrl == null || m.TitleEs == null || m.SynopsisEs == null)
                 && seededTitles.Contains(m.Title))
@@ -147,7 +165,7 @@ public static class DemoCatalogSeeder
             await db.SaveChangesAsync(ct);
         }
 
-        if (!await db.Coupons.AnyAsync(ct))
+        if (!await db.Coupons.AnyAsync(c => !restoreMissing || c.Code == DemoCouponCode, ct))
         {
             db.Coupons.Add(new Coupon
             {
@@ -162,15 +180,18 @@ public static class DemoCatalogSeeder
             await db.SaveChangesAsync(ct);
         }
 
-        var catalog = await db.Movies.OrderBy(m => m.Title).ToListAsync(ct);
+        var catalog = await db.Movies
+            .Where(m => !restoreMissing || seededTitles.Contains(m.Title))
+            .OrderBy(m => m.Title)
+            .ToListAsync(ct);
         if (catalog.Count == 0)
         {
-            return new DemoCatalogResult(moviesCreated, 0);
+            return new DemoCatalogResult(missing.Length, 0);
         }
 
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, zone).DateTime);
         var screeningsCreated = await TopUpAsync(db, catalog, now, today, zone, options, -DaysBack, DaysAhead, ct);
-        return new DemoCatalogResult(moviesCreated, screeningsCreated);
+        return new DemoCatalogResult(missing.Length, screeningsCreated);
     }
 
     /// <summary>

@@ -2,15 +2,17 @@ using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Demo;
 
 namespace Seatline.Api.Activity;
 
 /// <summary>The activity log read side: filtered, newest first, paged by keyset on (At, Id).</summary>
-public sealed class ActivityQueries(AppDbContext db, IOptions<ScreeningOptions> options)
+public sealed class ActivityQueries(AppDbContext db, IOptions<ScreeningOptions> options, DemoPrivacy privacy)
 {
     public const int PageSize = 50;
 
@@ -114,10 +116,23 @@ public sealed class ActivityQueries(AppDbContext db, IOptions<ScreeningOptions> 
             .ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)];
     }
 
-    private static ActivityEntryDto ToDto(ActivityEntry e)
+    private ActivityEntryDto ToDto(ActivityEntry e)
     {
-        using var data = JsonDocument.Parse(e.Data);
+        using var data = JsonDocument.Parse(Data(e));
         return new ActivityEntryDto(
             e.Id, e.At, e.ActorId, e.ActorName, e.Action, e.SubjectId, e.SubjectLabel, data.RootElement.Clone());
+    }
+
+    /// <summary>The stored data; a retried email is the one entry that holds an address.</summary>
+    private string Data(ActivityEntry e)
+    {
+        if (e.Action != ActivityActions.EmailRetried || JsonNode.Parse(e.Data) is not { } data
+            || data["to"]?.GetValue<string>() is not { } to)
+        {
+            return e.Data;
+        }
+
+        data["to"] = privacy.Show(to);
+        return data.ToJsonString();
     }
 }

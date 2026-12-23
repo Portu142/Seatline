@@ -2,7 +2,9 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
+import { DemoDataWarning } from '../../components/DemoDataWarning'
 import { t } from '../../i18n'
+import { useDemo } from '../../lib/demo'
 import {
   invalidateAccounts,
   STAFF_ROLES,
@@ -18,6 +20,8 @@ export function StaffForm({ onDone }: { onDone: () => void }) {
   const [serverError, setServerError] = useState<string | null>(null)
   const uid = useId()
   const id = (name: string) => `${uid}-${name}`
+  const { publicDemo } = useDemo()
+  const warningId = publicDemo ? id('demo-warning') : undefined
 
   const {
     register,
@@ -54,11 +58,13 @@ export function StaffForm({ onDone }: { onDone: () => void }) {
         {errors[name].message}
       </p>
     )
-  const describedBy = (name: keyof StaffInput, extra?: string) =>
-    [errors[name] ? id(`${name}-error`) : undefined, extra].filter(Boolean).join(' ') || undefined
+  const describedBy = (name: keyof StaffInput, ...extra: (string | undefined)[]) =>
+    [errors[name] ? id(`${name}-error`) : undefined, ...extra].filter(Boolean).join(' ') || undefined
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+      {warningId && <DemoDataWarning id={warningId} />}
+
       <div>
         <label htmlFor={id('displayName')} className="text-sm font-medium">
           {t.staffForm.name}
@@ -87,7 +93,7 @@ export function StaffForm({ onDone }: { onDone: () => void }) {
           autoComplete="off"
           className="field"
           aria-invalid={!!errors.email}
-          aria-describedby={describedBy('email')}
+          aria-describedby={describedBy('email', warningId)}
           {...register('email')}
         />
         {fieldError('email')}
@@ -124,7 +130,7 @@ export function StaffForm({ onDone }: { onDone: () => void }) {
           autoComplete="new-password"
           className="field"
           aria-invalid={!!errors.password}
-          aria-describedby={describedBy('password', id('password-hint'))}
+          aria-describedby={describedBy('password', id('password-hint'), warningId)}
           {...register('password')}
         />
         <p id={id('password-hint')} className="mt-1 text-sm text-ink-soft">

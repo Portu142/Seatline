@@ -1,4 +1,5 @@
 # Render Blueprint for the API (https://render.com/docs/blueprint-spec).
+# It deploys a public demo, which erases its database: point it at a new, empty one.
 # The database is NOT created here: point ConnectionStrings__Default at a managed Postgres
 # (Neon free tier recommended, see docs/deployment.md). Secrets are entered in the dashboard (sync: false).
 services:
@@ -28,19 +29,24 @@ services:
       # Fictional films, a rolling fortnight of screenings and seeded sales, so the demo looks like a cinema in use.
       - key: Seed__DemoCatalog
         value: "true"
+      # The public demo erases and seeds itself again every Demo__ResetHours, hides visitors' emails and refuses Stripe
+      # keys and email sending.
+      - key: Demo__Public
+        value: "true"
+      - key: Demo__ResetHours
+        value: "24"
+      # For resetting on demand (docs/deployment.md).
+      - key: Demo__ResetKey
+        generateValue: true
       - key: Screenings__DoorOpensMinutesBefore
         value: "45"
       - key: Screenings__TimeZone
         value: Europe/Madrid
       - key: Cors__AllowedOrigins__0
         sync: false
-      - key: Stripe__SecretKey
-        sync: false
-      - key: Stripe__WebhookSecret
-        sync: false
       - key: Web__BaseUrl
         sync: false
-      # Ticket emails. Sending is off until a provider and a verified domain exist; the in-app viewer still works.
+      # Ticket emails. A public demo never sends them (the API refuses to start otherwise); the in-app viewer works.
       - key: Email__Enabled
         value: "false"
       - key: Email__From

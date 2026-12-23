@@ -17,7 +17,8 @@ export function TariffsPage() {
   const types = useQuery({ queryKey: tariffQueryKeys.list, queryFn: tariffsApi.list })
 
   const toggle = useMutation({
-    mutationFn: (type: AdminTicketType) => (type.active ? tariffsApi.deactivate(type.id) : tariffsApi.activate(type.id)),
+    mutationFn: (type: AdminTicketType) =>
+      type.active ? tariffsApi.deactivate(type.id) : tariffsApi.activate(type.id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: tariffQueryKeys.list }),
     onError: (error) => setActionError(isClientError(error) ? clientErrorMessage(error) : humanError(error)),
   })
