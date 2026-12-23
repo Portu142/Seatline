@@ -1020,7 +1020,7 @@ export const en = {
       errors: {
         nameMissing: 'Enter a name',
         nameTooLong: 'Name must be 40 characters or fewer',
-        nameRefused: 'This name was not accepted. Try another one',
+        nameRefused: 'This name has invisible characters. Delete it and type it again',
         planRefused: 'The plan was not accepted. Check its size and its seats and try again.',
       },
     },

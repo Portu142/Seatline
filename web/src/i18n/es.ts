@@ -998,7 +998,7 @@ export const es: Messages = {
       errors: {
         nameMissing: 'Escribe un nombre',
         nameTooLong: 'El nombre debe tener 40 caracteres o menos',
-        nameRefused: 'Este nombre no se ha aceptado. Prueba con otro',
+        nameRefused: 'Este nombre tiene caracteres invisibles. Bórralo y escríbelo de nuevo',
         planRefused: 'El plano no se ha aceptado. Revisa su tamaño y sus butacas e inténtalo de nuevo.',
       },
     },

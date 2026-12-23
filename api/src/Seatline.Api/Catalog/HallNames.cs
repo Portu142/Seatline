@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Seatline.Api.Catalog;
@@ -14,7 +16,8 @@ public static partial class HallNames
     public static IComparer<string> NaturalOrder { get; } = Comparer<string>.Create(CompareNatural);
 
     /// <summary>
-    /// The name as stored: trimmed, with single spaces, and "Hall N" for a numbered one. It does not validate.
+    /// The name trimmed, with single spaces, and "Hall N" for a numbered one. It does not validate, and accents typed
+    /// apart are joined by <see cref="HallChanges.ComposeAsync"/>.
     /// </summary>
     public static string Normalize(string name)
     {
@@ -34,9 +37,63 @@ public static partial class HallNames
     {
         "" => "Name is required.",
         { Length: > MaxLength } => $"Name can have at most {MaxLength} characters.",
+        _ when !IsWellFormed(name) => "Name contains invalid characters.",
         _ when name.Any(char.IsControl) => "Name cannot contain control characters.",
+        _ when HasInvisible(name) => "Name cannot contain invisible characters.",
         _ => null,
     };
+
+    /// <summary>No half of a surrogate pair on its own.</summary>
+    public static bool IsWellFormed(string name)
+    {
+        for (var i = 0; i < name.Length; i++)
+        {
+            if (char.IsSurrogate(name[i]) && !char.IsSurrogatePair(name, i++))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Format characters (zero width, direction marks) would let two halls look the same. Only a zero-width joiner
+    /// between two visible characters stays: it holds joined emoji and some scripts together.
+    /// </summary>
+    private static bool HasInvisible(string name)
+    {
+        Rune[] runes = [.. name.EnumerateRunes()];
+        for (var i = 0; i < runes.Length; i++)
+        {
+            if (Rune.GetUnicodeCategory(runes[i]) != UnicodeCategory.Format)
+            {
+                continue;
+            }
+
+            // What the joiner follows may carry marks, such as an emoji's variation selector.
+            var before = i - 1;
+            while (before >= 0 && IsMark(runes[before]))
+            {
+                before--;
+            }
+
+            if (runes[i].Value != 0x200D
+                || before < 0 || !IsVisible(runes[before])
+                || i + 1 == runes.Length || !IsVisible(runes[i + 1]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsMark(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark;
+
+    private static bool IsVisible(Rune rune) =>
+        !IsMark(rune) && !Rune.IsWhiteSpace(rune) && Rune.GetUnicodeCategory(rune) != UnicodeCategory.Format;
 
     /// <summary>A stored name as a reader of that language sees it.</summary>
     public static string Show(string name, bool spanish) =>

@@ -181,6 +181,8 @@ public sealed class AdminHallsTests(SeatlineApiFactory factory) : IAsyncLifetime
     [InlineData("   ", "Name")]
     [InlineData("12345678901234567890123456789012345678901", "Name")]
     [InlineData("Hall\u0000", "Name")]
+    [InlineData("\u200B", "Name")]
+    [InlineData("Hall \u202E406", "Name")]
     [InlineData(null, "Name")]
     [InlineData("Hall 406", "Plan", "SX")]
     [InlineData("Hall 406", "Plan", "SS", "S")]
@@ -209,6 +211,35 @@ public sealed class AdminHallsTests(SeatlineApiFactory factory) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_invisible_character_does_not_make_a_twin()
+    {
+        await _halls.AddAsync("Hall 408");
+
+        var response = await CreateAsync("Hall 408\u200B");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = (await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(Ct))!;
+        Assert.Equal("Name", Assert.Single(problem.Errors).Key);
+    }
+
+    [Fact]
+    public async Task Half_a_character_is_a_400_and_not_a_500()
+    {
+        using var body = new StringContent(
+            """{"name":"Hall \ud800","plan":["SS"]}""", System.Text.Encoding.UTF8, "application/json");
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await _admin.PostAsync(Route, body, Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_joined_emoji_is_part_of_a_name()
+    {
+        const string name = "Sala \U0001F468\u200D\U0001F469\u200D\U0001F467";
+
+        Assert.Equal(name, (await HallAsync(CreateAsync(name), HttpStatusCode.Created)).Name);
+    }
+
+    [Fact]
     public async Task A_bad_name_and_a_bad_plan_are_reported_together()
     {
         var response = await CreateAsync(new string('x', 41), ["SX"]);
@@ -231,6 +262,7 @@ public sealed class AdminHallsTests(SeatlineApiFactory factory) : IAsyncLifetime
     [InlineData("Hall 408", "Hall 0408")]
     [InlineData("Café Ámbar", "CAFÉ ÁMBAR")]
     [InlineData("SALA ÑANDÚ", "Sala  ñandú")]
+    [InlineData("Caf\u00E9", "Cafe\u0301")]
     public async Task A_name_another_hall_has_is_taken(string existing, string typed)
     {
         await _halls.AddAsync(existing);
@@ -238,6 +270,14 @@ public sealed class AdminHallsTests(SeatlineApiFactory factory) : IAsyncLifetime
 
         await RefusedAsync("name_taken", () => CreateAsync(typed));
         await RefusedAsync("name_taken", () => SaveAsync(other, typed));
+    }
+
+    [Fact]
+    public async Task An_accent_typed_apart_is_stored_and_counted_as_one_letter()
+    {
+        var typed = string.Concat(Enumerable.Repeat("e\u0301", 40));
+
+        Assert.Equal(new string('\u00E9', 40), (await HallAsync(CreateAsync(typed), HttpStatusCode.Created)).Name);
     }
 
     [Fact]

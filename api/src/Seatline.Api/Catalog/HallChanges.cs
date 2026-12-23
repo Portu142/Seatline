@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Activity;
 using Seatline.Api.Data;
@@ -46,6 +47,23 @@ public sealed class HallChanges(AppDbContext db, TimeProvider clock)
 
     public async Task<HallDto?> FindAsync(Guid id, CancellationToken ct) =>
         (await ReadAsync(db.Auditoriums.Where(a => a.Id == id), ct)).SingleOrDefault();
+
+    /// <summary>
+    /// The name with each accent joined to its letter (NFC), so "Café" is one name however it was typed. PostgreSQL does
+    /// it: the API runs with <c>InvariantGlobalization</c>, where <see cref="string.Normalize()"/> changes nothing.
+    /// </summary>
+    public async Task<string> ComposeAsync(string name, CancellationToken ct)
+    {
+        // What PostgreSQL cannot read stays as it is, to be refused; so does what is too long even once joined, as no
+        // letter comes apart into more than four.
+        if (Ascii.IsValid(name) || name.Contains('\0') || !HallNames.IsWellFormed(name)
+            || name.Length > 4 * HallNames.MaxLength)
+        {
+            return name;
+        }
+
+        return await db.Database.SqlQuery<string>($"""SELECT normalize({name}, NFC) AS "Value" """).SingleAsync(ct);
+    }
 
     public Task<HallResult> CreateAsync(ClaimsPrincipal user, string name, HallPlan plan, CancellationToken ct) =>
         RunAsync(

@@ -233,8 +233,8 @@ function NotReady({ failed, children }: NotReadyProps) {
 }
 
 const NAME_MAX = 40
-/** As the server counts them: without the spaces around, and each run of spaces inside as one. */
-const nameLength = (name: string) => name.trim().replace(/\s+/g, ' ').length
+/** As the server counts them: accents joined to their letter, no spaces around, and each run of spaces inside as one. */
+const nameLength = (name: string) => name.normalize('NFC').trim().replace(/\s+/g, ' ').length
 const nameSchema = z.object({
   name: z
     .string()

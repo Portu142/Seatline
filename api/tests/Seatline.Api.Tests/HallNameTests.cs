@@ -18,6 +18,40 @@ public sealed class HallNameTests
         Assert.Equal(stored, HallNames.Normalize(typed));
 
     [Theory]
+    [InlineData("Sala Ámbar")]
+    [InlineData("\U0001F468\u200D\U0001F469\u200D\U0001F467")] // a family, joined
+    [InlineData("\u2764\uFE0F\u200D\U0001F525")] // a heart on fire: the joiner follows a variation selector
+    [InlineData("\u0915\u094D\u200D\u0937")] // Devanagari, where the joiner follows a combining sign
+    public void Check_accepts_what_can_be_seen(string name) => Assert.Null(HallNames.Check(HallNames.Normalize(name)));
+
+    [Theory]
+    [InlineData("\u200B")]
+    [InlineData("Hall 2\u200B")]
+    [InlineData("\uFEFFHall 2")]
+    [InlineData("Ha\u00ADll 2")]
+    [InlineData("\u202E2 llaH")]
+    [InlineData("\u2066Hall 2\u2069")]
+    [InlineData("Hall \U000E0032")] // a tag character, outside the basic plane
+    [InlineData("\u200D")]
+    [InlineData("\u200DHall 2")]
+    [InlineData("Hall 2\u200D")]
+    [InlineData("Hall\u200D 2")]
+    [InlineData("Hall \u200D2")]
+    [InlineData("a\u200D\u200Db")]
+    public void Check_refuses_what_cannot_be_seen(string name) =>
+        Assert.Equal("Name cannot contain invisible characters.", HallNames.Check(HallNames.Normalize(name)));
+
+    [Fact]
+    public void Half_a_character_is_refused_and_does_not_throw()
+    {
+        // Not in an attribute, which cannot carry it.
+        foreach (var name in new[] { "Hall \uD800", "\uDC00 Hall", "\uDC00\uD800" })
+        {
+            Assert.Equal("Name contains invalid characters.", HallNames.Check(HallNames.Normalize(name)));
+        }
+    }
+
+    [Theory]
     [InlineData("Hall 4", "Hall 4", "Sala 4")]
     [InlineData("Hall Dorada", "Hall Dorada", "Hall Dorada")]
     [InlineData("Hall 4 bis", "Hall 4 bis", "Hall 4 bis")]

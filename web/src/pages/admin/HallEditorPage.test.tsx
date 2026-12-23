@@ -284,16 +284,16 @@ describe('a save that fails', () => {
 
   test('a name or a plan the server does not accept gets our text, not its English', async () => {
     await open('/admin/halls/h4')
-    const errors = { Name: ['Name cannot contain control characters.'], Plan: ['The plan can only contain S.'] }
+    const errors = { Name: ['Name cannot contain invisible characters.'], Plan: ['The plan can only contain S.'] }
     vi.spyOn(hallsApi, 'update').mockRejectedValue(new ApiError(400, 'English', { errors }))
     await press('Save changes')
     const name = field(kit.container, 'Name')
     expect(document.getElementById(name.getAttribute('aria-describedby')!)?.textContent).toBe(
-      'This name was not accepted. Try another one',
+      'This name has invisible characters. Delete it and type it again',
     )
     expect(document.activeElement).toBe(name)
     expect(alertText()).toBe('The plan was not accepted. Check its size and its seats and try again.')
-    expect(text()).not.toContain('control characters')
+    expect(text()).not.toContain('cannot contain')
   })
 
   test('gives the focus back to the button', async () => {
@@ -364,6 +364,14 @@ test('the spaces inside a name count once, as in the server', async () => {
   setValue(field(kit.container, 'Name'), name)
   await press('Add hall')
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ name }))
+})
+
+test('an accent typed apart counts as one letter with it, as in the server', async () => {
+  const create = vi.spyOn(hallsApi, 'create').mockResolvedValue(fresh)
+  await open('/admin/halls/new')
+  setValue(field(kit.container, 'Name'), 'e\u0301'.repeat(40))
+  await press('Add hall')
+  expect(create).toHaveBeenCalledTimes(1)
 })
 
 describe('a draft kept in the tab', () => {

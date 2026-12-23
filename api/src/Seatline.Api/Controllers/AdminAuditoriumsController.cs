@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Seatline.Api.Auth;
@@ -37,7 +36,8 @@ public sealed class AdminAuditoriumsController(HallChanges halls) : ControllerBa
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<HallDto>> Create(SaveHallRequest request, CancellationToken ct)
     {
-        if (!TryRead(request, out var name, out var plan))
+        var (name, plan) = await ReadAsync(request, ct);
+        if (plan is null)
         {
             return ValidationProblem(ModelState);
         }
@@ -58,10 +58,13 @@ public sealed class AdminAuditoriumsController(HallChanges halls) : ControllerBa
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<HallDto>> Update(Guid id, SaveHallRequest request, CancellationToken ct) =>
-        TryRead(request, out var name, out var plan)
-            ? Answer(await halls.UpdateAsync(User, id, name, plan, ct))
-            : ValidationProblem(ModelState);
+    public async Task<ActionResult<HallDto>> Update(Guid id, SaveHallRequest request, CancellationToken ct)
+    {
+        var (name, plan) = await ReadAsync(request, ct);
+        return plan is null
+            ? ValidationProblem(ModelState)
+            : Answer(await halls.UpdateAsync(User, id, name, plan, ct));
+    }
 
     /// <summary>Closes the hall to new screenings; those already scheduled go on. 409 <c>last_active</c>.</summary>
     [HttpPost("{id:guid}/deactivate")]
@@ -85,21 +88,21 @@ public sealed class AdminAuditoriumsController(HallChanges halls) : ControllerBa
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct) =>
         (await halls.DeleteAsync(User, id, ct)).Refusal is { } refusal ? Refused(refusal) : NoContent();
 
-    /// <summary>The name as stored and the plan trimmed; otherwise every broken rule is in the model state.</summary>
-    private bool TryRead(SaveHallRequest request, out string name, [NotNullWhen(true)] out HallPlan? plan)
+    /// <summary>The name as stored and the plan trimmed; without a plan, every broken rule is in the model state.</summary>
+    private async Task<(string Name, HallPlan? Plan)> ReadAsync(SaveHallRequest request, CancellationToken ct)
     {
-        name = HallNames.Normalize(request.Name);
+        var name = await halls.ComposeAsync(HallNames.Normalize(request.Name), ct);
         if (HallNames.Check(name) is { } nameError)
         {
             ModelState.AddModelError(nameof(SaveHallRequest.Name), nameError);
         }
 
-        if (!HallPlan.TryParse(request.Plan, out plan, out var planError))
+        if (!HallPlan.TryParse(request.Plan, out var plan, out var planError))
         {
             ModelState.AddModelError(nameof(SaveHallRequest.Plan), planError);
         }
 
-        return plan is not null && ModelState.IsValid;
+        return (name, ModelState.IsValid ? plan : null);
     }
 
     private ActionResult<HallDto> Answer(HallResult result) =>
