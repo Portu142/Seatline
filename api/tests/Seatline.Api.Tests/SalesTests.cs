@@ -242,9 +242,10 @@ public sealed class SalesTests(SeatlineApiFactory factory)
     [Fact]
     public async Task Empty_day_returns_zero_totals_and_no_rows()
     {
-        var day = await SalesAsync("2046-10-10");
+        // No other test may use this day: the order of the tests changes from one machine to another.
+        var day = await SalesAsync("2046-01-10");
 
-        Assert.Equal(new DateOnly(2046, 10, 10), day.Date);
+        Assert.Equal(new DateOnly(2046, 1, 10), day.Date);
         Assert.Equal(0, day.TicketsSold);
         Assert.Equal(0m, day.Revenue);
         Assert.Equal(0, day.Capacity);
