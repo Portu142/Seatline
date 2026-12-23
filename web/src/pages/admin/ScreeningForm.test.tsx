@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
@@ -344,20 +345,100 @@ describe('ScreeningForm and the halls', () => {
     expect(alert()).toContain('Hall 2')
   })
 
-  test('a hall refused by the server is named, and the list of halls is read again', async () => {
+  const third = { ...hall, id: 'a3', name: 'Hall 3' }
+  const refused = 'Hall 2 no longer takes new screenings. Check the hall and try again.'
+  const alerts = () => [...kit.container.querySelectorAll('[role="alert"]')].map((node) => node.textContent)
+  /** The list of halls is read again, as when the window gets the focus back. */
+  const refetch = (halls: Auditorium[]) =>
+    act(async () => {
+      kit.client.setQueryData(queryKeys.auditoriums, halls)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+  test('a chosen hall that is no longer offered leaves no choice, and nothing is sent until one is made', async () => {
+    const create = vi.spyOn(catalogApi, 'createScreening').mockResolvedValue(screening())
+    add([hall, second, third])
+    setValue(hallSelect(), 'a2')
+    fill()
+    await refetch([hall, { ...second, active: false }, third])
+    expect(hallSelect().value).toBe('')
+    expect(hallSelect().getAttribute('aria-invalid')).toBe('true')
+    expect(alerts()).toEqual([refused])
+    await submit()
+    expect(create).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(hallSelect())
+    setValue(hallSelect(), 'a3')
+    expect(alerts()).toEqual([])
+    await submit()
+    expect(create.mock.calls[0][0].auditoriumId).toBe('a3')
+  })
+
+  test('with a single hall left it still has to be chosen', async () => {
+    const create = vi.spyOn(catalogApi, 'createScreening').mockResolvedValue(screening())
+    add([hall, second])
+    setValue(hallSelect(), 'a2')
+    fill()
+    await refetch([hall])
+    expect(hallSelect().value).toBe('')
+    await submit()
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  test('while nobody has chosen, the first active hall is the one', async () => {
+    add([hall, second, third])
+    await refetch([second, third])
+    expect(hallSelect().value).toBe('a2')
+    expect(alerts()).toEqual([])
+  })
+
+  test('a list of halls that cannot be read again keeps the form and the message', async () => {
     vi.spyOn(catalogApi, 'createScreening').mockRejectedValue(
       new ApiError(400, 'x', { title: 'x', errors: { AuditoriumId: ['Auditorium is not active.'] } }),
     )
+    vi.spyOn(catalogApi, 'auditoriums').mockRejectedValue(new TypeError('offline'))
+    add([hall, second])
+    setValue(hallSelect(), 'a2')
+    fill()
+    await submit()
+    expect(alerts()).toEqual([refused])
+    expect(hallSelect().value).toBe('')
+    expect(timeInput().value).toBe('18:00')
+  })
+
+  test('without any list of halls the error can be retried', async () => {
+    kit.client.removeQueries({ queryKey: queryKeys.auditoriums })
+    const read = vi.spyOn(catalogApi, 'auditoriums').mockRejectedValue(new TypeError('offline'))
+    kit.render(<ScreeningForm defaultDate="2099-06-15" onDone={onDone} />)
+    await vi.waitFor(() => expect(alerts()).toHaveLength(1))
+    read.mockResolvedValue([hall])
+    await click(button(kit.container, t.errors.retry))
+    await vi.waitFor(() => expect(hallText()).toBe('Hall 1'))
+  })
+
+  test('editing does not need the list of halls', () => {
+    kit.client.removeQueries({ queryKey: queryKeys.auditoriums })
+    const read = vi.spyOn(catalogApi, 'auditoriums').mockRejectedValue(new TypeError('offline'))
+    open(screening())
+    expect(hallText()).toBe('Hall 1')
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  test('a hall refused by the server is named, and another one has to be chosen', async () => {
+    const create = vi
+      .spyOn(catalogApi, 'createScreening')
+      .mockRejectedValue(
+        new ApiError(400, 'x', { title: 'x', errors: { AuditoriumId: ['Auditorium is not active.'] } }),
+      )
     vi.spyOn(catalogApi, 'auditoriums').mockResolvedValue([hall, { ...second, active: false }])
     add([hall, second])
     setValue(hallSelect(), 'a2')
     fill()
     await submit()
-    expect(kit.container.querySelector('[role="alert"]')?.textContent).toBe(
-      'Hall 2 no longer takes new screenings. Check the hall and try again.',
-    )
-    expect(hallText()).toBe('Hall 1')
+    expect(alerts()).toEqual([refused])
+    expect(hallSelect().value).toBe('')
     expect(timeInput().value).toBe('18:00')
+    await submit()
+    expect(create).toHaveBeenCalledOnce()
   })
 
   test('a 400 about another field keeps the general message', async () => {

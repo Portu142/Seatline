@@ -48,6 +48,24 @@ test('a map wider than its box starts centred and says to swipe', () => {
   expect(kit.container.textContent).toContain(t.screening.scrollHint)
 })
 
+test('a map wider than its box can be scrolled with the keyboard, and one that fits is not a tab stop', () => {
+  const box = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300)
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(784)
+  kit.render(<OccupancyMap map={map} />)
+  const scroller = kit.container.querySelector<HTMLElement>('.overflow-x-auto')!
+  expect(scroller.tabIndex).toBe(0)
+  expect(scroller.getAttribute('role')).toBe('region')
+  expect(scroller.getAttribute('aria-label')).toBe('Hall map, scrolls sideways')
+
+  kit.unmount()
+  kit = mountAdmin()
+  box.mockReturnValue(784)
+  kit.render(<OccupancyMap map={map} />)
+  const fits = kit.container.querySelector<HTMLElement>('.overflow-x-auto')!
+  expect(fits.hasAttribute('tabindex')).toBe(false)
+  expect(fits.hasAttribute('role')).toBe(false)
+})
+
 test('in a dialog that opens after it is drawn, it centres once it has a size and then stays where it is put', () => {
   let resized = () => {}
   vi.stubGlobal(

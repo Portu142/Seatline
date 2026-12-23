@@ -82,6 +82,8 @@ describe('SeatMap', () => {
     widths(375, 784)
     render()
     expect(container.textContent).toContain(t.screening.scrollHint)
+    // The seats are the tab stop here, and moving between them scrolls.
+    expect(container.querySelector('.overflow-x-auto')?.hasAttribute('tabindex')).toBe(false)
     act(() => root.unmount())
     root = createRoot(container)
     vi.restoreAllMocks()

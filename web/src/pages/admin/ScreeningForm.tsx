@@ -77,14 +77,22 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
   const today = cinemaDays(1)[0]
 
   const movies = useQuery({ queryKey: queryKeys.movies, queryFn: catalogApi.movies })
-  const auditoriums = useQuery({ queryKey: queryKeys.auditoriums, queryFn: catalogApi.auditoriums })
+  const auditoriums = useQuery({
+    queryKey: queryKeys.auditoriums,
+    queryFn: catalogApi.auditoriums,
+    enabled: !screening,
+  })
   /** Where a new screening can go. */
   const halls = auditoriums.data?.filter((a) => a.active) ?? []
-  const [chosenHallId, setChosenHallId] = useState<string | null>(null)
+  /** The hall somebody chose, or the one the server refused, which has to be chosen again. */
+  const [choice, setChoice] = useState<{ id: string; name: string; refused?: boolean } | null>(null)
+  // The first hall is only the default: once there is a choice, a hall that is gone is never swapped for another.
   // A screening never changes hall, so editing takes its own, also when that hall is no longer active.
   const hall = screening
     ? { id: screening.auditoriumId, name: screening.hallName }
-    : (halls.find((a) => a.id === chosenHallId) ?? halls[0])
+    : choice
+      ? halls.find((a) => a.id === choice.id && !choice.refused)
+      : halls[0]
 
   /** Seats sold or held, or buyers: the film stays. */
   const hasSales = !!screening && screening.soldSeats + screening.heldSeats + screening.paidOrders > 0
@@ -143,29 +151,34 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
         onDone(timeChanged && told > 0 ? t.screenings.savedTold(told) : t.screenings.saved)
       }
     },
-    onError: async (error, { shownHall }) => {
+    onError: async (error, { input, shownHall }) => {
+      if (!screening && isHallRefused(error)) {
+        const name = halls.find((a) => a.id === input.auditoriumId)?.name ?? shownHall
+        setChoice({ id: input.auditoriumId, name, refused: true })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.auditoriums })
+        return
+      }
       if (error instanceof ApiError && error.status === 409) {
         // The row behind the form is stale (it started, was cancelled, sold): show what the server sees now.
         await queryClient.invalidateQueries({ queryKey: ['admin-screenings'] })
       }
-      const hallRefused = isHallRefused(error)
-      if (hallRefused) await queryClient.invalidateQueries({ queryKey: queryKeys.auditoriums })
       setServerError(
         screening
           ? editFailure(error, shownHall)
-          : hallRefused
-            ? t.screeningForm.hallRefused(shownHall)
-            : isClientError(error)
-              ? error.status === 409
-                ? t.screeningForm.overlap(shownHall)
-                : clientErrorMessage(error)
-              : humanError(error),
+          : isClientError(error)
+            ? error.status === 409
+              ? t.screeningForm.overlap(shownHall)
+              : clientErrorMessage(error)
+            : humanError(error),
       )
     },
   })
 
   const onSubmit = (values: ScreeningFormValues) => {
-    if (!hall) return
+    if (!hall) {
+      document.getElementById(id('hall'))?.focus()
+      return
+    }
     if (screening && hasBuyers && timeChanged) {
       const question = t.screenings.confirmMove(
         screening.soldSeats,
@@ -195,17 +208,25 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
     )
   const describedBy = (name: keyof ScreeningFormValues) => (errors[name] ? id(`${name}-error`) : undefined)
 
-  if (movies.isPending || auditoriums.isPending) {
+  if (movies.isPending || (!screening && auditoriums.isPending)) {
     return (
       <p role="status" className="text-ink-soft">
         {t.admin.loading}
       </p>
     )
   }
-  if (movies.isError || auditoriums.isError) {
-    return <LoadError className="text-alert" error={movies.error ?? auditoriums.error} />
+  // Only without data: a list that cannot be read again must not take away what has been typed.
+  const failed = [movies, ...(screening ? [] : [auditoriums])].filter((query) => !query.data)
+  if (!movies.data || failed.length > 0) {
+    return (
+      <LoadError
+        className="text-alert"
+        error={failed[0].error}
+        onRetry={() => failed.forEach((query) => void query.refetch())}
+      />
+    )
   }
-  if (!hall) {
+  if (!screening && halls.length === 0) {
     return (
       <p role="alert" className="text-alert">
         {t.screeningForm.noAuditorium}
@@ -216,7 +237,7 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
     return <p className="text-ink-soft">{t.screeningForm.noMovies}</p>
   }
 
-  const shownHall = hallName(hall.name)
+  const shownHall = hall && hallName(hall.name)
   const timeDescribedBy = [describedBy('time'), tooClose ? id('time-too-close') : undefined].filter(Boolean).join(' ')
 
   return (
@@ -248,7 +269,7 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
         {fieldError('movieId')}
       </div>
 
-      {screening || halls.length === 1 ? (
+      {screening || (halls.length === 1 && !choice) ? (
         <dl>
           <dt className="text-sm font-medium">{t.halls.label}</dt>
           <dd className="mt-1 break-words">{shownHall}</dd>
@@ -261,15 +282,28 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
           <select
             id={id('hall')}
             className={inputClass}
-            value={hall.id}
-            onChange={(event) => setChosenHallId(event.target.value)}
+            value={hall?.id ?? ''}
+            onChange={(event) => setChoice(halls.find((a) => a.id === event.target.value) ?? null)}
+            disabled={save.isPending}
+            aria-invalid={!hall}
+            aria-describedby={hall ? undefined : id('hall-error')}
           >
+            {!hall && (
+              <option value="" disabled>
+                {t.screeningForm.chooseHall}
+              </option>
+            )}
             {halls.map((a) => (
               <option key={a.id} value={a.id}>
                 {hallName(a.name)}
               </option>
             ))}
           </select>
+          {!hall && choice && (
+            <p id={id('hall-error')} role="alert" className="mt-1 text-sm text-alert">
+              {t.screeningForm.hallRefused(hallName(choice.name))}
+            </p>
+          )}
         </div>
       )}
 
@@ -334,11 +368,13 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
         {fieldError('price')}
       </div>
 
-      <p className="text-sm text-ink-soft">
-        {endLabel
-          ? t.screeningForm.endsAt(shownHall, endLabel, CLEANING_GAP_MINUTES)
-          : t.screeningForm.endPending(shownHall)}
-      </p>
+      {shownHall && (
+        <p className="text-sm text-ink-soft">
+          {endLabel
+            ? t.screeningForm.endsAt(shownHall, endLabel, CLEANING_GAP_MINUTES)
+            : t.screeningForm.endPending(shownHall)}
+        </p>
+      )}
 
       {serverError && (
         <p role="alert" className="alert">

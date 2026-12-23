@@ -6,7 +6,7 @@ import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
 import { catalogApi, type AdminScreening } from '../../lib/catalog'
 import { counterApi } from '../../lib/counter'
-import { nextDays } from '../../lib/dates'
+import { formatTime, nextDays } from '../../lib/dates'
 import { demoApi } from '../../lib/demo'
 import type { Quote, TicketTypeOption } from '../../lib/pricing'
 import { pricingApi } from '../../lib/pricing'
@@ -168,7 +168,7 @@ describe('SellPage', () => {
     mount()
     await settle()
     const pick = buttons().find((b) => b.textContent?.includes('Dune'))!
-    expect(pick.textContent).toContain('Hall 2')
+    expect(pick.textContent).toContain(`${formatTime(hourFromNow)} Hall 2`)
     await click(pick)
     await settle()
     expect(kit.container.querySelector('header')?.textContent).toContain('Hall 2')

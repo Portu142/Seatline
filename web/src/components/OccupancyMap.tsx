@@ -27,6 +27,7 @@ export function OccupancyMap({ map }: { map: OccupancyMapData }) {
     <div>
       <HallDrawing
         layout={layout}
+        scrollLabel={t.occupancy.scrollLabel}
         role="img"
         aria-label={`${t.occupancy.mapLabel}: ${t.occupancy.mapSummary(counts.inside, counts.sold, counts.free)}`}
       >

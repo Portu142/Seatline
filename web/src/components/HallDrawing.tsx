@@ -10,12 +10,14 @@ const SMALLEST_SCALE = 1.2
 
 interface HallDrawingProps extends SVGProps<SVGSVGElement> {
   layout: PlanLayout
+  /** Names the scrolling box and makes it a tab stop while it scrolls: for a map with nothing to focus inside. */
+  scrollLabel?: string
   /** The rows of seats. */
   children: ReactNode
 }
 
 /** The screen and the frame of a hall's map. A hall wider than its box scrolls sideways and starts at its middle. */
-export function HallDrawing({ layout, children, ...svg }: HallDrawingProps) {
+export function HallDrawing({ layout, scrollLabel, children, ...svg }: HallDrawingProps) {
   const { width, height, minWidth } = layout
   const scroller = useRef<HTMLDivElement>(null)
   const [wider, setWider] = useState(false)
@@ -43,7 +45,11 @@ export function HallDrawing({ layout, children, ...svg }: HallDrawingProps) {
   return (
     <>
       {wider && <p className="mb-2 text-xs text-ink-soft">{t.screening.scrollHint}</p>}
-      <div ref={scroller} className="-mx-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
+      <div
+        ref={scroller}
+        {...(wider && scrollLabel ? { tabIndex: 0, role: 'region', 'aria-label': scrollLabel } : {})}
+        className="-mx-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0"
+      >
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="mx-auto w-full min-w-(--phone-width) sm:min-w-(--smallest-width)"

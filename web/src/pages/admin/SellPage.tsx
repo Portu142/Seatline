@@ -91,12 +91,15 @@ function ScreeningPicker({ onPick }: { onPick: (screening: AdminScreening) => vo
               <button
                 type="button"
                 onClick={() => onPick(s)}
-                className="flex w-full items-baseline gap-x-4 py-3.5 text-left transition-colors hover:bg-paper-2"
+                className="flex w-full flex-wrap items-baseline gap-x-4 py-3.5 sm:flex-nowrap text-left transition-colors hover:bg-paper-2"
               >
-                <span className="font-display text-2xl tabular-nums">{formatTime(s.startsAt)}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="font-medium">{s.movieTitle}</span>{' '}
-                  <span className="block text-sm break-words text-ink-soft">{hallName(s.hallName)}</span>
+                {/* On a phone the film takes a line of its own, under the rest. */}
+                <span className="min-w-0 flex-1 break-words sm:max-w-48 sm:flex-none">
+                  <span className="font-display text-2xl tabular-nums">{formatTime(s.startsAt)}</span>{' '}
+                  <span className="ml-1 text-sm text-ink-soft">{hallName(s.hallName)}</span>
+                </span>
+                <span className="order-last w-full font-medium sm:order-none sm:w-auto sm:min-w-0 sm:flex-1">
+                  {s.movieTitle}
                 </span>
                 <span className="text-sm text-ink-soft">{formatDay(localDate(s.startsAt))}</span>
                 <span className="text-sm text-ink-soft tabular-nums">{euro.format(s.price)}</span>
