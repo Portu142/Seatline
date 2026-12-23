@@ -6,6 +6,12 @@ import { accounts, apiLogin, apiUrl, demoPassword } from './support'
 // seat map, the period switch, and what the CSV and seat endpoints answer for it). The charts, the seat map and the
 // CSV button are covered by the web unit tests and the API tests, which can seed history.
 test('admin lands on the overview, switches period and gets the sales CSV', async ({ page, request }) => {
+  // The seat map asks for its seats as soon as it is on the page, before it shows its title.
+  const seatRequests: string[] = []
+  page.on('request', (sent) => {
+    if (new URL(sent.url()).pathname === '/api/admin/overview/seats') seatRequests.push(sent.url())
+  })
+
   await page.goto('/login')
   await page.getByLabel('Email').fill(accounts.admin)
   await page.getByLabel('Password').fill(demoPassword)
@@ -22,8 +28,6 @@ test('admin lands on the overview, switches period and gets the sales CSV', asyn
   await expect(page.getByText('No screenings in this period.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Create them in Screenings.' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0)
-  const seatMap = page.getByRole('heading', { name: 'Which seats sell best?' })
-  await expect(seatMap).toHaveCount(0)
 
   const overview = page.waitForResponse((response) => response.url().includes('/api/admin/overview?'))
   await eightWeeks.click()
@@ -32,7 +36,6 @@ test('admin lands on the overview, switches period and gets the sales CSV', asyn
   await expect(thirty).toHaveAttribute('aria-pressed', 'false')
   expect(from, 'the period start').toMatch(/^\d{4}-\d{2}-\d{2}$/)
   await expect(page.getByText('No screenings in this period.')).toBeVisible()
-  await expect(seatMap).toHaveCount(0)
 
   // The CSV of that very period: named by the range, a header row and nothing else.
   const headers = { Authorization: `Bearer ${await apiLogin(request, accounts.admin)}` }
@@ -49,4 +52,10 @@ test('admin lands on the overview, switches period and gets the sales CSV', asyn
   const seats = await request.get(`${apiUrl}/api/admin/overview/seats?from=${from}&to=${to}`, { headers })
   expect(seats.status()).toBe(200)
   expect(await seats.json()).toEqual({ from, to, halls: [], hall: null })
+
+  // And the page never asked for it, in either period: no map, not even one that is loading.
+  await page.waitForLoadState('networkidle')
+  expect(seatRequests, 'requests for the seat map').toEqual([])
+  await expect(page.getByText('Loading the seats…')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Which seats sell best?' })).toHaveCount(0)
 })
