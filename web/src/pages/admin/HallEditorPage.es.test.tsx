@@ -128,3 +128,10 @@ test('what was recovered says so in Spanish', async () => {
   await settle()
   expect(text()).not.toContain('Hemos recuperado')
 })
+
+test('a hall that changed since the draft says so in Spanish', async () => {
+  const draft = { plan: ['A_'], base: { name: 'Hall 4', plan: ['S'] } }
+  sessionStorage.setItem('seatline.hallDraft.ana:/admin/halls/h4', JSON.stringify(draft))
+  await open('/admin/halls/h4')
+  expect(text()).toContain('La sala ha cambiado desde entonces; si lo descartas, la verás como está ahora.')
+})

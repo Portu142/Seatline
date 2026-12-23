@@ -4,20 +4,32 @@ import { isPlan } from './planEditor'
 export interface HallDraft {
   name?: string
   plan?: string[]
+  /** The hall as it was when the changes started, to tell whether it has changed since. A new hall has none. */
+  base?: { name: string; plan: string[] }
+  /** It has just been taken here by Duplicate: nothing was lost, so nothing has to be said. */
+  carried?: boolean
 }
 
 /** Drafts belong to one person and one address (path and search) of the editor. */
 export const draftKey = (userId: string, address: string) => `seatline.hallDraft.${userId}:${address}`
+
+function isBase(value: unknown): value is { name: string; plan: string[] } {
+  if (typeof value !== 'object' || value === null) return false
+  const { name, plan } = value as Record<string, unknown>
+  return typeof name === 'string' && isPlan(plan)
+}
 
 /** The draft kept in this tab, or null. What is stored can be anything, so only the parts that are valid count. */
 export function readDraft(key: string): HallDraft | null {
   try {
     const stored: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null')
     if (typeof stored !== 'object' || stored === null) return null
-    const { name, plan } = stored as { name?: unknown; plan?: unknown }
+    const { name, plan, base, carried } = stored as Record<string, unknown>
     const draft: HallDraft = {
       ...(typeof name === 'string' ? { name } : {}),
       ...(isPlan(plan) ? { plan } : {}),
+      ...(isBase(base) ? { base: { name: base.name, plan: base.plan } } : {}),
+      ...(carried === true ? { carried } : {}),
     }
     return draft.name === undefined && draft.plan === undefined ? null : draft
   } catch {

@@ -991,6 +991,7 @@ export const es: Messages = {
       hallGone: 'Duplícala para conservar tu dibujo en una sala nueva.',
       planRecovered: 'Hemos recuperado tu dibujo sin guardar.',
       nameRecovered: 'Hemos recuperado tu nombre sin guardar.',
+      hallChanged: 'La sala ha cambiado desde entonces; si lo descartas, la verás como está ahora.',
       discard: 'Descartarlo',
       confirmLeave: '¿Salir sin guardar? Perderás los cambios de esta sala.',
       save: 'Guardar cambios',

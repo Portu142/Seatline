@@ -1011,6 +1011,7 @@ export const en = {
       hallGone: 'Duplicate it to keep your drawing in a new hall.',
       planRecovered: 'Your unsaved drawing was recovered.',
       nameRecovered: 'Your unsaved name was recovered.',
+      hallChanged: 'The hall has changed since then; if you discard yours, you will see it as it is now.',
       discard: 'Discard it',
       confirmLeave: 'Leave without saving? Your changes to this hall will be lost.',
       save: 'Save changes',

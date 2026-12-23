@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { z } from 'zod'
@@ -108,15 +108,15 @@ function EditHall({ id, storageKey }: { id: string; storageKey: string }) {
 function CopyHall({ from, storageKey }: { from: string; storageKey: string }) {
   const location = useLocation()
   const navigate = useNavigate()
+  const { user } = useAuth()
   const { draft, round, discard } = useStoredDraft(storageKey)
-  // The drawing somebody could not save in its own hall.
-  const [carried, setCarried] = useState(() => {
-    const plan = (location.state as { plan?: unknown } | null)?.plan
-    return isPlan(plan) ? plan : null
-  })
-  // The draft starts as what was carried and has what was drawn since.
+  // The drawing somebody could not save in its own hall. It comes as a draft, or in the history without storage.
+  const [carried] = useState(() => carriedPlan(location.state, user?.id))
   const drawing = draft?.plan ?? carried
-  const justCarried = !!carried && !!draft?.plan && draft.name === undefined && samePlan(draft.plan, carried)
+  // Read once: going back to this entry, or another person here, must not find it. Before the guard reads the entry.
+  useLayoutEffect(() => {
+    if (location.state) void navigate(location, { replace: true, state: null })
+  }, [location, navigate])
   const source = useQuery({ ...hallQuery(from), enabled: !drawing })
   // Read again even when it is cached: the name proposed has to be free now.
   const halls = useQuery({ queryKey: hallQueryKeys.list, queryFn: hallsApi.list, refetchOnMount: 'always' })
@@ -135,16 +135,18 @@ function CopyHall({ from, storageKey }: { from: string; storageKey: string }) {
       startName={hallName(freeHallName(halls.data))}
       unsaved={!!drawing}
       storageKey={storageKey}
-      draft={justCarried ? null : draft}
-      onDiscard={() => {
-        discard()
-        setCarried(null)
-        // Otherwise a reload would find the drawing in the history.
-        void navigate(location, { replace: true, state: null })
-      }}
+      draft={draft?.carried ? null : draft}
+      onDiscard={discard}
       focusHeading={round > 0}
     />
   )
+}
+
+/** What `DuplicateLink` leaves in the history when there is no storage; only for the person who drew it. */
+function carriedPlan(state: unknown, userId: string | undefined): string[] | null {
+  if (typeof state !== 'object' || state === null) return null
+  const { plan, drawnBy } = state as Record<string, unknown>
+  return userId !== undefined && drawnBy === userId && isPlan(plan) ? plan : null
 }
 
 interface DuplicateLinkProps {
@@ -163,18 +165,23 @@ interface DuplicateLinkProps {
 
 function DuplicateLink({ hallId, name, plan, storageKey, describedBy, onMoved, ref }: DuplicateLinkProps) {
   const keyOf = useDraftKey()
+  const { user } = useAuth()
+  const navigate = useNavigate()
   const to = `/admin/halls/new?from=${hallId}`
   return (
     <Link
       ref={ref}
       to={to}
-      state={plan ? { plan } : undefined}
       onClick={(event) => {
         // In another tab the copy starts from the saved plan, and the drawing stays here.
         if (!plan || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-        if (!writeDraft(keyOf(to), { plan })) return
-        clearDraft(storageKey)
-        onMoved?.()
+        if (writeDraft(keyOf(to), { plan, carried: true })) {
+          clearDraft(storageKey)
+          onMoved?.()
+          return
+        }
+        event.preventDefault()
+        void navigate(to, { state: { plan, drawnBy: user?.id } })
       }}
       aria-label={name && t.halls.duplicateLabel(name)}
       aria-describedby={describedBy}
@@ -313,16 +320,37 @@ function HallEditor({
   /** The changes were saved, given up or moved to a copy: from then on none is kept here. */
   const settled = useRef(false)
   const forgetDraft = () => {
+    // A save can end after somebody left, and by then the draft there is another one.
+    if (settled.current) return
     settled.current = true
     clearDraft(storageKey)
   }
+  /** The hall these changes started from. */
+  const base = useRef(draft?.base)
+  const storedName = hall?.name
   useEffect(() => {
     if (settled.current) return
-    if (!nameChanged && !planChanged) clearDraft(storageKey)
-    else writeDraft(storageKey, { ...(nameChanged ? { name } : {}), ...(planChanged ? { plan } : {}) })
-  }, [storageKey, nameChanged, planChanged, name, plan])
+    if (!nameChanged && !planChanged) {
+      base.current = undefined
+      clearDraft(storageKey)
+      return
+    }
+    base.current ??= storedName === undefined ? undefined : { name: storedName, plan: startPlan }
+    writeDraft(storageKey, {
+      ...(nameChanged ? { name } : {}),
+      ...(planChanged ? { plan } : {}),
+      base: base.current,
+    })
+  }, [storageKey, nameChanged, planChanged, name, plan, storedName, startPlan])
+  /** Somebody saved the hall after the recovered changes were started. */
+  const changedSince =
+    !!hall && !!draft?.base && (hall.name !== draft.base.name || !samePlan(hall.plan, draft.base.plan))
 
-  useLeaveGuard(nameChanged || planChanged, text.confirmLeave, forgetDraft)
+  const left = useRef(false)
+  const releaseGuard = useLeaveGuard(nameChanged || planChanged, text.confirmLeave, () => {
+    left.current = true
+    forgetDraft()
+  })
 
   useEffect(() => {
     if (focusHeading) heading.current?.focus()
@@ -387,7 +415,11 @@ function HallEditor({
       // What nobody touched goes as the server has it, so it never counts as a change.
       { name: hall && name.trim() === shownName ? hall.name : name, plan },
       // Only while the page is still open: somebody who left during the save stays where they went.
-      { onSuccess: () => navigate(LIST, { replace: true }) },
+      {
+        onSuccess: () => {
+          if (!left.current) releaseGuard(() => void navigate(LIST, { replace: true }))
+        },
+      },
     )
   }
 
@@ -436,7 +468,10 @@ function HallEditor({
       <div className="mt-6">
         {draft && (nameChanged || planChanged) && (
           <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="text-sm">{draft.plan ? text.planRecovered : text.nameRecovered}</p>
+            <p className="text-sm">
+              {draft.plan ? text.planRecovered : text.nameRecovered}
+              {changedSince && ` ${text.hallChanged}`}
+            </p>
             <button type="button" onClick={onDiscard} disabled={saving} className="btn-secondary">
               {text.discard}
             </button>

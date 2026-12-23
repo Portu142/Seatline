@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { BrowserRouter, Link, MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '../../auth/context'
@@ -47,8 +47,12 @@ async function settle() {
 }
 
 function Pages() {
+  const [user, setUser] = useState(auth.user!)
   return (
-    <AuthContext value={auth}>
+    <AuthContext value={{ ...auth, user }}>
+      <button type="button" onClick={() => setUser({ ...user, id: 'eva' })}>
+        Become Eva
+      </button>
       <a href="#main">Skip</a>
       <Link to="/tickets">Tickets</Link>
       <Link to="/account">Account</Link>
@@ -401,7 +405,7 @@ describe('a draft kept in the tab', () => {
     await open('/admin/halls/h4')
     await paint(0, 0)
     await click(link('Tickets')!)
-    expect(sessionStorage.getItem(KEY)).toBe('{"plan":["_SS","SSS"]}')
+    expect(JSON.parse(sessionStorage.getItem(KEY)!)).toMatchObject({ plan: ['_SS', 'SSS'] })
     confirm.mockReturnValue(true)
     await click(link('Tickets')!)
     await settle()
@@ -449,7 +453,7 @@ test('a drawing on its way to a copy is safe while the halls load or fail', asyn
   const COPY = draftKey('ana', '/admin/halls/new?from=h4')
   await click(link('Tickets')!)
   expect(confirm).toHaveBeenCalledTimes(1)
-  expect(sessionStorage.getItem(COPY)).toBe('{"plan":["A_"]}')
+  expect(JSON.parse(sessionStorage.getItem(COPY)!)).toMatchObject({ plan: ['A_'] })
 
   await act(async () => fail(new TypeError('offline')))
   await settle()
@@ -459,6 +463,61 @@ test('a drawing on its way to a copy is safe while the halls load or fail', asyn
   vi.mocked(hallsApi.list).mockResolvedValue([])
   await press('Try again')
   expect(drawing()).toEqual(['A_'])
+})
+
+describe('a hall that changed after the draft was started', () => {
+  const KEY = draftKey('ana', '/admin/halls/h4')
+  const CHANGED = 'The hall has changed since then; if you discard yours, you will see it as it is now.'
+  const reopen = async (now: AdminHall) => {
+    kit.unmount()
+    kit = mountAdmin()
+    vi.mocked(hallsApi.get).mockResolvedValue(now)
+    await open('/admin/halls/h4')
+  }
+
+  test('is told with the draft, and discarding shows it', async () => {
+    await open('/admin/halls/h4')
+    await paint(0, 0)
+    await reopen({ ...fresh, plan: ['SS'] })
+    expect(drawing()).toEqual(['_SS', 'SSS'])
+    expect(text()).toContain(CHANGED)
+    // Drawing on does not make the draft start from the hall of now.
+    await paint(0, 1)
+    await reopen({ ...fresh, plan: ['SS'] })
+    expect(text()).toContain(CHANGED)
+    await press('Discard it')
+    expect(drawing()).toEqual(['SS'])
+    expect(text()).not.toContain(CHANGED)
+  })
+
+  test('is told for another name too, and not when it is the same hall', async () => {
+    await open('/admin/halls/h4')
+    await paint(0, 0)
+    await reopen(fresh)
+    expect(text()).toContain('Your unsaved drawing was recovered.')
+    expect(text()).not.toContain(CHANGED)
+    await reopen({ ...fresh, name: 'Hall 7' })
+    expect(text()).toContain(CHANGED)
+  })
+
+  test('counts from the first change, whatever is read while drawing', async () => {
+    await open('/admin/halls/h4')
+    await paint(0, 0)
+    const now = { ...fresh, plan: ['SS'] }
+    await act(async () => kit.client.setQueryData(hallQueryKeys.detail('h4'), now))
+    await paint(0, 1)
+    await reopen(now)
+    expect(text()).toContain(CHANGED)
+  })
+
+  test('a draft that does not say where it started still comes back', async () => {
+    for (const base of [undefined, 3, { name: 'Hall 4' }, { name: 'Hall 4', plan: ['X'] }]) {
+      sessionStorage.setItem(KEY, JSON.stringify({ plan: ['A_'], base }))
+      await reopen(fresh)
+      expect(drawing()).toEqual(['A_'])
+      expect(text()).not.toContain(CHANGED)
+    }
+  })
 })
 
 describe('leaving', () => {
@@ -579,6 +638,94 @@ describe('leaving', () => {
       expect(confirm).toHaveBeenCalledTimes(times)
       expect(window.location.pathname).toBe('/admin/halls/h4')
     }
+  })
+
+  test('soon after staying, the address of the next page is not touched', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await openInBrowser()
+    window.history.replaceState({ ...window.history.state, idx: 50 }, '')
+    await paint(0, 0)
+    await back()
+    confirm.mockReturnValue(true)
+    await click(link('Tickets')!)
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 400)))
+    expect(text()).toContain('Elsewhere')
+    expect(window.location.pathname).toBe('/tickets')
+  })
+
+  test('a save that ends while the question is open goes to the list, page and address', async () => {
+    let saved!: (hall: AdminHall) => void
+    vi.spyOn(hallsApi, 'update').mockReturnValue(new Promise((resolve) => (saved = resolve)))
+    const confirm = vi.spyOn(window, 'confirm').mockImplementation(() => {
+      saved(fresh)
+      return false
+    })
+    await openInBrowser()
+    await paint(0, 0)
+    await press('Save changes')
+    await back()
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 300)))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(text()).toContain('The list')
+    expect(window.location.pathname).toBe('/admin/halls')
+    expect(unload()).toBe(false)
+  })
+
+  describe.each(['working', 'blocked'])('a copy with a carried drawing, storage %s', (storage) => {
+    const COPY = '/admin/halls/new'
+    const carry = async () => {
+      if (storage === 'blocked') vi.stubGlobal('sessionStorage', undefined)
+      vi.mocked(hallsApi.get).mockResolvedValue(fresh)
+      await openInBrowser()
+      await paint(0, 0)
+      vi.spyOn(hallsApi, 'update').mockRejectedValue(conflict('has_screenings'))
+      vi.mocked(hallsApi.get).mockResolvedValue(locked)
+      await press('Save changes')
+      await click(link('Duplicate Hall 4')!)
+      await settle()
+      expect(window.location.pathname).toBe(COPY)
+      expect(drawing()).toEqual(['_SS', 'SSS'])
+      expect(text()).not.toContain('recovered')
+    }
+    const expectSavedPlan = () => {
+      expect(window.location.pathname).toBe(COPY)
+      expect(drawing()).toEqual(fresh.plan)
+      if (storage === 'working') expect(sessionStorage).toHaveLength(0)
+    }
+    afterEach(() => vi.unstubAllGlobals())
+
+    test('Back after a confirmed leave does not bring it', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      await carry()
+      await click(link('Tickets')!)
+      await settle()
+      await back()
+      expectSavedPlan()
+    })
+
+    test('Back after a save that ended later does not bring it', async () => {
+      let saved!: (hall: AdminHall) => void
+      vi.spyOn(hallsApi, 'create').mockReturnValue(new Promise((resolve) => (saved = resolve)))
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      await carry()
+      await press('Add hall')
+      await click(link('Tickets')!)
+      await settle()
+      await act(async () => saved(fresh))
+      await settle()
+      expect(window.location.pathname).toBe('/tickets')
+      await back()
+      expectSavedPlan()
+    })
+
+    test('another person on the same page does not see it', async () => {
+      await carry()
+      await press('Become Eva')
+      expect(drawing()).toEqual(fresh.plan)
+      if (storage === 'working') {
+        expect(Object.keys(sessionStorage)).toEqual([draftKey('ana', '/admin/halls/new?from=h4')])
+      }
+    })
   })
 
   test('the skip link stays on the page and keeps the drawing', async () => {
