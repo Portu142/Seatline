@@ -168,6 +168,13 @@ describe('SellPage', () => {
     expect(purchaseApi.seatMap).toHaveBeenCalledWith('sc1')
   })
 
+  test('a hold turned away while the demo resets says so', async () => {
+    vi.mocked(purchaseApi.hold).mockRejectedValue(new ApiError(503, 'x', { title: 'Demo restarting' }))
+    await holdSeat()
+    expect(kit.container.textContent).toContain(t.errors.demoRestarting)
+    expect(kit.container.textContent).not.toContain(t.screening.holdFailed)
+  })
+
   test('selecting seats holds them and shows the server total', async () => {
     vi.mocked(counterApi.quote).mockResolvedValue(quoteOf(8))
     await holdSeat()

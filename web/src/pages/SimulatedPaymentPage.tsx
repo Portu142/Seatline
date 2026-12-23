@@ -5,6 +5,7 @@ import { OrderLines } from '../components/OrderLines'
 import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
+import { isDemoRestarting } from '../lib/errors'
 import { purchaseApi, type Order } from '../lib/purchase'
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
@@ -104,7 +105,11 @@ export function SimulatedPaymentPage() {
         <>
           {(pay.isError || cancel.isError) && (
             <p role="alert" className="mt-6 alert">
-              {pay.isError ? t.payment.payFailed : t.payment.cancelFailed}
+              {isDemoRestarting(pay.isError ? pay.error : cancel.error)
+                ? t.errors.demoRestarting
+                : pay.isError
+                  ? t.payment.payFailed
+                  : t.payment.cancelFailed}
             </p>
           )}
           <div className="mt-8 flex flex-wrap gap-3">

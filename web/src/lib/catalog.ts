@@ -149,6 +149,7 @@ export const demoMovieSchema = movieSchema.extend({
   posterUrl: z
     .string()
     .trim()
+    .max(500, movieErrors.posterTooLong)
     .refine((value) => value === '' || bundledPoster.test(value), movieErrors.posterOwn),
 })
 

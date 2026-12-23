@@ -106,3 +106,7 @@ test('the tickets PDF is fetched with the admin bearer token', async () => {
   expect(url).toContain('/api/admin/orders/o1/tickets.pdf')
   expect(new Headers(init.headers).get('Authorization')).toBe('Bearer admin-token')
 })
+
+test('a sale turned away while the demo resets says so', () => {
+  expect(counterFailure(new ApiError(503, 'x', { title: 'Demo restarting' })).notice).toBe(t.errors.demoRestarting)
+})

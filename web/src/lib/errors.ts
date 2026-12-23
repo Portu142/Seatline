@@ -29,8 +29,8 @@ export function isClientError(error: unknown): error is ApiError {
 }
 
 /** The API turns requests away while a public demo resets itself. */
-function isDemoRestarting(error: ApiError): boolean {
-  return error.status === 503 && error.body?.title === 'Demo restarting'
+export function isDemoRestarting(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 503 && error.body?.title === 'Demo restarting'
 }
 
 /**
