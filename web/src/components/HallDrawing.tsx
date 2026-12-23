@@ -39,6 +39,8 @@ export function HallDrawing({ layout, scrollLabel, children, ...svg }: HallDrawi
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(box)
+    // The plan being drawn in the editor grows inside a box that stays as it is.
+    if (box.firstElementChild) observer.observe(box.firstElementChild)
     return () => observer.disconnect()
   }, [])
 
