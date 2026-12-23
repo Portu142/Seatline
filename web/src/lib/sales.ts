@@ -5,6 +5,7 @@ export interface ScreeningSales {
   screeningId: string
   movieTitle: string
   startsAt: string
+  hallName: string
   capacity: number
   ticketsSold: number
   revenue: number

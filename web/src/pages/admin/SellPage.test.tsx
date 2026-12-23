@@ -6,7 +6,7 @@ import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
 import { catalogApi, type AdminScreening } from '../../lib/catalog'
 import { counterApi } from '../../lib/counter'
-import { nextDays } from '../../lib/dates'
+import { formatTime, nextDays } from '../../lib/dates'
 import { demoApi } from '../../lib/demo'
 import type { Quote, TicketTypeOption } from '../../lib/pricing'
 import { pricingApi } from '../../lib/pricing'
@@ -22,6 +22,8 @@ const screening = (over: Partial<AdminScreening>): AdminScreening => ({
   id: 'sc1',
   movieId: 'm1',
   auditoriumId: 'a1',
+  hallName: 'Hall 2',
+  capacity: 104,
   startsAt: hourFromNow,
   endsAt: new Date(Date.now() + 2 * 3_600_000).toISOString(),
   price: 8,
@@ -43,11 +45,11 @@ const cancelled = screening({ id: 'sc9', movieTitle: 'Heat', status: 'Cancelled'
 const seatMap: SeatMap = {
   screeningId: 'sc1',
   auditoriumId: 'a1',
-  rows: 1,
-  seatsPerRow: 2,
+  lines: 1,
+  columns: 2,
   seats: [
-    { id: 's1', row: 'A', number: 1, kind: 'Standard', state: 'available', heldByMe: false },
-    { id: 's2', row: 'A', number: 2, kind: 'Standard', state: 'available', heldByMe: false },
+    { id: 's1', row: 'A', number: 1, line: 0, column: 0, kind: 'Standard', state: 'available', heldByMe: false },
+    { id: 's2', row: 'A', number: 2, line: 0, column: 1, kind: 'Standard', state: 'available', heldByMe: false },
   ],
 }
 const hold: Hold = {
@@ -160,6 +162,17 @@ describe('SellPage', () => {
     expect(text).toContain('Dune')
     expect(text).not.toContain('Alien')
     expect(text).not.toContain('Heat')
+  })
+
+  test('the list, the sale and the map say which hall it is', async () => {
+    mount()
+    await settle()
+    const pick = buttons().find((b) => b.textContent?.includes('Dune'))!
+    expect(pick.textContent).toContain(`${formatTime(hourFromNow)} Hall 2`)
+    await click(pick)
+    await settle()
+    expect(kit.container.querySelector('header')?.textContent).toContain('Hall 2')
+    expect(labelled('Seat map of Hall 2')).toBeTruthy()
   })
 
   test('choosing a screening shows its seat map', async () => {

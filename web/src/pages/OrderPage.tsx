@@ -12,6 +12,7 @@ import { locale, t } from '../i18n'
 import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
+import { hallName } from '../lib/hallNames'
 import { purchaseApi, type Order } from '../lib/purchase'
 import { clearPayingHold } from '../lib/selection'
 import { EMAIL_WATCH_MS, emailSettled, seatOrder as ticketSeatOrder, ticketsApi, type Ticket } from '../lib/tickets'
@@ -147,6 +148,12 @@ function OrderView({ id }: { id: string }) {
               <dd className="font-medium">{formatDay(localDate(data.screening.startsAt))}</dd>
               <dt className="text-ink-soft">{t.order.time}</dt>
               <dd className="font-medium">{formatTime(data.screening.startsAt)}</dd>
+              {data.screening.hallName && (
+                <>
+                  <dt className="text-ink-soft">{t.halls.label}</dt>
+                  <dd className="font-medium [overflow-wrap:anywhere]">{hallName(data.screening.hallName)}</dd>
+                </>
+              )}
               {!hasLines && (
                 <>
                   <dt className="text-ink-soft">{t.order.seats}</dt>

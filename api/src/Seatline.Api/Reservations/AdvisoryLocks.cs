@@ -32,9 +32,17 @@ public static class AdvisoryLocks
 
     /// <summary>
     /// One screening creation at a time per auditorium, so the overlap pre-check runs against committed rows instead
-    /// of concurrent inserts deadlocking on the exclusion constraint.
+    /// of concurrent inserts deadlocking on the exclusion constraint. A change to the hall takes it too, so nobody
+    /// schedules in a hall that is changing.
     /// </summary>
     public static long AuditoriumSchedule(Guid auditoriumId) => Key("auditorium-schedule", auditoriumId, Guid.Empty);
+
+    /// <summary>
+    /// One change to any hall at a time, so the rules about all of them (the last active one, how many, their names) are
+    /// decided on committed rows. Taken before <see cref="AuditoriumSchedule"/> and before any row or table lock.
+    /// Creating a screening does not take it.
+    /// </summary>
+    public static long HallChanges() => Key("hall-changes", Guid.Empty, Guid.Empty);
 
     /// <summary>One startup backfill of tickets and confirmation emails at a time, across API instances.</summary>
     public static long TicketBackfill() => Key("ticket-backfill", Guid.Empty, Guid.Empty);

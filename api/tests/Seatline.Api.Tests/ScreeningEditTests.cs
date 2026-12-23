@@ -111,7 +111,7 @@ public sealed class ScreeningEditTests(SeatlineApiFactory factory)
         if (result.Value is { } dto)
         {
             return (200, null, new ScreeningDto(
-                dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status, dto.IsSpectatorDay));
+                dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.HallName, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status, dto.IsSpectatorDay));
         }
 
         var objectResult = Assert.IsAssignableFrom<ObjectResult>(result.Result);
@@ -474,6 +474,7 @@ public sealed class ScreeningEditTests(SeatlineApiFactory factory)
         var data = JsonDocument.Parse(entry.Data).RootElement;
         Assert.Equal(0, data.GetProperty("notified").GetInt32());
         Assert.Equal(s.Screening.StartsAt, data.GetProperty("startsAt").GetDateTimeOffset());
+        Assert.Equal(s.Screening.HallName, data.GetProperty("auditorium").GetString());
         var changes = data.GetProperty("changes").EnumerateArray().ToDictionary(c => c.GetProperty("field").GetString()!);
         Assert.Equal(["movie", "startsAt"], changes.Keys.Order());
         Assert.Equal(s.Movie.Title, changes["movie"].GetProperty("before").GetString());

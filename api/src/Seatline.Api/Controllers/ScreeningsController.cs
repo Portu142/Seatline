@@ -34,7 +34,9 @@ public sealed class ScreeningsController(
             .Where(s => s.Status == ScreeningStatus.Scheduled && s.StartsAt >= start && s.StartsAt < end)
             .OrderBy(s => s.StartsAt)
             .Select(s => new ScreeningDto(
-                s.Id, s.MovieId, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
+                s.Id, s.MovieId, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.AuditoriumId,
+                db.Auditoriums.Where(a => a.Id == s.AuditoriumId).Select(a => a.Name).First(),
+                s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
             .ToListAsync(ct);
         return screenings.ConvertAll(s => s with { IsSpectatorDay = IsSpectatorDay(s.StartsAt) });
     }
@@ -52,7 +54,9 @@ public sealed class ScreeningsController(
                 s.MovieId,
                 spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
                 spanish ? s.Movie.SynopsisEs ?? s.Movie.Synopsis : s.Movie.Synopsis, s.Movie.DurationMinutes, s.Movie.AgeRating,
-                s.Movie.PosterUrl, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
+                s.Movie.PosterUrl, s.AuditoriumId,
+                db.Auditoriums.Where(a => a.Id == s.AuditoriumId).Select(a => a.Name).First(),
+                s.StartsAt, s.EndsAt, s.Price, s.Status.ToString()))
             .FirstOrDefaultAsync(ct);
         return screening is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.")

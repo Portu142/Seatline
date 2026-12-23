@@ -12,7 +12,7 @@ async function signInThroughTheForm(page: Page, email: string, password: string)
 }
 
 /**
- * The door page needs a screening today to offer its code field. After the other specs the one hall is taken, so one
+ * The door page needs a screening today to offer its code field. After the other specs Hall 1 is taken, so one
  * is only added when the day has none.
  */
 async function ensureScreeningToday(request: APIRequestContext) {

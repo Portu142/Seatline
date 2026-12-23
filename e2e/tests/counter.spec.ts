@@ -5,7 +5,7 @@ test('admin sells two seats at the counter and finds the sale by its code', asyn
   const title = `E2E Counter ${Date.now()}`
   const adminToken = await apiLogin(request, accounts.admin)
   const movieId = await createMovie(request, adminToken, title)
-  // Nine hours out: clear of the other specs' screenings in the one hall (10, 180, 300 and 420 minutes).
+  // Nine hours out: clear of the other specs' screenings in Hall 1 (10, 180, 300 and 420 minutes).
   await createScreening(request, adminToken, movieId, 540)
 
   await page.goto('/login')

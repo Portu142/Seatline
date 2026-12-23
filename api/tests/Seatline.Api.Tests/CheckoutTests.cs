@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -89,8 +90,39 @@ public sealed class CheckoutTests(SeatlineApiFactory factory)
 
         var created = Assert.Single(gateway.Created);
         Assert.Equal(25.50m, created.Amount);
-        Assert.EndsWith(", 3 seats", created.Description);
+        Assert.EndsWith(", Hall 1, 3 seats", created.Description);
         Assert.StartsWith($"{screening.MovieTitle} — ", created.Description);
+    }
+
+    [Fact]
+    public async Task The_order_names_its_hall_as_stored()
+    {
+        var screening = await NewScreeningAsync();
+        var (host, _) = NewHost();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = ClientOf(host, users[0].Client);
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("es");
+        var hold = await HoldOkAsync(client, screening.Id, "D3");
+        var checkout = await CheckoutOkAsync(client, hold.HoldId);
+
+        var order = await client.GetFromJsonAsync<JsonElement>($"/api/orders/{checkout.OrderId}", Ct);
+
+        Assert.Equal("Hall 1", order.GetProperty("screening").GetProperty("hallName").GetString());
+    }
+
+    [Fact]
+    public async Task The_payment_text_is_in_English_whatever_the_language_of_the_order()
+    {
+        // The language of a pending order can change, and a retry under its idempotency key must send the same text.
+        var screening = await NewScreeningAsync();
+        var (host, gateway) = NewHost();
+        var users = await TestUsers.CreateCustomersAsync(factory, 1);
+        using var client = ClientOf(host, users[0].Client);
+        var hold = await HoldOkAsync(client, screening.Id, "D3");
+
+        await CheckoutWithLanguageAsync(client, hold.HoldId, "es");
+
+        Assert.EndsWith(", Hall 1, 1 seat", Assert.Single(gateway.Created).Description);
     }
 
     [Fact]

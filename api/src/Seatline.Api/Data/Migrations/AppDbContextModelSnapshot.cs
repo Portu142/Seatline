@@ -202,16 +202,22 @@ namespace Seatline.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Capacity")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Columns")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Lines")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(80)
                         .HasColumnType("character varying(80)");
-
-                    b.Property<int>("Rows")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("SeatsPerRow")
-                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
@@ -221,9 +227,11 @@ namespace Seatline.Api.Data.Migrations
                         new
                         {
                             Id = new Guid("5ea7a000-0000-0000-0000-000000000001"),
-                            Name = "Hall 1",
-                            Rows = 10,
-                            SeatsPerRow = 20
+                            Active = true,
+                            Capacity = 200,
+                            Columns = 21,
+                            Lines = 10,
+                            Name = "Hall 1"
                         });
                 });
 
@@ -318,10 +326,16 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<Guid>("AuditoriumId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("Column")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
+
+                    b.Property<int>("Line")
+                        .HasColumnType("integer");
 
                     b.Property<int>("Number")
                         .HasColumnType("integer");
@@ -333,6 +347,9 @@ namespace Seatline.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AuditoriumId", "Line", "Column")
+                        .IsUnique();
+
                     b.HasIndex("AuditoriumId", "Row", "Number")
                         .IsUnique();
 
@@ -343,7 +360,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 1,
                             Row = "A"
                         },
@@ -351,7 +370,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 2,
                             Row = "A"
                         },
@@ -359,7 +380,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 3,
                             Row = "A"
                         },
@@ -367,7 +390,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 4,
                             Row = "A"
                         },
@@ -375,7 +400,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 5,
                             Row = "A"
                         },
@@ -383,7 +410,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 6,
                             Row = "A"
                         },
@@ -391,7 +420,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 7,
                             Row = "A"
                         },
@@ -399,7 +430,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 8,
                             Row = "A"
                         },
@@ -407,7 +440,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 9,
                             Row = "A"
                         },
@@ -415,7 +450,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 10,
                             Row = "A"
                         },
@@ -423,7 +460,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 11,
                             Row = "A"
                         },
@@ -431,7 +470,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 12,
                             Row = "A"
                         },
@@ -439,7 +480,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 13,
                             Row = "A"
                         },
@@ -447,7 +490,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 14,
                             Row = "A"
                         },
@@ -455,7 +500,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 15,
                             Row = "A"
                         },
@@ -463,7 +510,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 16,
                             Row = "A"
                         },
@@ -471,7 +520,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 17,
                             Row = "A"
                         },
@@ -479,7 +530,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 18,
                             Row = "A"
                         },
@@ -487,7 +540,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 19,
                             Row = "A"
                         },
@@ -495,7 +550,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000001000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Standard",
+                            Line = 0,
                             Number = 20,
                             Row = "A"
                         },
@@ -503,7 +560,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 1,
                             Row = "B"
                         },
@@ -511,7 +570,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 2,
                             Row = "B"
                         },
@@ -519,7 +580,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 3,
                             Row = "B"
                         },
@@ -527,7 +590,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 4,
                             Row = "B"
                         },
@@ -535,7 +600,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 5,
                             Row = "B"
                         },
@@ -543,7 +610,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 6,
                             Row = "B"
                         },
@@ -551,7 +620,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 7,
                             Row = "B"
                         },
@@ -559,7 +630,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 8,
                             Row = "B"
                         },
@@ -567,7 +640,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 9,
                             Row = "B"
                         },
@@ -575,7 +650,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 10,
                             Row = "B"
                         },
@@ -583,7 +660,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 11,
                             Row = "B"
                         },
@@ -591,7 +670,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 12,
                             Row = "B"
                         },
@@ -599,7 +680,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 13,
                             Row = "B"
                         },
@@ -607,7 +690,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 14,
                             Row = "B"
                         },
@@ -615,7 +700,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 15,
                             Row = "B"
                         },
@@ -623,7 +710,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 16,
                             Row = "B"
                         },
@@ -631,7 +720,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 17,
                             Row = "B"
                         },
@@ -639,7 +730,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 18,
                             Row = "B"
                         },
@@ -647,7 +740,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 19,
                             Row = "B"
                         },
@@ -655,7 +750,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000002000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Standard",
+                            Line = 1,
                             Number = 20,
                             Row = "B"
                         },
@@ -663,7 +760,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 1,
                             Row = "C"
                         },
@@ -671,7 +770,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 2,
                             Row = "C"
                         },
@@ -679,7 +780,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 3,
                             Row = "C"
                         },
@@ -687,7 +790,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 4,
                             Row = "C"
                         },
@@ -695,7 +800,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 5,
                             Row = "C"
                         },
@@ -703,7 +810,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 6,
                             Row = "C"
                         },
@@ -711,7 +820,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 7,
                             Row = "C"
                         },
@@ -719,7 +830,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 8,
                             Row = "C"
                         },
@@ -727,7 +840,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 9,
                             Row = "C"
                         },
@@ -735,7 +850,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 10,
                             Row = "C"
                         },
@@ -743,7 +860,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 11,
                             Row = "C"
                         },
@@ -751,7 +870,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 12,
                             Row = "C"
                         },
@@ -759,7 +880,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 13,
                             Row = "C"
                         },
@@ -767,7 +890,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 14,
                             Row = "C"
                         },
@@ -775,7 +900,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 15,
                             Row = "C"
                         },
@@ -783,7 +910,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 16,
                             Row = "C"
                         },
@@ -791,7 +920,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 17,
                             Row = "C"
                         },
@@ -799,7 +930,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 18,
                             Row = "C"
                         },
@@ -807,7 +940,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 19,
                             Row = "C"
                         },
@@ -815,7 +950,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000003000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Standard",
+                            Line = 2,
                             Number = 20,
                             Row = "C"
                         },
@@ -823,7 +960,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 1,
                             Row = "D"
                         },
@@ -831,7 +970,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 2,
                             Row = "D"
                         },
@@ -839,7 +980,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 3,
                             Row = "D"
                         },
@@ -847,7 +990,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 4,
                             Row = "D"
                         },
@@ -855,7 +1000,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 5,
                             Row = "D"
                         },
@@ -863,7 +1010,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 6,
                             Row = "D"
                         },
@@ -871,7 +1020,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 7,
                             Row = "D"
                         },
@@ -879,7 +1030,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 8,
                             Row = "D"
                         },
@@ -887,7 +1040,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 9,
                             Row = "D"
                         },
@@ -895,7 +1050,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 10,
                             Row = "D"
                         },
@@ -903,7 +1060,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 11,
                             Row = "D"
                         },
@@ -911,7 +1070,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 12,
                             Row = "D"
                         },
@@ -919,7 +1080,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 13,
                             Row = "D"
                         },
@@ -927,7 +1090,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 14,
                             Row = "D"
                         },
@@ -935,7 +1100,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 15,
                             Row = "D"
                         },
@@ -943,7 +1110,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 16,
                             Row = "D"
                         },
@@ -951,7 +1120,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 17,
                             Row = "D"
                         },
@@ -959,7 +1130,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 18,
                             Row = "D"
                         },
@@ -967,7 +1140,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 19,
                             Row = "D"
                         },
@@ -975,7 +1150,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000004000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Standard",
+                            Line = 3,
                             Number = 20,
                             Row = "D"
                         },
@@ -983,7 +1160,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 1,
                             Row = "E"
                         },
@@ -991,7 +1170,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 2,
                             Row = "E"
                         },
@@ -999,7 +1180,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 3,
                             Row = "E"
                         },
@@ -1007,7 +1190,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 4,
                             Row = "E"
                         },
@@ -1015,7 +1200,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 5,
                             Row = "E"
                         },
@@ -1023,7 +1210,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 6,
                             Row = "E"
                         },
@@ -1031,7 +1220,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 7,
                             Row = "E"
                         },
@@ -1039,7 +1230,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 8,
                             Row = "E"
                         },
@@ -1047,7 +1240,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 9,
                             Row = "E"
                         },
@@ -1055,7 +1250,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 10,
                             Row = "E"
                         },
@@ -1063,7 +1260,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 11,
                             Row = "E"
                         },
@@ -1071,7 +1270,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 12,
                             Row = "E"
                         },
@@ -1079,7 +1280,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 13,
                             Row = "E"
                         },
@@ -1087,7 +1290,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 14,
                             Row = "E"
                         },
@@ -1095,7 +1300,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 15,
                             Row = "E"
                         },
@@ -1103,7 +1310,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 16,
                             Row = "E"
                         },
@@ -1111,7 +1320,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 17,
                             Row = "E"
                         },
@@ -1119,7 +1330,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 18,
                             Row = "E"
                         },
@@ -1127,7 +1340,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 19,
                             Row = "E"
                         },
@@ -1135,7 +1350,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000005000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Standard",
+                            Line = 4,
                             Number = 20,
                             Row = "E"
                         },
@@ -1143,7 +1360,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 1,
                             Row = "F"
                         },
@@ -1151,7 +1370,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 2,
                             Row = "F"
                         },
@@ -1159,7 +1380,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 3,
                             Row = "F"
                         },
@@ -1167,7 +1390,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 4,
                             Row = "F"
                         },
@@ -1175,7 +1400,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 5,
                             Row = "F"
                         },
@@ -1183,7 +1410,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 6,
                             Row = "F"
                         },
@@ -1191,7 +1420,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 7,
                             Row = "F"
                         },
@@ -1199,7 +1430,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 8,
                             Row = "F"
                         },
@@ -1207,7 +1440,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 9,
                             Row = "F"
                         },
@@ -1215,7 +1450,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 10,
                             Row = "F"
                         },
@@ -1223,7 +1460,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 11,
                             Row = "F"
                         },
@@ -1231,7 +1470,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 12,
                             Row = "F"
                         },
@@ -1239,7 +1480,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 13,
                             Row = "F"
                         },
@@ -1247,7 +1490,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 14,
                             Row = "F"
                         },
@@ -1255,7 +1500,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 15,
                             Row = "F"
                         },
@@ -1263,7 +1510,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 16,
                             Row = "F"
                         },
@@ -1271,7 +1520,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 17,
                             Row = "F"
                         },
@@ -1279,7 +1530,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 18,
                             Row = "F"
                         },
@@ -1287,7 +1540,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 19,
                             Row = "F"
                         },
@@ -1295,7 +1550,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000006000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Standard",
+                            Line = 5,
                             Number = 20,
                             Row = "F"
                         },
@@ -1303,7 +1560,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 1,
                             Row = "G"
                         },
@@ -1311,7 +1570,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 2,
                             Row = "G"
                         },
@@ -1319,7 +1580,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 3,
                             Row = "G"
                         },
@@ -1327,7 +1590,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 4,
                             Row = "G"
                         },
@@ -1335,7 +1600,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 5,
                             Row = "G"
                         },
@@ -1343,7 +1610,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 6,
                             Row = "G"
                         },
@@ -1351,7 +1620,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 7,
                             Row = "G"
                         },
@@ -1359,7 +1630,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 8,
                             Row = "G"
                         },
@@ -1367,7 +1640,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 9,
                             Row = "G"
                         },
@@ -1375,7 +1650,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 10,
                             Row = "G"
                         },
@@ -1383,7 +1660,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 11,
                             Row = "G"
                         },
@@ -1391,7 +1670,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 12,
                             Row = "G"
                         },
@@ -1399,7 +1680,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 13,
                             Row = "G"
                         },
@@ -1407,7 +1690,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 14,
                             Row = "G"
                         },
@@ -1415,7 +1700,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 15,
                             Row = "G"
                         },
@@ -1423,7 +1710,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 16,
                             Row = "G"
                         },
@@ -1431,7 +1720,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 17,
                             Row = "G"
                         },
@@ -1439,7 +1730,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 18,
                             Row = "G"
                         },
@@ -1447,7 +1740,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 19,
                             Row = "G"
                         },
@@ -1455,7 +1750,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000007000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Standard",
+                            Line = 6,
                             Number = 20,
                             Row = "G"
                         },
@@ -1463,7 +1760,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 1,
                             Row = "H"
                         },
@@ -1471,7 +1770,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 2,
                             Row = "H"
                         },
@@ -1479,7 +1780,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 3,
                             Row = "H"
                         },
@@ -1487,7 +1790,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 4,
                             Row = "H"
                         },
@@ -1495,7 +1800,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 5,
                             Row = "H"
                         },
@@ -1503,7 +1810,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 6,
                             Row = "H"
                         },
@@ -1511,7 +1820,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 7,
                             Row = "H"
                         },
@@ -1519,7 +1830,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 8,
                             Row = "H"
                         },
@@ -1527,7 +1840,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 9,
                             Row = "H"
                         },
@@ -1535,7 +1850,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 10,
                             Row = "H"
                         },
@@ -1543,7 +1860,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 11,
                             Row = "H"
                         },
@@ -1551,7 +1870,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 12,
                             Row = "H"
                         },
@@ -1559,7 +1880,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 13,
                             Row = "H"
                         },
@@ -1567,7 +1890,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 14,
                             Row = "H"
                         },
@@ -1575,7 +1900,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 15,
                             Row = "H"
                         },
@@ -1583,7 +1910,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 16,
                             Row = "H"
                         },
@@ -1591,7 +1920,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 17,
                             Row = "H"
                         },
@@ -1599,7 +1930,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 18,
                             Row = "H"
                         },
@@ -1607,7 +1940,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 19,
                             Row = "H"
                         },
@@ -1615,7 +1950,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000008000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Standard",
+                            Line = 7,
                             Number = 20,
                             Row = "H"
                         },
@@ -1623,7 +1960,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 1,
                             Row = "I"
                         },
@@ -1631,7 +1970,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 2,
                             Row = "I"
                         },
@@ -1639,7 +1980,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 3,
                             Row = "I"
                         },
@@ -1647,7 +1990,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 4,
                             Row = "I"
                         },
@@ -1655,7 +2000,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 5,
                             Row = "I"
                         },
@@ -1663,7 +2010,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 6,
                             Row = "I"
                         },
@@ -1671,7 +2020,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 7,
                             Row = "I"
                         },
@@ -1679,7 +2030,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 8,
                             Row = "I"
                         },
@@ -1687,7 +2040,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 9,
                             Row = "I"
                         },
@@ -1695,7 +2050,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 10,
                             Row = "I"
                         },
@@ -1703,7 +2060,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 11,
                             Row = "I"
                         },
@@ -1711,7 +2070,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 12,
                             Row = "I"
                         },
@@ -1719,7 +2080,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 13,
                             Row = "I"
                         },
@@ -1727,7 +2090,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 14,
                             Row = "I"
                         },
@@ -1735,7 +2100,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 15,
                             Row = "I"
                         },
@@ -1743,7 +2110,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 16,
                             Row = "I"
                         },
@@ -1751,7 +2120,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 17,
                             Row = "I"
                         },
@@ -1759,7 +2130,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 18,
                             Row = "I"
                         },
@@ -1767,7 +2140,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 19,
                             Row = "I"
                         },
@@ -1775,7 +2150,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000009000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Standard",
+                            Line = 8,
                             Number = 20,
                             Row = "I"
                         },
@@ -1783,7 +2160,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000001"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 0,
                             Kind = "Accessible",
+                            Line = 9,
                             Number = 1,
                             Row = "J"
                         },
@@ -1791,7 +2170,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000002"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 1,
                             Kind = "Accessible",
+                            Line = 9,
                             Number = 2,
                             Row = "J"
                         },
@@ -1799,7 +2180,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000003"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 2,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 3,
                             Row = "J"
                         },
@@ -1807,7 +2190,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000004"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 3,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 4,
                             Row = "J"
                         },
@@ -1815,7 +2200,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000005"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 4,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 5,
                             Row = "J"
                         },
@@ -1823,7 +2210,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000006"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 5,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 6,
                             Row = "J"
                         },
@@ -1831,7 +2220,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000007"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 6,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 7,
                             Row = "J"
                         },
@@ -1839,7 +2230,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000008"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 7,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 8,
                             Row = "J"
                         },
@@ -1847,7 +2240,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000009"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 8,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 9,
                             Row = "J"
                         },
@@ -1855,7 +2250,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000010"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 9,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 10,
                             Row = "J"
                         },
@@ -1863,7 +2260,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000011"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 11,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 11,
                             Row = "J"
                         },
@@ -1871,7 +2270,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000012"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 12,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 12,
                             Row = "J"
                         },
@@ -1879,7 +2280,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000013"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 13,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 13,
                             Row = "J"
                         },
@@ -1887,7 +2290,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000014"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 14,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 14,
                             Row = "J"
                         },
@@ -1895,7 +2300,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000015"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 15,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 15,
                             Row = "J"
                         },
@@ -1903,7 +2310,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000016"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 16,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 16,
                             Row = "J"
                         },
@@ -1911,7 +2320,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000017"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 17,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 17,
                             Row = "J"
                         },
@@ -1919,7 +2330,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000018"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 18,
                             Kind = "Standard",
+                            Line = 9,
                             Number = 18,
                             Row = "J"
                         },
@@ -1927,7 +2340,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000019"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 19,
                             Kind = "Accessible",
+                            Line = 9,
                             Number = 19,
                             Row = "J"
                         },
@@ -1935,7 +2350,9 @@ namespace Seatline.Api.Data.Migrations
                         {
                             Id = new Guid("5ea70000-0000-0000-0000-000010000020"),
                             AuditoriumId = new Guid("5ea7a000-0000-0000-0000-000000000001"),
+                            Column = 20,
                             Kind = "Accessible",
+                            Line = 9,
                             Number = 20,
                             Row = "J"
                         });

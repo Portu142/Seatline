@@ -27,7 +27,7 @@ public sealed record TicketVerdictDto(
 /// <summary>The ticket type of an admitted ticket (named in the request language); the door checks proof when <see cref="RequiresProof"/>.</summary>
 public sealed record VerdictTicketTypeDto(string Name, bool RequiresProof);
 
-public sealed record OtherScreeningDto(string MovieTitle, DateTimeOffset StartsAt);
+public sealed record OtherScreeningDto(string MovieTitle, DateTimeOffset StartsAt, string HallName);
 
 public static class TicketVerdicts
 {
@@ -68,12 +68,14 @@ public sealed record OccupancyDto(
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,
     string Status,
+    string HallName,
     int Capacity,
     int Sold,
     int Inside,
     int Held);
 
-public sealed record OccupancySeatDto(Guid Id, string Row, int Number, string Kind, string State);
+public sealed record OccupancySeatDto(
+    Guid Id, string Row, int Number, int Line, int Column, string Kind, string State);
 
 public sealed record OccupancyMapDto(
-    Guid ScreeningId, int Rows, int SeatsPerRow, IReadOnlyList<OccupancySeatDto> Seats);
+    Guid ScreeningId, int Lines, int Columns, IReadOnlyList<OccupancySeatDto> Seats);

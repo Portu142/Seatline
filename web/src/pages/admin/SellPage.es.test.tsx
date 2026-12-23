@@ -20,6 +20,8 @@ const dune: AdminScreening = {
   id: 'sc1',
   movieId: 'm1',
   auditoriumId: 'a1',
+  hallName: 'Hall 2',
+  capacity: 104,
   startsAt: new Date(Date.now() + 3_600_000).toISOString(),
   endsAt: new Date(Date.now() + 7_200_000).toISOString(),
   price: 8,
@@ -38,9 +40,11 @@ beforeEach(() => {
   vi.spyOn(purchaseApi, 'seatMap').mockResolvedValue({
     screeningId: 'sc1',
     auditoriumId: 'a1',
-    rows: 1,
-    seatsPerRow: 1,
-    seats: [{ id: 's1', row: 'A', number: 1, kind: 'Standard', state: 'available', heldByMe: false }],
+    lines: 1,
+    columns: 1,
+    seats: [
+      { id: 's1', row: 'A', number: 1, line: 0, column: 0, kind: 'Standard', state: 'available', heldByMe: false },
+    ],
   })
   vi.spyOn(purchaseApi, 'myHold').mockResolvedValue(null)
 })
@@ -69,4 +73,5 @@ test('the Sell tab renders in Spanish', async () => {
   expect(t.sell.newSale).toBe('Nueva venta')
   expect(kit.container.textContent).toContain(t.sell.title)
   expect(kit.container.textContent).toContain('Dune')
+  expect(kit.container.textContent).toContain('Sala 2')
 })

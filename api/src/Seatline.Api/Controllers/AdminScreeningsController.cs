@@ -53,6 +53,7 @@ public sealed class AdminScreeningsController(
                 s.MovieId,
                 MovieTitle = spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
                 s.AuditoriumId,
+                Hall = db.Auditoriums.Where(a => a.Id == s.AuditoriumId).Select(a => new { a.Name, a.Capacity }).First(),
                 s.StartsAt,
                 s.EndsAt,
                 s.Price,
@@ -77,6 +78,8 @@ public sealed class AdminScreeningsController(
                 r.MovieId,
                 r.MovieTitle,
                 r.AuditoriumId,
+                r.Hall.Name,
+                r.Hall.Capacity,
                 r.StartsAt,
                 r.EndsAt,
                 r.Price,
@@ -125,6 +128,16 @@ public sealed class AdminScreeningsController(
         // The constraint stays the backstop.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.AuditoriumSchedule(hall.Id), ct);
+
+        // Read again under the lock: the hall may have been deactivated or deleted since the first read.
+        hall = await db.Auditoriums.AsNoTracking().FirstOrDefaultAsync(a => a.Id == hall.Id, ct);
+        if (hall is not { Active: true })
+        {
+            ModelState.AddModelError(
+                nameof(CreateScreeningRequest.AuditoriumId),
+                hall is null ? "Auditorium does not exist." : "Auditorium is not active.");
+            return ValidationProblem(ModelState);
+        }
 
         var clash = await db.Screenings.AsNoTracking()
             .Where(s => s.AuditoriumId == hall.Id
@@ -177,7 +190,8 @@ public sealed class AdminScreeningsController(
         }
 
         return CreatedAtAction(
-            nameof(ScreeningsController.Get), "Screenings", new { id = screening.Id }, ToDto(screening, movie.TitleIn(Spanish)));
+            nameof(ScreeningsController.Get), "Screenings", new { id = screening.Id },
+            ToDto(screening, movie.TitleIn(Spanish), hall.Name));
     }
 
     /// <summary>
@@ -269,7 +283,7 @@ public sealed class AdminScreeningsController(
         if (!movieChanged && !timeChanged && !priceChanged)
         {
             await transaction.RollbackAsync(CancellationToken.None);
-            return ToUpdatedDto(screening, screening.Movie.TitleIn(Spanish), 0);
+            return ToUpdatedDto(screening, screening.Movie.TitleIn(Spanish), hall.Name, 0);
         }
 
         // Any Sold or Held reservation, expired holds included (they hold their seats until the sweeper clears them).
@@ -368,7 +382,7 @@ public sealed class AdminScreeningsController(
                 ActivityActions.ScreeningUpdated,
                 screening.Id,
                 movie.Title,
-                new { startsAt = previousStartsAt, changes, notified },
+                new { startsAt = previousStartsAt, auditorium = hall.Name, changes, notified },
                 now);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
@@ -383,7 +397,7 @@ public sealed class AdminScreeningsController(
             return Overlap($"{hall.Name} is already booked for that time.");
         }
 
-        return ToUpdatedDto(screening, movie.TitleIn(Spanish), notified);
+        return ToUpdatedDto(screening, movie.TitleIn(Spanish), hall.Name, notified);
     }
 
     /// <summary>Rolls the transaction back and answers 409 with the <c>reason</c> extension.</summary>
@@ -421,6 +435,9 @@ public sealed class AdminScreeningsController(
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.");
         }
 
+        // Read before anything commits, so failing to read it cannot answer 500 for a cancel that went through.
+        var hallName = await db.Auditoriums.Where(a => a.Id == screening.AuditoriumId).Select(a => a.Name).SingleAsync(ct);
+
         if (screening.Status != ScreeningStatus.Cancelled)
         {
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -436,7 +453,7 @@ public sealed class AdminScreeningsController(
             {
                 // Cancelled by a concurrent request while we waited for the lock.
                 await transaction.CommitAsync(ct);
-                return ToCancelledDto(screening, await CounterRefundsAsync(id, ct));
+                return ToCancelledDto(screening, hallName, await CounterRefundsAsync(id, ct));
             }
 
             // Decided under the row lock, against the injected clock: once it has started it cannot be cancelled.
@@ -479,7 +496,13 @@ public sealed class AdminScreeningsController(
                 ActivityActions.ScreeningCancelled,
                 screening.Id,
                 screening.Movie.Title,
-                new { startsAt = screening.StartsAt, orders = paid.Count, amount = paid.Sum() },
+                new
+                {
+                    startsAt = screening.StartsAt,
+                    auditorium = hallName,
+                    orders = paid.Count,
+                    amount = paid.Sum(),
+                },
                 clock.GetUtcNow());
             await db.SaveChangesAsync(ct);
 
@@ -499,10 +522,10 @@ public sealed class AdminScreeningsController(
             // The refunds run after the response (one gateway call per order): on a scope of their own, never awaited.
             // A crash or an outage mid-way is finished by the sweeper (CancelPaidOrdersOfCancelledScreeningsAsync).
             RefundInBackground(id);
-            return ToCancelledDto(screening, counterRefunds);
+            return ToCancelledDto(screening, hallName, counterRefunds);
         }
 
-        return ToCancelledDto(screening, await CounterRefundsAsync(id, ct));
+        return ToCancelledDto(screening, hallName, await CounterRefundsAsync(id, ct));
     }
 
     /// <summary>
@@ -594,22 +617,22 @@ public sealed class AdminScreeningsController(
 
     private DateTimeOffset Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone);
 
-    private CancelledScreeningDto ToCancelledDto(Screening s, CounterRefundsDto counterRefunds)
+    private CancelledScreeningDto ToCancelledDto(Screening s, string hallName, CounterRefundsDto counterRefunds)
     {
-        var dto = ToDto(s, s.Movie.TitleIn(Spanish));
+        var dto = ToDto(s, s.Movie.TitleIn(Spanish), hallName);
         return new CancelledScreeningDto(
-            dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status,
+            dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.HallName, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status,
             dto.IsSpectatorDay, counterRefunds);
     }
 
-    private static UpdatedScreeningDto ToUpdatedDto(Screening s, string movieTitle, int notified)
+    private static UpdatedScreeningDto ToUpdatedDto(Screening s, string movieTitle, string hallName, int notified)
     {
-        var dto = ToDto(s, movieTitle);
+        var dto = ToDto(s, movieTitle, hallName);
         return new UpdatedScreeningDto(
-            dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status,
+            dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.HallName, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status,
             dto.IsSpectatorDay, notified);
     }
 
-    private static ScreeningDto ToDto(Screening s, string movieTitle) =>
-        new(s.Id, s.MovieId, movieTitle, s.AuditoriumId, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString());
+    private static ScreeningDto ToDto(Screening s, string movieTitle, string hallName) =>
+        new(s.Id, s.MovieId, movieTitle, s.AuditoriumId, hallName, s.StartsAt, s.EndsAt, s.Price, s.Status.ToString());
 }

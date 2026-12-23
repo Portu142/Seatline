@@ -6,8 +6,8 @@ using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Sales;
 
-/// <summary>A Scheduled screening with its film (in the request language) and the hall's seat count.</summary>
-public sealed record SaleScreening(Guid Id, Guid MovieId, string MovieTitle, DateTimeOffset StartsAt, int Capacity);
+/// <summary>A Scheduled screening with its film (in the request language) and the hall's stored name and seat count.</summary>
+public sealed record SaleScreening(Guid Id, Guid MovieId, string MovieTitle, DateTimeOffset StartsAt, string HallName, int Capacity);
 
 /// <summary>What a screening sold: Valid and Used tickets of Paid orders, and the part sold at the counter.</summary>
 public sealed record SoldCount(Guid ScreeningId, int Sold, decimal Revenue, int CounterSold, decimal CounterRevenue);
@@ -33,7 +33,8 @@ public static class SaleRows
                     s.MovieId,
                     spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
                     s.StartsAt,
-                    a.Rows * a.SeatsPerRow));
+                    a.Name,
+                    a.Capacity));
 
     /// <summary>The sale figures of each given screening that sold anything.</summary>
     public static Task<Dictionary<Guid, SoldCount>> SoldByScreeningAsync(

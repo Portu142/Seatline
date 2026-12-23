@@ -49,6 +49,7 @@ export interface Screening {
   id: string
   movieId: string
   auditoriumId: string
+  hallName: string
   startsAt: string
   endsAt: string
   price: number
@@ -57,6 +58,8 @@ export interface Screening {
 
 export interface AdminScreening extends Screening {
   movieTitle: string
+  /** Seats in its hall. */
+  capacity: number
   heldSeats: number
   soldSeats: number
   /** Paid orders on this screening; cancelling it refunds each one. */
@@ -101,14 +104,18 @@ export interface Seat {
   id: string
   row: string
   number: number
+  line: number
+  column: number
   kind: string
 }
 
 export interface Auditorium {
   id: string
   name: string
-  rows: number
-  seatsPerRow: number
+  lines: number
+  columns: number
+  capacity: number
+  active: boolean
   seats: Seat[]
 }
 
@@ -157,6 +164,8 @@ export type MovieFormValues = z.infer<typeof movieSchema>
 
 export const queryKeys = {
   movies: ['movies'] as const,
+  /** The screenings of every day in the box office. */
+  allAdminScreenings: ['admin-screenings'] as const,
   adminScreenings: (date: string) => ['admin-screenings', date] as const,
   auditoriums: ['auditoriums'] as const,
   screenings: ['screenings'] as const,

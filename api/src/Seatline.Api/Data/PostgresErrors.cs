@@ -8,6 +8,20 @@ public static class PostgresErrors
     public static bool IsUniqueViolation(DbUpdateException e) =>
         e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 
+    /// <summary>A violation of that index, from a save or from a statement run on its own.</summary>
+    public static bool IsUniqueViolationOf(Exception e, string index) =>
+        (e as PostgresException ?? e.InnerException) is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+        } violation && violation.ConstraintName == index;
+
+    /// <summary>A foreign key violation, from a save or from a statement run on its own.</summary>
+    public static bool IsForeignKeyViolation(Exception e) =>
+        (e as PostgresException ?? e.InnerException) is PostgresException
+        {
+            SqlState: PostgresErrorCodes.ForeignKeyViolation,
+        };
+
     public static bool IsExclusionViolation(DbUpdateException e) =>
         e.InnerException is PostgresException { SqlState: PostgresErrorCodes.ExclusionViolation };
 

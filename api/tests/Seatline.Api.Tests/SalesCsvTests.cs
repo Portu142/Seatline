@@ -21,11 +21,13 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static ScreeningSalesDto Row(string title = "Dune", int capacity = 80, int sold = 10, decimal revenue = 8.5m) =>
+    private static ScreeningSalesDto Row(
+        string title = "Dune", int capacity = 80, int sold = 10, decimal revenue = 8.5m, string hall = "Hall 1") =>
         new(
             Guid.NewGuid(),
             title,
             new DateTimeOffset(2047, 3, 10, 18, 30, 0, TimeSpan.FromHours(1)).ToUniversalTime(),
+            hall,
             capacity,
             sold,
             revenue,
@@ -40,8 +42,8 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
         var text = Text(SalesCsv.Write([Row()], spanish: false, Madrid));
 
         Assert.Equal(
-            "Date,Start,Film,Seats,Tickets sold,Occupancy %,Revenue,Counter tickets,Counter revenue\r\n"
-            + "2047-03-10,18:30,Dune,80,10,12.5,8.50,2,17.00\r\n",
+            "Date,Start,Film,Seats,Tickets sold,Occupancy %,Revenue,Counter tickets,Counter revenue,Hall\r\n"
+            + "2047-03-10,18:30,Dune,80,10,12.5,8.50,2,17.00,Hall 1\r\n",
             text);
     }
 
@@ -51,8 +53,8 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
         var text = Text(SalesCsv.Write([Row()], spanish: true, Madrid));
 
         Assert.Equal(
-            "Fecha;Hora;Película;Butacas;Entradas vendidas;Ocupación %;Ingresos;Entradas taquilla;Ingresos taquilla\r\n"
-            + "2047-03-10;18:30;Dune;80;10;12,5;8,50;2;17,00\r\n",
+            "Fecha;Hora;Película;Butacas;Entradas vendidas;Ocupación %;Ingresos;Entradas taquilla;Ingresos taquilla;Sala\r\n"
+            + "2047-03-10;18:30;Dune;80;10;12,5;8,50;2;17,00;Sala 1\r\n",
             text);
     }
 
@@ -87,6 +89,16 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
         var text = Text(SalesCsv.Write([Row(title)], spanish: false, Madrid));
 
         Assert.Contains($",{expected},", text);
+    }
+
+    [Theory]
+    [InlineData(false, ",'=1+1\r\n")]
+    [InlineData(true, ";'=1+1\r\n")]
+    public void Neutralises_a_hall_named_like_a_formula(bool spanish, string ending)
+    {
+        var text = Text(SalesCsv.Write([Row(hall: "=1+1")], spanish, Madrid));
+
+        Assert.EndsWith(ending, text);
     }
 
     [Fact]
@@ -156,9 +168,9 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
             Id = Guid.NewGuid(),
             OrderId = order.Id,
             ScreeningId = screeningId,
-            SeatId = HallLayout.SeatId(((char)('A' + i / HallLayout.SeatsPerRow)).ToString(), i % HallLayout.SeatsPerRow + 1),
-            Row = ((char)('A' + i / HallLayout.SeatsPerRow)).ToString(),
-            Number = i % HallLayout.SeatsPerRow + 1,
+            SeatId = HallLayout.Seats()[i].Id,
+            Row = HallLayout.Seats()[i].Row,
+            Number = HallLayout.Seats()[i].Number,
             TicketTypeId = DefaultTicketTypes.GeneralId,
             PaidPrice = price,
             Status = TicketStatus.Valid,
@@ -206,8 +218,8 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
         Assert.Equal("text/csv; charset=utf-8", response.Content.Headers.ContentType!.ToString());
         var lines = Text(await response.Content.ReadAsByteArrayAsync(Ct)).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(3, lines.Length);
-        Assert.StartsWith($"{day:yyyy-MM-dd},18:30,Csv early film,{HallLayout.Rows * HallLayout.SeatsPerRow},3,", lines[1]);
-        Assert.EndsWith(",25.50,0,0.00", lines[1]);
+        Assert.StartsWith($"{day:yyyy-MM-dd},18:30,Csv early film,{HallLayout.Plan.Capacity},3,", lines[1]);
+        Assert.EndsWith(",25.50,0,0.00,Hall 1", lines[1]);
         Assert.StartsWith($"{day.AddDays(1):yyyy-MM-dd},21:00,Csv late film,", lines[2]);
         Assert.DoesNotContain("cancelled", string.Join('\n', lines));
         Assert.DoesNotContain("outside", string.Join('\n', lines));

@@ -182,6 +182,34 @@ public sealed class ActivityCatalogTests(SeatlineApiFactory factory)
         Assert.Equal(0, await CountByLabelAsync(name));
     }
 
+    [Fact]
+    public async Task Hall_actions_are_recorded_under_the_halls_category()
+    {
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+        var response = await admin.PostAsJsonAsync("/api/admin/auditoriums", new SaveHallRequest("sala 601", ["SSS"]), Ct);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var hall = (await response.Content.ReadFromJsonAsync<HallDto>(Ct))!;
+        var url = $"/api/admin/auditoriums/{hall.Id}";
+        await admin.PutAsJsonAsync(url, new SaveHallRequest("Sala Verde", ["SS"]), Ct);
+        await admin.PostAsync($"{url}/deactivate", null, Ct);
+        await admin.PostAsync($"{url}/activate", null, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync(url, Ct)).StatusCode);
+
+        var entries = await EntriesAsync(hall.Id);
+        Assert.Equal(
+            [
+                "hall.activated Sala Verde", "hall.created Hall 601", "hall.deactivated Sala Verde",
+                "hall.deleted Sala Verde", "hall.updated Sala Verde",
+            ],
+            entries.Select(e => $"{e.Action} {e.SubjectLabel}").Order(StringComparer.Ordinal));
+
+        var (from, to) = (entries[0].At.AddDays(-1), entries[^1].At.AddDays(1));
+        var page = (await admin.GetFromJsonAsync<ActivityPageDto>(
+            $"/api/admin/activity?from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}&category=halls", Ct))!;
+        Assert.All(page.Entries, e => Assert.StartsWith("hall.", e.Action));
+        Assert.Equal(5, page.Entries.Count(e => e.SubjectId == hall.Id));
+    }
+
     private static CouponRequest ValidCoupon(string? code = null) =>
         new(code ?? "A" + Guid.NewGuid().ToString("N")[..10], "Percent", 15, 10, null);
 

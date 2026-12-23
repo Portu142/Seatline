@@ -17,6 +17,7 @@ const day: DaySales = {
       screeningId: 's1',
       movieTitle: 'Dune',
       startsAt: '2026-12-12T18:00:00Z',
+      hallName: 'Hall 3',
       capacity: 200,
       ticketsSold: 6,
       revenue: 51,
@@ -44,6 +45,7 @@ test('the day and each screening split online and counter tickets and show count
   expect(text).toContain('Online 6 · Counter 4')
   expect(text).toContain(t.sales.counterRevenue(formatEuro(34)))
   const row = kit.container.querySelector('ul li')!.textContent ?? ''
+  expect(row).toContain('Hall 3')
   expect(row).toContain('Online 5 · Counter 1')
   expect(row).toContain(t.sales.counterRevenue(formatEuro(8.5)))
 })

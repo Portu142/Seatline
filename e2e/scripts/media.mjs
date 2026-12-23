@@ -62,14 +62,18 @@ const login = (email) => api('/api/auth/login', { method: 'POST', body: { email,
 
 const cinemaDay = (instant) => new Date(instant).toLocaleDateString('en-CA', { timeZone: zone })
 
-/** Today's screening with the fullest hall that has not started: the GIF buys there and the door admits it. */
+/** Today's screening of Hall 1 with most seats taken that has not started: the GIF buys there and the door admits it. */
 async function pickScreening() {
   const screenings = await api('/api/screenings')
   const today = cinemaDay(Date.now())
   const candidates = screenings.filter(
-    (s) => s.status === 'Scheduled' && new Date(s.startsAt) > new Date() && cinemaDay(s.startsAt) === today,
+    (s) =>
+      s.hallName === 'Hall 1' &&
+      s.status === 'Scheduled' &&
+      new Date(s.startsAt) > new Date() &&
+      cinemaDay(s.startsAt) === today,
   )
-  if (candidates.length === 0) throw new Error('No screening left today: run the script earlier in the day.')
+  if (candidates.length === 0) throw new Error('No screening left today in Hall 1: run the script earlier in the day.')
   let best = null
   for (const screening of candidates) {
     const map = await api(`/api/screenings/${screening.id}/seats`)
@@ -83,7 +87,8 @@ async function pickScreening() {
 function middleSeats(map, count) {
   const rows = [...new Set(map.seats.map((seat) => seat.row))]
   const middleRow = (rows.length - 1) / 2
-  const middleSeat = (map.seatsPerRow + 1) / 2
+  const seatsPerRow = Math.max(...map.seats.map((seat) => seat.number))
+  const middleSeat = (seatsPerRow + 1) / 2
   let best = null
   for (const [rowIndex, row] of rows.entries()) {
     const seats = map.seats.filter((seat) => seat.row === row).sort((a, b) => a.number - b.number)
@@ -91,7 +96,7 @@ function middleSeats(map, count) {
       const run = seats.slice(start, start + count)
       if (run.some((seat) => seat.state !== 'available' || seat.kind !== 'Standard')) continue
       // Stay on one side of the aisle.
-      if (run[0].number <= map.seatsPerRow / 2 && run[count - 1].number > map.seatsPerRow / 2) continue
+      if (run[0].number <= seatsPerRow / 2 && run[count - 1].number > seatsPerRow / 2) continue
       const centre = (run[0].number + run[count - 1].number) / 2
       const distance = Math.abs(rowIndex - middleRow - 1) * 2 + Math.abs(centre - middleSeat)
       if (!best || distance < best.distance) best = { run, distance }

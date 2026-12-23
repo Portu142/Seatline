@@ -15,7 +15,8 @@ namespace Seatline.Api.Tests;
 
 /// <summary>
 /// Each test seeds a brand-new database on the shared Testcontainers server, so the demo week never
-/// collides with the screenings other tests create in the shared database.
+/// collides with the screenings other tests create in the shared database. The times and days checked here are Hall 1's;
+/// <see cref="DemoHallTests"/> has the other two halls.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncLifetime
@@ -46,6 +47,9 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
     public async ValueTask DisposeAsync() => await _db.DisposeAsync();
 
     private static FakeTimeProvider ClockAt(string utc) => new(DateTimeOffset.Parse(utc));
+
+    private Task<List<DateTimeOffset>> HallOneStartsAsync() => _db.Screenings
+        .Where(s => s.AuditoriumId == HallLayout.AuditoriumId).Select(s => s.StartsAt).ToListAsync(Ct);
 
     private static DateOnly LocalDay(DateTimeOffset instant) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, Madrid).DateTime);
@@ -81,7 +85,7 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2026-12-01T08:00:00Z"), Options, Ct);
 
         Assert.Equal(6, await _db.Movies.CountAsync(Ct));
-        var starts = await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct);
+        var starts = await HallOneStartsAsync();
         Assert.Equal(14 * 4, starts.Count);
         Assert.Equal(14, starts.Select(LocalDay).Distinct().Count());
         Assert.Equal(new DateOnly(2026, 11, 24), starts.Select(LocalDay).Min());
@@ -96,7 +100,7 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         var first = await _db.Screenings.OrderBy(s => s.StartsAt).FirstAsync(Ct);
         Assert.Equal(DateTimeOffset.Parse("2026-11-24T15:00:00Z"), first.StartsAt);
 
-        var locals = (await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct))
+        var locals = (await HallOneStartsAsync())
             .Select(s => TimeZoneInfo.ConvertTime(s, Madrid).TimeOfDay)
             .Distinct()
             .Order()
@@ -124,7 +128,7 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         // 19:00 Madrid on 2026-12-01: the 16:00 and 18:30 slots are gone.
         await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2026-12-01T18:00:00Z"), Options, Ct);
 
-        var today = (await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct))
+        var today = (await HallOneStartsAsync())
             .Where(s => LocalDay(s) == new DateOnly(2026, 12, 1))
             .ToList();
         Assert.Equal(2, today.Count);
@@ -153,7 +157,7 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         clock.Advance(TimeSpan.FromDays(2));
         await DemoCatalogSeeder.SeedAsync(_db, clock, Options, Ct);
 
-        var starts = await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct);
+        var starts = await HallOneStartsAsync();
         var perDay = starts.GroupBy(LocalDay).ToDictionary(g => g.Key, g => g.Count());
         Assert.Equal(new DateOnly(2026, 12, 9), perDay.Keys.Max());
         Assert.Equal(16, perDay.Count);
@@ -167,10 +171,13 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         // The exclusion constraint would make SaveChanges throw; this also checks the end times by hand.
         await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2026-12-01T08:00:00Z"), Options, Ct);
 
-        var all = await _db.Screenings.OrderBy(s => s.StartsAt).ToListAsync(Ct);
-        for (var i = 1; i < all.Count; i++)
+        foreach (var hall in (await _db.Screenings.OrderBy(s => s.StartsAt).ToListAsync(Ct)).GroupBy(s => s.AuditoriumId))
         {
-            Assert.True(all[i].StartsAt >= all[i - 1].EndsAt, $"Screening {i} overlaps the previous one");
+            var all = hall.ToList();
+            for (var i = 1; i < all.Count; i++)
+            {
+                Assert.True(all[i].StartsAt >= all[i - 1].EndsAt, $"Screening {i} overlaps the previous one");
+            }
         }
     }
 
@@ -205,7 +212,7 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
 
         await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2026-12-01T08:00:00Z"), Options, Ct);
 
-        var starts = await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct);
+        var starts = await HallOneStartsAsync();
         var firstDay = starts
             .Where(s => LocalDay(s) == new DateOnly(2026, 12, 1))
             .Select(s => TimeZoneInfo.ConvertTime(s, Madrid).TimeOfDay)
@@ -263,7 +270,7 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
     {
         await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2041-06-15T10:00:00Z"), Options, Ct);
 
-        var starts = (await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct))
+        var starts = (await HallOneStartsAsync())
             .Select(s => TimeZoneInfo.ConvertTime(s, Madrid).DateTime)
             .ToList();
         TimeSpan[] slots = [new(16, 0, 0), new(18, 30, 0), new(21, 0, 0), new(23, 15, 0)];
@@ -284,7 +291,7 @@ public sealed class DemoCatalogSeederTests(SeatlineApiFactory factory) : IAsyncL
         // Madrid leaves summer time on 27 Oct 2041, inside the week that is seeded backwards from 1 Nov.
         await DemoCatalogSeeder.SeedAsync(_db, ClockAt("2041-11-01T10:00:00Z"), Options, Ct);
 
-        var starts = await _db.Screenings.Select(s => s.StartsAt).ToListAsync(Ct);
+        var starts = await HallOneStartsAsync();
         Assert.Contains(starts, s => LocalDay(s) == new DateOnly(2041, 10, 26));
         Assert.Contains(starts, s => LocalDay(s) == new DateOnly(2041, 10, 28));
         TimeSpan[] slots = [new(16, 0, 0), new(18, 30, 0), new(21, 0, 0), new(23, 15, 0)];

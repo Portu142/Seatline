@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
+using Seatline.Api.Catalog;
 using Seatline.Api.Payments;
 using Seatline.Api.Tickets;
 
@@ -20,7 +20,7 @@ public interface ITicketEmailRenderer
 /// as the <c>src</c> of that ticket's QR image: the sender swaps it for a <c>cid:</c> reference, the viewer for a
 /// <c>data:</c> URI. The PDF with every ticket travels as an attachment.
 /// </summary>
-public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
+public sealed class TicketEmailRenderer : ITicketEmailRenderer
 {
     private const string Paper = "#edf1ec";
     private const string Ink = "#1c2754";
@@ -54,7 +54,7 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         Subject: title => $"Your tickets for {title}",
         Heading: "Your tickets are ready",
         Intro: "Thanks for booking with Seatline. Here are your tickets, one QR code per seat.",
-        HallName: name => name,
+        HallName: name => HallNames.Show(name, spanish: false),
         Row: "Row",
         Seat: "Seat",
         Type: "Type",
@@ -80,7 +80,7 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
         Subject: title => $"Tus entradas para {title}",
         Heading: "Tus entradas están listas",
         Intro: "Gracias por reservar en Seatline. Aquí tienes tus entradas, un código QR por butaca.",
-        HallName: name => HallPrefix().Replace(name, "Sala"),
+        HallName: name => HallNames.Show(name, spanish: true),
         Row: "Fila",
         Seat: "Butaca",
         Type: "Tipo",
@@ -279,7 +279,4 @@ public sealed partial class TicketEmailRenderer : ITicketEmailRenderer
             .AppendLine(copy.Pdf);
         return text.ToString();
     }
-
-    [GeneratedRegex(@"^Hall\b")]
-    private static partial Regex HallPrefix();
 }

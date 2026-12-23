@@ -131,8 +131,9 @@ public sealed class MovieTests(SeatlineApiFactory factory)
 
         var hall = Assert.Single(halls);
         Assert.Equal(200, hall.Seats.Count);
-        Assert.Equal(10, hall.Rows);
-        Assert.Equal(20, hall.SeatsPerRow);
+        Assert.Equal((10, 21, 200, true), (hall.Lines, hall.Columns, hall.Capacity, hall.Active));
+        Assert.Equal(
+            HallLayout.Seats().Select(s => (s.Id, s.Line, s.Column)), hall.Seats.Select(s => (s.Id, s.Line, s.Column)));
         Assert.Equal(("A", 1), (hall.Seats[0].Row, hall.Seats[0].Number));
         Assert.Equal(("J", 20), (hall.Seats[^1].Row, hall.Seats[^1].Number));
         Assert.Equal("Standard", hall.Seats[0].Kind);

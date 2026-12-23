@@ -12,11 +12,12 @@ using Seatline.Api.Tickets;
 namespace Seatline.Api.Data;
 
 /// <summary>
-/// Sells seats in the demo week so every screen (seat map, occupancy, sales, "My tickets", door) shows a cinema in
-/// use. It writes exactly the rows a confirmed purchase produces (a Paid simulated order with its seats, one Sold
-/// reservation and one ticket per seat) but never an email to send. Buyers are hidden audience accounts, plus a
-/// small history for <c>customer@</c>, whose two orders get a <see cref="OutgoingEmailStatus.NotSent"/> email row
-/// (composed like <see cref="TicketBackfill"/> does, never claimed by the sender) so the in-app viewer can show it.
+/// Sells seats in the demo halls (<see cref="DemoHalls"/>) so every screen (seat map, occupancy, sales, "My tickets",
+/// door) shows a cinema in use. It writes exactly the rows a confirmed purchase produces (a Paid simulated order with
+/// its seats, one Sold reservation and one ticket per seat) but never an email to send. Buyers are hidden audience
+/// accounts, plus a small history for <c>customer@</c>, whose two orders get a
+/// <see cref="OutgoingEmailStatus.NotSent"/> email row (composed like <see cref="TicketBackfill"/> does, never claimed
+/// by the sender) so the in-app viewer can show it.
 /// On a first fill, <see cref="CancelledOrders"/> orders of upcoming screenings are shown as cancelled by their
 /// customer (Refunded, tickets Cancelled, seats free, a NotSent confirmation and cancellation row each). A screening
 /// is filled only while it has no order (any status) and no reservation, so real sales are never mixed with seeded
@@ -26,7 +27,8 @@ namespace Seatline.Api.Data;
 /// gets <see cref="PartlyCancelledOrders"/> order that stays Paid but whose last seat was cancelled (a Refunded
 /// record that does not close the order, that ticket Cancelled, its seat free, a NotSent cancellation row). One more
 /// upcoming screening gets <see cref="CounterOrders"/> counter sales by <c>admin@</c> (cash and card, with and without
-/// an address for the tickets): Paid, no customer, tickets Valid, and never an email row.
+/// an address for the tickets): Paid, no customer, tickets Valid, and never an email row. All these special orders are
+/// in Hall 1, which is filled first: it sells the same with the other halls as without them.
 /// </summary>
 public static class DemoSalesSeeder
 {
@@ -41,8 +43,8 @@ public static class DemoSalesSeeder
     /// <summary>How many seeded orders are counter sales: cash with and without an email, card with and without.</summary>
     public const int CounterOrders = 4;
 
-    /// <summary>Seats every upcoming screening keeps free, so the demo can always buy (the 85 % cap leaves 30).</summary>
-    public const int MinFreeSeatsUpcoming = 30;
+    /// <summary>Share of the hall every upcoming screening keeps free, so the demo can always buy.</summary>
+    public const int FreePercentUpcoming = 15;
 
     /// <summary>
     /// Payment ids of seeded orders start with this, unlike real simulated payments (<c>sim_pay_</c>) and Stripe
@@ -65,8 +67,6 @@ public static class DemoSalesSeeder
     private const double NoShowChance = 0.1;
     private const double ReducedChance = 0.2;
     private const double CouponChance = 0.15;
-    private const int HallSeats = HallLayout.Rows * HallLayout.SeatsPerRow;
-    private const int HalfRow = HallLayout.SeatsPerRow / 2;
 
     private static readonly string[] AudienceNames =
     [
@@ -84,6 +84,9 @@ public static class DemoSalesSeeder
     ];
 
     public static string AudienceEmail(int n) => $"audience-{n}@seatline.invalid";
+
+    /// <summary>The seats an upcoming screening keeps free in a hall of that capacity, rounded up (30 in Hall 1).</summary>
+    public static int FreeSeatsUpcoming(int capacity) => (capacity * FreePercentUpcoming + 99) / 100;
 
     public static string PaymentId(Guid orderId) => $"{PaymentIdPrefix}{orderId:N}";
 
@@ -152,14 +155,14 @@ public static class DemoSalesSeeder
         var windowEnd = DemoCatalogSeeder.ToUtc(today.AddDays(-DemoCatalogSeeder.DaysBack), TimeSpan.Zero, zone);
 
         var screenings = await db.Screenings.AsNoTracking()
-            .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
+            .Where(s => DemoHalls.Ids.Contains(s.AuditoriumId)
                 && s.Status == ScreeningStatus.Scheduled
                 && s.StartsAt >= windowStart
                 && s.StartsAt < windowEnd
                 && !db.Orders.Any(o => o.ScreeningId == s.Id)
                 && !db.SeatReservations.Any(r => r.ScreeningId == s.Id))
             .OrderBy(s => s.StartsAt)
-            .Select(s => new Candidate(s.Id, s.StartsAt, s.Price))
+            .Select(s => new Candidate(s.Id, s.AuditoriumId, s.StartsAt, s.Price))
             .ToListAsync(ct);
         var admin = (await users.FindByEmailAsync(AdminEmail))?.Id;
         var filled = 0;
@@ -168,10 +171,11 @@ public static class DemoSalesSeeder
             var audience = await EnsureAudienceAsync(users, clock, ct);
             var validator = (await users.FindByEmailAsync(ValidatorEmail))?.Id;
             var pricing = await PricingPlan.LoadAsync(db, today, ct);
-            foreach (var screening in screenings)
+            var halls = await HallSeats.LoadAsync(db, ct);
+            foreach (var screening in HallOneFirst(screenings, s => s.HallId))
             {
                 if (await FillAsync(
-                    db, null, null, screening, audience, null, validator, pricing, now, zone,
+                    db, null, null, screening, halls[screening.HallId], audience, null, validator, pricing, now, zone,
                     false, false, admin, ct, history: true))
                 {
                     filled++;
@@ -192,23 +196,25 @@ public static class DemoSalesSeeder
     /// Gives the days the fortnight seeder filled (its past week, and on a long-lived database every day it filled
     /// earlier) their counter sales: in each started screening that has seeded orders and no counter order, every
     /// <see cref="HistoryCounterEvery"/>-th Paid seeded order (by id) without a refund, a coupon or <c>customer@</c>
-    /// becomes a whole counter order, cash and card in turn. Seats, tickets and revenue stay as they were; a later run
-    /// finds a counter order in each such screening and changes nothing.
+    /// becomes a whole counter order, cash and card in turn. Seats, tickets and revenue stay as they were. A screening
+    /// with fewer such orders than that gets none, on a later run either; in the others that run finds a counter order
+    /// and changes nothing.
     /// </summary>
     private static async Task ConvertPastFortnightToCounterAsync(
         AppDbContext db, Guid sellerId, Guid? customerId, DateTimeOffset now, DateTimeOffset windowStart, CancellationToken ct)
     {
-        var screeningIds = await db.Screenings.AsNoTracking()
-            .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
+        var screenings = await db.Screenings.AsNoTracking()
+            .Where(s => DemoHalls.Ids.Contains(s.AuditoriumId)
                 && s.StartsAt >= windowStart
                 && s.StartsAt < now
-                && db.Orders.Any(o => o.ScreeningId == s.Id && o.ProviderPaymentId!.StartsWith(PaymentIdPrefix))
+                && db.Orders.Count(o => o.ScreeningId == s.Id && o.ProviderPaymentId!.StartsWith(PaymentIdPrefix))
+                    >= HistoryCounterEvery
                 && !db.Orders.Any(o => o.ScreeningId == s.Id && o.Provider == PaymentProviders.Counter))
             .OrderBy(s => s.StartsAt)
-            .Select(s => s.Id)
+            .Select(s => new { s.Id, s.AuditoriumId })
             .ToListAsync(ct);
         var method = PaymentMethods.Cash;
-        foreach (var screeningId in screeningIds)
+        foreach (var screeningId in HallOneFirst(screenings, s => s.AuditoriumId).Select(s => s.Id))
         {
             var orders = await db.Orders
                 .Where(o => o.ScreeningId == screeningId
@@ -263,6 +269,13 @@ public static class DemoSalesSeeder
         }
     }
 
+    /// <summary>
+    /// Hall 1's first, then the rest, each part in the order given: what is handed out while seeding (coupon uses,
+    /// cash and card in turn) reaches Hall 1 as if it were alone.
+    /// </summary>
+    private static IEnumerable<T> HallOneFirst<T>(IEnumerable<T> screenings, Func<T, Guid> hallId) =>
+        screenings.OrderBy(s => hallId(s) != HallLayout.AuditoriumId);
+
     private static async Task<int> FillEligibleAsync(
         AppDbContext db,
         UserManager<AppUser> users,
@@ -279,14 +292,14 @@ public static class DemoSalesSeeder
         var windowEnd = DemoCatalogSeeder.ToUtc(today.AddDays(DemoCatalogSeeder.DaysAhead), TimeSpan.Zero, zone);
 
         var screenings = await db.Screenings.AsNoTracking()
-            .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
+            .Where(s => DemoHalls.Ids.Contains(s.AuditoriumId)
                 && s.Status == ScreeningStatus.Scheduled
                 && s.StartsAt >= windowStart
                 && s.StartsAt < windowEnd
                 && !db.Orders.Any(o => o.ScreeningId == s.Id)
                 && !db.SeatReservations.Any(r => r.ScreeningId == s.Id))
             .OrderBy(s => s.StartsAt)
-            .Select(s => new Candidate(s.Id, s.StartsAt, s.Price))
+            .Select(s => new Candidate(s.Id, s.AuditoriumId, s.StartsAt, s.Price))
             .ToListAsync(ct);
         if (screenings.Count == 0)
         {
@@ -297,28 +310,32 @@ public static class DemoSalesSeeder
         var validator = (await users.FindByEmailAsync(ValidatorEmail))?.Id;
         var pricing = await PricingPlan.LoadAsync(db, today, ct);
 
-        // customer@ gets a tidy history (one upcoming order, one past order with used tickets) only on a clean account.
+        var halls = await HallSeats.LoadAsync(db, ct);
+
+        // The special orders are Hall 1's. customer@ gets a tidy history (one upcoming order, one past order with used
+        // tickets) only on a clean account.
+        var hallOne = screenings.Where(s => s.HallId == HallLayout.AuditoriumId).ToList();
         var customer = await users.FindByEmailAsync(CustomerEmail);
         Candidate? customerUpcoming = null;
         Candidate? customerPast = null;
         if (customer is not null && !await db.Orders.AnyAsync(o => o.UserId == customer.Id, ct))
         {
-            var upcoming = screenings.Where(s => s.StartsAt > now).ToList();
+            var upcoming = hallOne.Where(s => s.StartsAt > now).ToList();
             customerUpcoming = upcoming.FirstOrDefault(s => s.StartsAt > now.AddDays(1)) ?? upcoming.LastOrDefault();
-            var past = screenings.Where(s => s.StartsAt < now).ToList();
+            var past = hallOne.Where(s => s.StartsAt < now).ToList();
             customerPast = past.LastOrDefault(s => s.StartsAt < now.AddHours(-3)) ?? past.FirstOrDefault();
         }
 
-        var cancelling = await CancellationScreeningsAsync(db, screenings, now, ct);
-        var partly = await PartialCancellationScreeningAsync(db, screenings, cancelling, now, ct);
+        var cancelling = await CancellationScreeningsAsync(db, hallOne, now, ct);
+        var partly = await PartialCancellationScreeningAsync(db, hallOne, cancelling, now, ct);
         var admin = (await users.FindByEmailAsync(AdminEmail))?.Id;
-        var counter = admin is null ? null : await CounterScreeningAsync(db, screenings, cancelling, partly, now, ct);
+        var counter = admin is null ? null : await CounterScreeningAsync(db, hallOne, cancelling, partly, now, ct);
         var filled = 0;
-        foreach (var screening in screenings)
+        foreach (var screening in HallOneFirst(screenings, s => s.HallId))
         {
             Guid? customerId = screening == customerUpcoming || screening == customerPast ? customer!.Id : null;
             if (await FillAsync(
-                db, documents, composer, screening, audience, customerId, validator, pricing, now, zone,
+                db, documents, composer, screening, halls[screening.HallId], audience, customerId, validator, pricing, now, zone,
                 cancelling.Contains(screening), screening == partly, screening == counter ? admin : null, ct))
             {
                 filled++;
@@ -405,6 +422,7 @@ public static class DemoSalesSeeder
         TicketDocuments? documents,
         TicketEmailComposer? composer,
         Candidate screening,
+        HallSeats hall,
         IReadOnlyList<Guid> audience,
         Guid? customerId,
         Guid? validatorId,
@@ -430,16 +448,18 @@ public static class DemoSalesSeeder
             }
 
             var started = screening.StartsAt <= now;
-            var plan = new SalePlan(screening, now, started, validatorId, pricing, new Random(Seed(screening.Id)));
-            var target = (int)Math.Round(TargetFill(screening.Id, screening.StartsAt, zone) * HallSeats);
+            var plan = new SalePlan(
+                screening, hall, now, started, validatorId, pricing, new Random(Seed(screening.Id)));
+            var target = (int)Math.Round(TargetFill(screening.Id, screening.StartsAt, zone) * hall.Capacity);
             if (!started && !history)
             {
-                target = Math.Min(target, HallSeats - MinFreeSeatsUpcoming);
+                target = Math.Min(target, hall.Capacity - FreeSeatsUpcoming(hall.Capacity));
             }
 
             if (customerId is { } customer)
             {
-                var (order, tickets) = plan.Add(db, customer, ["F9", "F10"], OrderLanguages.Spanish, forceUsed: true, allowCoupon: false);
+                var (order, tickets) = plan.Add(
+                    db, customer, plan.CustomerSeats(), OrderLanguages.Spanish, forceUsed: true, allowCoupon: false);
                 var document = await documents!.ForIssuedAsync(order, tickets, ct);
                 db.OutgoingEmails.Add(composer!.Compose(document, sendingEnabled: false, order.PaidAt!.Value));
             }
@@ -723,7 +743,57 @@ public static class DemoSalesSeeder
 
     private sealed record CounterSale(string Method, string? Email);
 
-    private sealed record Candidate(Guid Id, DateTimeOffset StartsAt, decimal Price);
+    private sealed record Candidate(Guid Id, Guid HallId, DateTimeOffset StartsAt, decimal Price);
+
+    /// <summary>The seats of a hall as they are sold: by row, and in each row by block, the seats between two gaps.</summary>
+    private sealed class HallSeats
+    {
+        private HallSeats(IEnumerable<Seat> seats)
+        {
+            Rows = [.. seats.GroupBy(s => s.Line).OrderBy(g => g.Key).Select(g => new HallRow([.. g.OrderBy(s => s.Column)]))];
+            Capacity = Rows.Sum(r => r.Seats.Count);
+            FirstMiddleRow = Rows.Count * 3 / 10;
+            LastMiddleRow = Math.Max(FirstMiddleRow, Rows.Count * 8 / 10 - 1);
+        }
+
+        public IReadOnlyList<HallRow> Rows { get; }
+
+        public int Capacity { get; }
+
+        /// <summary>The rows most people choose, by position: D to H of Hall 1's ten.</summary>
+        public int FirstMiddleRow { get; }
+
+        public int LastMiddleRow { get; }
+
+        /// <summary>The demo halls that exist, by id.</summary>
+        public static async Task<Dictionary<Guid, HallSeats>> LoadAsync(AppDbContext db, CancellationToken ct)
+        {
+            var seats = await db.Seats.AsNoTracking().Where(s => DemoHalls.Ids.Contains(s.AuditoriumId)).ToListAsync(ct);
+            return seats.GroupBy(s => s.AuditoriumId).ToDictionary(g => g.Key, g => new HallSeats(g));
+        }
+    }
+
+    private sealed class HallRow
+    {
+        private readonly IReadOnlyList<Seat>[] _blockOf;
+
+        public HallRow(IReadOnlyList<Seat> seats)
+        {
+            Seats = seats;
+            _blockOf =
+            [
+                .. seats.Select((seat, i) => (seat, gaps: seat.Column - i))
+                    .GroupBy(x => x.gaps, x => x.seat)
+                    .SelectMany(block => Enumerable.Repeat<IReadOnlyList<Seat>>([.. block], block.Count())),
+            ];
+        }
+
+        /// <summary>From left to right.</summary>
+        public IReadOnlyList<Seat> Seats { get; }
+
+        /// <summary>The block that holds the seat at a position of the row.</summary>
+        public IReadOnlyList<Seat> BlockAt(int position) => _blockOf[position];
+    }
 
     /// <summary>
     /// What seeded orders are priced with: the Reduced percentage read from the database and the demo coupon, if it
@@ -777,13 +847,17 @@ public static class DemoSalesSeeder
 
     /// <summary>The seats of one screening being sold, group by group, and the rows each group adds.</summary>
     private sealed class SalePlan(
-        Candidate screening, DateTimeOffset now, bool started, Guid? validatorId, PricingPlan pricing, Random random)
+        Candidate screening,
+        HallSeats hall,
+        DateTimeOffset now,
+        bool started,
+        Guid? validatorId,
+        PricingPlan pricing,
+        Random random)
     {
-        private const int PreferredFirstRow = 3; // D
-        private const int PreferredLastRow = 7; // H
         private const double MaxNoShowShare = 0.15;
 
-        private readonly bool[,] _taken = new bool[HallLayout.Rows, HallLayout.SeatsPerRow];
+        private readonly HashSet<Guid> _taken = [];
         private int _noShows;
 
         public Random Random { get; } = random;
@@ -799,37 +873,44 @@ public static class DemoSalesSeeder
             _ => 4,
         };
 
+        /// <summary>F9 and F10, or any two seats if Hall 1 was redrawn without them.</summary>
+        public IReadOnlyList<Seat> CustomerSeats()
+        {
+            var seats = hall.Rows.SelectMany(r => r.Seats).Where(s => s is { Row: "F", Number: 9 or 10 }).ToList();
+            return seats.Count == 2 ? seats : PickSeats(2);
+        }
+
         /// <summary>
-        /// Adjacent seats in one half of a row, usually rows D-H; when none fit, any free seats in rows D-H, then
+        /// Adjacent seats of one block, usually of a middle row; when none fit, any free seats in the middle rows, then
         /// anywhere. Empty only when the hall is full.
         /// </summary>
-        public IReadOnlyList<string> PickSeats(int size)
+        public IReadOnlyList<Seat> PickSeats(int size)
         {
             for (var attempt = 0; attempt < 24; attempt++)
             {
-                var row = Random.NextDouble() < 0.8
-                    ? Random.Next(PreferredFirstRow, PreferredLastRow + 1)
-                    : Random.Next(HallLayout.Rows);
-                var half = Random.Next(2) * HalfRow;
-                var starts = Enumerable.Range(half, HalfRow - size + 1)
-                    .Where(first => Enumerable.Range(first, size).All(seat => !_taken[row, seat]))
+                var row = hall.Rows[Random.NextDouble() < 0.8
+                    ? Random.Next(hall.FirstMiddleRow, hall.LastMiddleRow + 1)
+                    : Random.Next(hall.Rows.Count)];
+                // By seat, so a wide block is drawn more often than a narrow one.
+                var block = row.BlockAt(Random.Next(row.Seats.Count));
+                var starts = Enumerable.Range(0, Math.Max(0, block.Count - size + 1))
+                    .Where(first => block.Skip(first).Take(size).All(IsFree))
                     .ToList();
                 if (starts.Count > 0)
                 {
-                    var first = starts[Random.Next(starts.Count)];
-                    return [.. Enumerable.Range(first, size).Select(seat => Label(row, seat))];
+                    return [.. block.Skip(starts[Random.Next(starts.Count)]).Take(size)];
                 }
             }
 
-            var preferred = FreeSeats(PreferredFirstRow, PreferredLastRow).Take(size).ToList();
-            return preferred.Count == size ? preferred : [.. FreeSeats(0, HallLayout.Rows - 1).Take(size)];
+            var middle = FreeSeats(hall.FirstMiddleRow, hall.LastMiddleRow).Take(size).ToList();
+            return middle.Count == size ? middle : [.. FreeSeats(0, hall.Rows.Count - 1).Take(size)];
         }
 
         /// <summary>One purchase: the Paid order, its Sold reservations and its tickets (used at the door if past).</summary>
         public (Order Order, IReadOnlyList<Ticket> Tickets) Add(
             AppDbContext db,
             Guid userId,
-            IReadOnlyList<string> labels,
+            IReadOnlyList<Seat> seats,
             string language,
             bool forceUsed,
             bool allowCoupon,
@@ -846,13 +927,13 @@ public static class DemoSalesSeeder
             var holdId = Guid.CreateVersion7(createdAt);
 
             // Same draws whatever the data, so a missing type or coupon never shifts the rest of the sale.
-            var inputs = labels.Select(label =>
+            var inputs = seats.Select(seat =>
             {
                 var reduced = Random.NextDouble() < ReducedChance && pricing.ReducedPercent is not null;
                 return new PricedSeatInput(
-                    HallLayout.SeatId(label[..1], int.Parse(label[1..])),
-                    label[..1],
-                    int.Parse(label[1..]),
+                    seat.Id,
+                    seat.Row,
+                    seat.Number,
                     reduced ? DefaultTicketTypes.ReducedId : DefaultTicketTypes.GeneralId,
                     reduced ? pricing.ReducedPercent!.Value : 0);
             }).ToList();
@@ -972,12 +1053,8 @@ public static class DemoSalesSeeder
             }
 
             db.Tickets.AddRange(tickets);
-            foreach (var seat in order.Seats)
-            {
-                _taken[seat.Row[0] - 'A', seat.Number - 1] = true;
-            }
-
-            Sold += labels.Count;
+            _taken.UnionWith(seats.Select(s => s.Id));
+            Sold += seats.Count;
             return (order, tickets);
         }
 
@@ -993,20 +1070,9 @@ public static class DemoSalesSeeder
             return true;
         }
 
-        private IEnumerable<string> FreeSeats(int firstRow, int lastRow)
-        {
-            for (var row = firstRow; row <= lastRow; row++)
-            {
-                for (var seat = 0; seat < HallLayout.SeatsPerRow; seat++)
-                {
-                    if (!_taken[row, seat])
-                    {
-                        yield return Label(row, seat);
-                    }
-                }
-            }
-        }
+        private bool IsFree(Seat seat) => !_taken.Contains(seat.Id);
 
-        private static string Label(int row, int seat) => $"{(char)('A' + row)}{seat + 1}";
+        private IEnumerable<Seat> FreeSeats(int firstRow, int lastRow) =>
+            hall.Rows.Skip(firstRow).Take(lastRow - firstRow + 1).SelectMany(r => r.Seats).Where(IsFree);
     }
 }

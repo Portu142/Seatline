@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { apiFetch } from './api'
 import { formatDay, formatTime, localDate } from './dates'
+import { hallName } from './hallNames'
 
 export type VerdictResult = 'Valid' | 'AlreadyUsed' | 'NotValid'
 export type NotValidReason = 'forged' | 'unknown' | 'cancelled' | 'other_screening' | 'not_open_yet'
@@ -13,7 +14,7 @@ export interface TicketVerdict {
   usedAt: string | null
   /** Display name of the staff member who let the ticket in. */
   usedBy: string | null
-  otherScreening: { movieTitle: string; startsAt: string } | null
+  otherScreening: { movieTitle: string; startsAt: string; hallName: string } | null
   /** When the door starts admitting the screening; only with reason `not_open_yet`. */
   opensAt?: string | null
   /** The ticket's type, only on a Valid verdict; `requiresProof` means staff check the proof at the door. */
@@ -68,11 +69,19 @@ export const NEXT_SCREENING_LEAD_MS = 45 * 60_000
 
 /**
  * The screening the door most likely wants: the next to start once it is at most 45 minutes away, else the one in
- * progress, else the next to start, else the last of the day.
+ * progress, else the next to start, else the last of the day. With a `hall`, only its screenings count, unless it has
+ * none: the door of one hall must not move to the next start in another.
  */
-export function defaultScreening(screenings: DoorScreening[], now: Date): DoorScreening | null {
+export function defaultScreening(
+  screenings: DoorScreening[],
+  now: Date,
+  hall: string | null = null,
+): DoorScreening | null {
   const at = now.getTime()
-  const byStart = [...screenings].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
+  const inHall = screenings.filter((s) => s.hallName === hall)
+  const byStart = [...(inHall.length > 0 ? inHall : screenings)].sort(
+    (a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt),
+  )
   const next = byStart.find((s) => Date.parse(s.startsAt) > at)
   if (next && Date.parse(next.startsAt) - at <= NEXT_SCREENING_LEAD_MS) return next
   return (
@@ -170,9 +179,10 @@ function notValidDetail(verdict: TicketVerdict, now: Date): string {
       if (!other) return t.door.reasons.other
       const time = formatTime(other.startsAt)
       const day = localDate(other.startsAt)
+      const hall = hallName(other.hallName)
       return day === localDate(now.toISOString())
-        ? t.door.otherScreeningToday(other.movieTitle, time)
-        : t.door.otherScreeningOn(other.movieTitle, formatDay(day), time)
+        ? t.door.otherScreeningToday(other.movieTitle, time, hall)
+        : t.door.otherScreeningOn(other.movieTitle, formatDay(day), time, hall)
     }
     default:
       return t.door.reasons.other

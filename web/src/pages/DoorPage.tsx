@@ -8,6 +8,7 @@ import { LoadError } from '../components/LoadError'
 import { ApiError } from '../lib/api'
 import { formatTime } from '../lib/dates'
 import { cinemaDate, createDuplicateFilter, defaultScreening, doorApi, doorKeys, type TicketVerdict } from '../lib/door'
+import { hallName } from '../lib/hallNames'
 import { useOccupancyUpdates } from '../lib/useOccupancyUpdates'
 
 const CLOCK_TICK_MS = 60_000
@@ -45,9 +46,12 @@ export function DoorPage() {
   const screenings = useQuery({ queryKey: doorKeys.screenings(day), queryFn: () => doorApi.screenings(day) })
 
   const list = screenings.data ?? []
+  // The hall of the screening last shown. The queue at this door is for it, so the page never leaves it on its own.
+  const [hall, setHall] = useState<string | null>(null)
   // Until staff pick one, follow the default (see defaultScreening): the next show once it is 45 minutes away, else
-  // the one in progress, else the next to start.
-  const selected = list.find((s) => s.id === chosenId) ?? defaultScreening(list, now)
+  // the one in progress, else the next to start. The first one can be in any hall, the following ones in the same.
+  const selected = list.find((s) => s.id === chosenId) ?? defaultScreening(list, now, hall)
+  if (selected && selected.hallName !== hall) setHall(selected.hallName)
 
   const refetchCounters = useCallback(
     () => void queryClient.invalidateQueries({ queryKey: doorKeys.all }),
@@ -143,7 +147,7 @@ export function DoorPage() {
               >
                 {list.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {t.door.option(s.movieTitle, formatTime(s.startsAt), t.screeningForm.hallName(s.hallName))}
+                    {t.door.option(s.movieTitle, formatTime(s.startsAt), hallName(s.hallName))}
                   </option>
                 ))}
               </select>

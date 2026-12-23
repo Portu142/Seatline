@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
+using Seatline.Api.Door;
 using Seatline.Api.Payments;
 using Seatline.Api.Pricing;
 using Seatline.Api.Sales;
@@ -54,13 +55,13 @@ public sealed class OverviewTests(SeatlineApiFactory factory)
         db.Users.Where(u => u.Email == "admin@seatline.dev").Select(u => u.Id).SingleAsync(Ct));
 
     private async Task<Guid> NewScreeningAsync(
-        Film movie, DateTimeOffset startsAt, ScreeningStatus status = ScreeningStatus.Scheduled)
+        Film movie, DateTimeOffset startsAt, ScreeningStatus status = ScreeningStatus.Scheduled, Guid? hall = null)
     {
         var screening = new Screening
         {
             Id = Guid.NewGuid(),
             MovieId = movie.Id,
-            AuditoriumId = HallLayout.AuditoriumId,
+            AuditoriumId = hall ?? HallLayout.AuditoriumId,
             StartsAt = startsAt,
             EndsAt = startsAt.AddMinutes(100),
             Price = 8.50m,
@@ -107,9 +108,9 @@ public sealed class OverviewTests(SeatlineApiFactory factory)
             Id = Guid.NewGuid(),
             OrderId = order.Id,
             ScreeningId = screeningId,
-            SeatId = HallLayout.SeatId(((char)('A' + i / HallLayout.SeatsPerRow)).ToString(), i % HallLayout.SeatsPerRow + 1),
-            Row = ((char)('A' + i / HallLayout.SeatsPerRow)).ToString(),
-            Number = i % HallLayout.SeatsPerRow + 1,
+            SeatId = HallLayout.Seats()[i].Id,
+            Row = HallLayout.Seats()[i].Row,
+            Number = HallLayout.Seats()[i].Number,
             TicketTypeId = DefaultTicketTypes.GeneralId,
             PaidPrice = price,
             Status = ticketStatus,
@@ -175,6 +176,65 @@ public sealed class OverviewTests(SeatlineApiFactory factory)
         Assert.Equal(daily, overview.Totals.Revenue);
         Assert.Equal(new OverviewDayDto(from, 25.50m, 8.50m, 4, 200), overview.Days[0]);
         Assert.Equal(new OverviewDayDto(from.AddDays(1), 14m, 0m, 2, 200), overview.Days[1]);
+    }
+
+    [Fact]
+    public async Task Capacity_is_the_number_of_seats()
+    {
+        var day = new DateOnly(2047, 10, 8);
+        Assert.True(HallPlan.TryParse(
+            ["__SSSSS__", "_SSSSSSS_", "SSSSSSSSS", "SSSSSSSSS", "SSSSSSSSS", "AA_SSS_AA"], out var plan, out var error), error);
+        Assert.Equal((6, 9), (plan.Lines, plan.Columns));
+        var hall = new Auditorium
+        {
+            Id = Guid.NewGuid(),
+            Name = "Small hall",
+            Lines = plan.Lines,
+            Columns = plan.Columns,
+            Capacity = plan.Capacity,
+            Seats =
+            [
+                .. plan.Seats.Select(s => new Seat
+                {
+                    Id = Guid.NewGuid(), Row = s.Row, Number = s.Number, Line = s.Line, Column = s.Column, Kind = s.Kind,
+                }),
+            ],
+        };
+        await factory.WithDbAsync(async db =>
+        {
+            db.Auditoriums.Add(hall);
+            await db.SaveChangesAsync(Ct);
+        });
+        try
+        {
+            var screening = await NewScreeningAsync(await NewMovieAsync(), Local(day, 18), hall: hall.Id);
+
+            using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+            var occupancy = await admin.GetFromJsonAsync<OccupancyDto[]>($"/api/admin/occupancy?date={day:yyyy-MM-dd}", Ct);
+            Assert.Equal((screening, 46), (Assert.Single(occupancy!).ScreeningId, occupancy![0].Capacity));
+
+            var sales = (await admin.GetFromJsonAsync<DaySalesDto>($"/api/admin/sales?date={day:yyyy-MM-dd}", Ct))!;
+            Assert.Equal((46, 46), (sales.Capacity, Assert.Single(sales.Screenings).Capacity));
+
+            var overview = await OverviewAsync(day, day);
+            Assert.Equal(46, overview.Totals.Capacity);
+            Assert.Equal(46, Assert.Single(overview.Days).Capacity);
+            Assert.Equal(46, Assert.Single(overview.Movies).Capacity);
+            Assert.Equal(46, overview.Slots.Sum(s => s.Capacity));
+
+            var csv = await admin.GetStringAsync($"/api/admin/sales.csv?from={day:yyyy-MM-dd}&to={day:yyyy-MM-dd}", Ct);
+            var line = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries)[1];
+            Assert.Equal("46", line.Split(',')[3]);
+        }
+        finally
+        {
+            // Other tests on the shared database expect Hall 1 alone.
+            await factory.WithDbAsync(async db =>
+            {
+                await db.Screenings.Where(s => s.AuditoriumId == hall.Id).ExecuteDeleteAsync(CancellationToken.None);
+                await db.Auditoriums.Where(a => a.Id == hall.Id).ExecuteDeleteAsync(CancellationToken.None);
+            });
+        }
     }
 
     [Fact]

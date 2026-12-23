@@ -21,6 +21,16 @@ export function madridDay(at: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(at)
 }
 
+/** HH:mm in the cinema's time zone, the way the box office shows it. */
+export function madridTime(at: Date): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Madrid',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(at)
+}
+
 /** Whole days from one YYYY-MM-DD to another. */
 export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(to) - Date.parse(from)) / (24 * 60 * minute))
@@ -50,7 +60,7 @@ export async function createMovie(
   return ((await response.json()) as { id: string }).id
 }
 
-/** Schedules a screening in the only hall, `startsInMinutes` from now. */
+/** Schedules a screening in Hall 1, whatever other halls there are, `startsInMinutes` from now. */
 export async function createScreening(
   request: APIRequestContext,
   adminToken: string,
@@ -58,12 +68,13 @@ export async function createScreening(
   startsInMinutes: number,
 ): Promise<string> {
   const halls = await request.get(`${apiUrl}/api/auditoriums`)
-  const [hall] = (await halls.json()) as { id: string }[]
+  const hall = ((await halls.json()) as { id: string; name: string }[]).find(({ name }) => name === 'Hall 1')
+  expect(hall, 'Hall 1').toBeDefined()
   const response = await request.post(`${apiUrl}/api/admin/screenings`, {
     headers: bearer(adminToken),
     data: {
       movieId,
-      auditoriumId: hall.id,
+      auditoriumId: hall!.id,
       startsAt: new Date(Date.now() + startsInMinutes * minute).toISOString(),
       price: 8.5,
     },

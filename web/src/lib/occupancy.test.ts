@@ -7,6 +7,7 @@ const occ = (o: Partial<Occupancy>): Occupancy => ({
   startsAt: '2026-12-04T19:00:00Z',
   endsAt: '2026-12-04T21:00:00Z',
   status: 'Scheduled',
+  hallName: 'Hall 1',
   capacity: 200,
   sold: 0,
   inside: 0,

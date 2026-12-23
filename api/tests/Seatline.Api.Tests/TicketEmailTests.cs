@@ -312,6 +312,20 @@ public sealed partial class TicketEmailTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public void A_hall_name_that_is_not_numbered_is_shown_as_typed()
+    {
+        var doc = Document("es", "The Glass Orchard", Guid.CreateVersion7()) with { HallName = "Hall Dorada" };
+
+        var email = new TicketEmailRenderer().Render(doc);
+
+        foreach (var body in new[] { email.HtmlBody, email.TextBody })
+        {
+            Assert.Contains("Hall Dorada", body);
+            Assert.DoesNotContain("Sala Dorada", body);
+        }
+    }
+
+    [Fact]
     public async Task Render_failure_still_pays_and_leaves_a_pending_row()
     {
         using var host = NewHost(emailEnabled: true, renderer: new ThrowingRenderer());

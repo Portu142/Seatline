@@ -116,8 +116,9 @@ public sealed class HoldTests(SeatlineApiFactory factory)
         var map = await MapAsync(me, screening.Id);
         Assert.Equal(screening.Id, map.ScreeningId);
         Assert.Equal(HallLayout.AuditoriumId, map.AuditoriumId);
-        Assert.Equal(10, map.Rows);
-        Assert.Equal(20, map.SeatsPerRow);
+        Assert.Equal((10, 21), (map.Lines, map.Columns));
+        Assert.Equal(
+            HallLayout.Seats().Select(s => (s.Id, s.Line, s.Column)), map.Seats.Select(s => (s.Id, s.Line, s.Column)));
         Assert.Equal(200, map.Seats.Count);
         foreach (var label in new[] { "A1", "A2" })
         {

@@ -135,7 +135,7 @@ test('customer cancels one of two seats and keeps the other', async ({ page, req
   const title = `E2E Partial ${Date.now()}`
   const adminToken = await apiLogin(request, accounts.admin)
   const movieId = await createMovie(request, adminToken, title)
-  // Seven hours out: before the 2-hour cancellation deadline and clear of the other specs' screenings in the one hall.
+  // Seven hours out: before the 2-hour cancellation deadline and clear of the other specs' screenings in Hall 1.
   const screeningId = await createScreening(request, adminToken, movieId, 420)
 
   await signInThroughTheForm(page, accounts.customer)

@@ -91,7 +91,7 @@ public sealed class OverviewQueries(AppDbContext db, IOptions<ScreeningOptions> 
         {
             var count = sold.GetValueOrDefault(s.Id) ?? new SoldCount(s.Id, 0, 0m, 0, 0m);
             return new ScreeningSalesDto(
-                s.Id, s.MovieTitle, s.StartsAt, s.Capacity, count.Sold, count.Revenue, count.CounterSold, count.CounterRevenue);
+                s.Id, s.MovieTitle, s.StartsAt, s.HallName, s.Capacity, count.Sold, count.Revenue, count.CounterSold, count.CounterRevenue);
         })];
     }
 

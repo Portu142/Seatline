@@ -205,7 +205,7 @@ public sealed class CheckoutService(
             }
 
             var screening = await LoadScreeningAsync(screeningId, ct);
-            var description = Describe(screening.MovieTitle, screening.StartsAt, current.Breakdown.Seats.Count);
+            var description = Describe(screening, current.Breakdown.Seats.Count);
 
             var reusable = pending.FirstOrDefault();
             // The latest request decides the language while the order is Pending; it is final once Paid. It is changed
@@ -555,7 +555,9 @@ public sealed class CheckoutService(
     private Task<ScreeningFacts> LoadScreeningAsync(Guid screeningId, CancellationToken ct) =>
         db.Screenings.AsNoTracking()
             .Where(s => s.Id == screeningId)
-            .Select(s => new ScreeningFacts(s.Status, s.StartsAt, s.Price, s.Movie.Title))
+            .Select(s => new ScreeningFacts(
+                s.Status, s.StartsAt, s.Price, s.Movie.Title,
+                db.Auditoriums.Where(a => a.Id == s.AuditoriumId).Select(a => a.Name).First()))
             .SingleAsync(ct);
 
     /// <summary>Why the screening no longer sells seats, or null when it does.</summary>
@@ -568,7 +570,8 @@ public sealed class CheckoutService(
 
     private sealed record HeldSeat(Guid SeatId, string Row, int Number);
 
-    private sealed record ScreeningFacts(ScreeningStatus Status, DateTimeOffset StartsAt, decimal Price, string MovieTitle);
+    private sealed record ScreeningFacts(
+        ScreeningStatus Status, DateTimeOffset StartsAt, decimal Price, string MovieTitle, string HallName);
 
     /// <summary>Exactly one of <see cref="Result"/> (final) and <see cref="Order"/> (needs a payment page) is set.</summary>
     private sealed record OpenedOrder(CheckoutResult? Result, Order? Order, string Description);
@@ -619,11 +622,17 @@ public sealed class CheckoutService(
             holdId, [.. rows.Select(r => r.Seat)], rows.Min(r => r.ExpiresAt!.Value), pending?.Id, pending?.PaymentUrl);
     }
 
-    private string Describe(string movieTitle, DateTimeOffset startsAt, int seatCount)
+    /// <summary>
+    /// What the payment page says is bought, in English whatever the order's language: a retry under the order's
+    /// idempotency key has to send the same text, and that language can change until the order is paid.
+    /// </summary>
+    private string Describe(ScreeningFacts screening, int seatCount)
     {
-        var local = TimeZoneInfo.ConvertTime(startsAt, TimeZoneInfo.FindSystemTimeZoneById(screeningOptions.Value.TimeZone));
+        var local = TimeZoneInfo.ConvertTime(
+            screening.StartsAt, TimeZoneInfo.FindSystemTimeZoneById(screeningOptions.Value.TimeZone));
         var when = local.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-        return $"{movieTitle} — {when}, {seatCount} {(seatCount == 1 ? "seat" : "seats")}";
+        var hall = HallNames.Show(screening.HallName, spanish: false);
+        return $"{screening.MovieTitle} — {when}, {hall}, {seatCount} {(seatCount == 1 ? "seat" : "seats")}";
     }
 
     private async Task DiscardUnpaidOrderAsync(Guid orderId)

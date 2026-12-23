@@ -20,6 +20,10 @@ const MoviesPage = lazy(() => import('./pages/admin/MoviesPage').then((module) =
 const ScreeningsPage = lazy(() =>
   import('./pages/admin/ScreeningsPage').then((module) => ({ default: module.ScreeningsPage })),
 )
+const HallsPage = lazy(() => import('./pages/admin/HallsPage').then((module) => ({ default: module.HallsPage })))
+const HallEditorPage = lazy(() =>
+  import('./pages/admin/HallEditorPage').then((module) => ({ default: module.HallEditorPage })),
+)
 const OccupancyPage = lazy(() =>
   import('./pages/admin/OccupancyPage').then((module) => ({ default: module.OccupancyPage })),
 )
@@ -129,6 +133,30 @@ export function App() {
             element={
               <Suspense fallback={null}>
                 <ScreeningsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="halls"
+            element={
+              <Suspense fallback={null}>
+                <HallsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="halls/new"
+            element={
+              <Suspense fallback={null}>
+                <HallEditorPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="halls/:id"
+            element={
+              <Suspense fallback={null}>
+                <HallEditorPage />
               </Suspense>
             }
           />

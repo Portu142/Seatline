@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Seatline.Api.Catalog;
 
 namespace Seatline.Api.Sales;
 
@@ -7,10 +8,10 @@ namespace Seatline.Api.Sales;
 public static class SalesCsv
 {
     private static readonly string[] EnglishHeaders =
-        ["Date", "Start", "Film", "Seats", "Tickets sold", "Occupancy %", "Revenue", "Counter tickets", "Counter revenue"];
+        ["Date", "Start", "Film", "Seats", "Tickets sold", "Occupancy %", "Revenue", "Counter tickets", "Counter revenue", "Hall"];
 
     private static readonly string[] SpanishHeaders =
-        ["Fecha", "Hora", "Película", "Butacas", "Entradas vendidas", "Ocupación %", "Ingresos", "Entradas taquilla", "Ingresos taquilla"];
+        ["Fecha", "Hora", "Película", "Butacas", "Entradas vendidas", "Ocupación %", "Ingresos", "Entradas taquilla", "Ingresos taquilla", "Sala"];
 
     /// <summary>
     /// The CSV of <paramref name="rows"/> with its start times in <paramref name="zone"/>. Spanish uses ";" between
@@ -36,6 +37,7 @@ public static class SalesCsv
                 Decimal(row.Revenue, "0.00", spanish),
                 row.CounterTicketsSold.ToString(CultureInfo.InvariantCulture),
                 Decimal(row.CounterRevenue, "0.00", spanish),
+                HallNames.Show(row.HallName, spanish),
             ]);
         }
 

@@ -22,16 +22,17 @@ public sealed record MovieRequest(
     [StringLength(200)] string? TitleEs = null,
     [StringLength(2000)] string? SynopsisEs = null);
 
-public sealed record SeatDto(Guid Id, string Row, int Number, string Kind);
+public sealed record SeatDto(Guid Id, string Row, int Number, int Line, int Column, string Kind);
 
 public sealed record AuditoriumDto(
-    Guid Id, string Name, int Rows, int SeatsPerRow, IReadOnlyList<SeatDto> Seats);
+    Guid Id, string Name, int Lines, int Columns, int Capacity, bool Active, IReadOnlyList<SeatDto> Seats);
 
 public sealed record ScreeningDto(
     Guid Id,
     Guid MovieId,
     string MovieTitle,
     Guid AuditoriumId,
+    string HallName,
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,
     decimal Price,
@@ -44,6 +45,7 @@ public sealed record UpdatedScreeningDto(
     Guid MovieId,
     string MovieTitle,
     Guid AuditoriumId,
+    string HallName,
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,
     decimal Price,
@@ -60,6 +62,7 @@ public sealed record CancelledScreeningDto(
     Guid MovieId,
     string MovieTitle,
     Guid AuditoriumId,
+    string HallName,
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,
     decimal Price,
@@ -77,6 +80,7 @@ public sealed record ScreeningDetailDto(
     string AgeRating,
     string? PosterUrl,
     Guid AuditoriumId,
+    string HallName,
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,
     decimal Price,
@@ -88,6 +92,8 @@ public sealed record AdminScreeningDto(
     Guid MovieId,
     string MovieTitle,
     Guid AuditoriumId,
+    string HallName,
+    int Capacity,
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,
     decimal Price,

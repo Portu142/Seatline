@@ -33,7 +33,10 @@ async function pickScreening() {
   const response = await fetch(`${apiUrl}/api/screenings`)
   if (!response.ok) throw new Error(`GET /api/screenings failed with ${response.status}`)
   const screenings = await response.json()
-  const upcoming = screenings.filter((s) => s.status === 'Scheduled' && new Date(s.startsAt) > new Date())
+  const upcoming = screenings
+    .filter((s) => s.status === 'Scheduled' && new Date(s.startsAt) > new Date())
+    // Always the same hall when it can be, so two runs measure a map of the same size.
+    .sort((a, b) => Number(b.hallName === 'Hall 1') - Number(a.hallName === 'Hall 1'))
   const chosen = upcoming[0] ?? screenings[0]
   if (!chosen) throw new Error('No screening to audit: seed the stack first.')
   return chosen.id

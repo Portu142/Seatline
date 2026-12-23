@@ -9,6 +9,8 @@ export interface SeatMapSeat {
   id: string
   row: string
   number: number
+  line: number
+  column: number
   kind: string
   state: SeatState
   heldByMe: boolean
@@ -17,8 +19,8 @@ export interface SeatMapSeat {
 export interface SeatMap {
   screeningId: string
   auditoriumId: string
-  rows: number
-  seatsPerRow: number
+  lines: number
+  columns: number
   seats: SeatMapSeat[]
 }
 
@@ -82,7 +84,8 @@ export interface Order {
   status: OrderStatus
   amount: number
   currency: string
-  screening: { id: string; movieTitle: string; startsAt: string; endsAt: string }
+  /** `hallName` is as stored (`hallName()` gives the one to show); absent from an older API. */
+  screening: { id: string; movieTitle: string; startsAt: string; endsAt: string; hallName?: string }
   seats: SeatRef[]
   refundReason: RefundReason | null
   /** The last instant the customer can cancel; null when a cancel could not succeed now. Absent from an older API. */
@@ -137,6 +140,7 @@ export interface PublicScreening {
   movieId: string
   movieTitle: string
   auditoriumId: string
+  hallName: string
   startsAt: string
   endsAt: string
   price: number

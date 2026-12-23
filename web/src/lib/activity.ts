@@ -2,11 +2,21 @@ import { locale } from '../i18n'
 import type { Messages } from '../i18n/en'
 import { apiFetch } from './api'
 import { cinemaDate } from './door'
+import { hallName } from './hallNames'
 
 /** The cinema's time zone: every time of the log is shown in it, whatever the device's. */
 export const CINEMA_ZONE = 'Europe/Madrid'
 
-export const ACTIVITY_CATEGORIES = ['films', 'screenings', 'tariffs', 'coupons', 'orders', 'emails', 'users'] as const
+export const ACTIVITY_CATEGORIES = [
+  'films',
+  'screenings',
+  'halls',
+  'tariffs',
+  'coupons',
+  'orders',
+  'emails',
+  'users',
+] as const
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number]
 
 /** One logged action. `actorId` null is the system; `data` depends on `action`. */
@@ -141,8 +151,9 @@ export function describeEntry(
 ): string {
   const who = entry.actorId === null ? t.activity.system : entry.actorName
   const data = entry.data ?? {}
+  const label = entry.action.startsWith('hall.') ? hallName(entry.subjectLabel, t) : entry.subjectLabel
   const sentence = t.activity.sentences[entry.action]
-  if (!sentence) return t.activity.fallback(who, entry.action, entry.subjectLabel)
+  if (!sentence) return t.activity.fallback(who, entry.action, label)
   const money = new Intl.NumberFormat(loc, { style: 'currency', currency: 'EUR' })
   const roleName = (key: string) => {
     const code = text(data, key)
@@ -150,10 +161,10 @@ export function describeEntry(
   }
   return sentence({
     who,
-    label: entry.subjectLabel,
+    label,
     ...dateAndTime(data.startsAt, zone),
     notified: count(data, 'notified'),
-    auditorium: text(data, 'auditorium'),
+    auditorium: hallName(text(data, 'auditorium'), t),
     orders: count(data, 'orders'),
     seats: count(data, 'seats'),
     amount: money.format(count(data, 'amount')),
@@ -163,6 +174,10 @@ export function describeEntry(
     to: entry.action === 'user.role_changed' ? roleName('to') : text(data, 'to'),
     role: roleName('role'),
     from: roleName('from'),
+    capacity: count(data, 'capacity'),
+    fromCapacity: count(data, 'fromCapacity'),
+    planChanged: data.planChanged === true,
+    fromName: hallName(text(data, 'fromName'), t),
   })
 }
 

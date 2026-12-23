@@ -77,6 +77,31 @@ test('a price-only edit still names the screening, in cinema time', () => {
   expect(sentence(priced)).toBe('Daniel Ruiz changed the screening of Dune on 21/12 at 00:30')
 })
 
+test('an edited or cancelled screening names its hall', () => {
+  const at = { startsAt: '2026-12-20T19:00:00Z', auditorium: 'Hall 2' }
+  const cases: Array<[ActivityEntry, string, string]> = [
+    [
+      entry('screening.updated', 'Dune', { ...at, notified: 0 }),
+      'Daniel Ruiz changed the screening of Dune on 20/12 at 20:00 in Hall 2',
+      'Daniel Ruiz cambió la sesión de Dune del 20/12 a las 20:00 en Sala 2',
+    ],
+    [
+      entry('screening.updated', 'Dune', { ...at, notified: 1 }),
+      'Daniel Ruiz changed the screening of Dune on 20/12 at 20:00 in Hall 2 and notified 1 buyer',
+      'Daniel Ruiz cambió la sesión de Dune del 20/12 a las 20:00 en Sala 2 y avisó a 1 comprador',
+    ],
+    [
+      entry('screening.cancelled', 'Dune', { ...at, orders: 1, amount: 0 }),
+      'Daniel Ruiz cancelled the 20/12 20:00 screening of Dune in Hall 2: 1 order to refund, €0.00',
+      'Daniel Ruiz canceló la sesión de Dune del 20/12 a las 20:00 en Sala 2: 1 compra por reembolsar, 0,00 €',
+    ],
+  ]
+  for (const [e, english, spanish] of cases) {
+    expect(sentence(e)).toBe(english)
+    expect(describeEntry(e, es, ZONE, 'es-ES').replace(/\u00a0/g, ' ')).toBe(spanish)
+  }
+})
+
 test('an older edit entry without the start reads without a date', () => {
   const old = entry('screening.updated', 'Dune', { changes: [{ field: 'price', before: 8, after: 9.5 }], notified: 0 })
   expect(sentence(old)).toBe('Daniel Ruiz changed the screening of Dune')
@@ -127,6 +152,7 @@ test('the screening start is shown in cinema time across the DST change', () => 
   const summer = entry('screening.created', 'Dune', { startsAt: '2026-04-01T22:30:00Z', auditorium: 'Hall 1' })
   expect(sentence(winter)).toBe('Daniel Ruiz scheduled the 28/03 23:30 screening of Dune in Hall 1')
   expect(sentence(summer)).toBe('Daniel Ruiz scheduled the 02/04 00:30 screening of Dune in Hall 1')
+  expect(describeEntry(summer, es, ZONE, 'es-ES')).toContain('en Sala 1')
 })
 
 test('every action code has its sentence in English', () => {
@@ -277,4 +303,97 @@ test('the list asks the endpoint with the filters that are set and has its own q
   expect(urls[0]).toMatch(/\/api\/admin\/activity\?from=2026-11-20&to=2026-12-19$/)
   expect(urls[1]).toMatch(/\?from=2026-11-20&to=2026-12-19&actor=system&category=orders&before=a%2Bb$/)
   expect(activityKeys.list({ from: 'a', to: 'b' })).not.toEqual(activityKeys.list({ from: 'a', to: 'b', actor: 'x' }))
+})
+
+test('hall changes read naturally in both languages, with the hall named in each', () => {
+  const cases: Array<[ActivityEntry, string, string]> = [
+    [
+      entry('hall.created', 'Hall 4', { capacity: 104 }, 'Daniel'),
+      'Daniel created Hall 4 (104 seats)',
+      'Daniel creó Sala 4 (104 butacas)',
+    ],
+    [
+      entry('hall.created', 'Dorada', { capacity: 1 }, 'Daniel'),
+      'Daniel created the hall Dorada (1 seat)',
+      'Daniel creó la sala Dorada (1 butaca)',
+    ],
+    [entry('hall.activated', 'Hall 4', { capacity: 8 }, 'Daniel'), 'Daniel activated Hall 4', 'Daniel activó Sala 4'],
+    [
+      entry('hall.deactivated', 'Hall 4', { capacity: 8 }, 'Daniel'),
+      'Daniel deactivated Hall 4',
+      'Daniel desactivó Sala 4',
+    ],
+    [
+      entry('hall.deleted', 'Dorada', { capacity: 8 }, 'Daniel'),
+      'Daniel deleted the hall Dorada (8 seats)',
+      'Daniel eliminó la sala Dorada (8 butacas)',
+    ],
+    [
+      entry('hall.updated', 'Dorada', { capacity: 8, fromName: 'Hall 4' }, 'Daniel'),
+      'Daniel renamed Hall 4 to Dorada',
+      'Daniel cambió el nombre de Sala 4 a Dorada',
+    ],
+    [
+      entry('hall.updated', 'Hall 4', { capacity: 96, fromCapacity: 104 }, 'Daniel'),
+      'Daniel changed the plan of Hall 4: 104 → 96 seats',
+      'Daniel cambió el plano de Sala 4: 104 → 96 butacas',
+    ],
+    [
+      entry('hall.updated', 'Hall 4', { capacity: 1, fromCapacity: 2, fromName: 'Dorada' }, 'Daniel'),
+      'Daniel renamed the hall Dorada to Hall 4 and changed its plan: 2 → 1 seat',
+      'Daniel cambió el nombre de la sala Dorada a Sala 4 y su plano: 2 → 1 butaca',
+    ],
+    [
+      entry('hall.updated', 'Hall 4', { capacity: 8, planChanged: true }, 'Daniel'),
+      'Daniel changed the plan of Hall 4',
+      'Daniel cambió el plano de Sala 4',
+    ],
+    [
+      entry('hall.updated', 'Dorada', { capacity: 8, planChanged: true, fromName: 'Hall 4' }, 'Daniel'),
+      'Daniel renamed Hall 4 to Dorada and changed its plan',
+      'Daniel cambió el nombre de Sala 4 a Dorada y su plano',
+    ],
+    [
+      entry(
+        'hall.updated',
+        'Hall 4',
+        { capacity: 96, fromCapacity: 104, planChanged: true, fromName: 'Dorada' },
+        'Daniel',
+      ),
+      'Daniel renamed the hall Dorada to Hall 4 and changed its plan: 104 → 96 seats',
+      'Daniel cambió el nombre de la sala Dorada a Sala 4 y su plano: 104 → 96 butacas',
+    ],
+    [
+      entry('hall.updated', 'Hall 4', { capacity: 8 }, 'Daniel'),
+      'Daniel changed the plan of Hall 4',
+      'Daniel cambió el plano de Sala 4',
+    ],
+  ]
+  for (const [e, english, spanish] of cases) {
+    expect(sentence(e)).toBe(english)
+    expect(describeEntry(e, es, ZONE, 'es-ES')).toBe(spanish)
+  }
+})
+
+test('a name that already says hall or sala does not say it twice', () => {
+  expect(sentence(entry('hall.activated', 'The Blue Hall'))).toBe('Daniel Ruiz activated The Blue Hall')
+  expect(describeEntry(entry('hall.activated', 'Sala Azul'), es, ZONE, 'es-ES')).toBe('Daniel Ruiz activó Sala Azul')
+  expect(sentence(entry('hall.activated', 'Marshall'))).toBe('Daniel Ruiz activated the hall Marshall')
+})
+
+test('hall entries with missing or odd data still read', () => {
+  expect(sentence(entry('hall.created', 'Hall 4'))).toBe('Daniel Ruiz created Hall 4')
+  expect(sentence(entry('hall.updated', 'Hall 4', { fromCapacity: 'x', fromName: 7, capacity: null }))).toBe(
+    'Daniel Ruiz changed the plan of Hall 4',
+  )
+  expect(sentence(entry('hall.updated', 'Hall 4', { fromCapacity: 8 }))).toBe('Daniel Ruiz changed the plan of Hall 4')
+  const noData = { ...entry('hall.deleted', 'Hall 4'), data: null as unknown as Record<string, unknown> }
+  expect(sentence(noData)).toBe('Daniel Ruiz deleted Hall 4')
+  expect(describeEntry(entry('hall.painted', 'Hall 4'), es, ZONE, 'es-ES')).toBe('Daniel Ruiz: hall.painted Sala 4')
+})
+
+test('halls have their own kind in the filter, after screenings', () => {
+  expect(ACTIVITY_CATEGORIES.indexOf('halls')).toBe(ACTIVITY_CATEGORIES.indexOf('screenings') + 1)
+  expect(t.activity.kinds.halls).toBe('Halls')
+  expect(es.activity.kinds.halls).toBe('Salas')
 })

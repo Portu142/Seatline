@@ -248,13 +248,29 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         await MarkAsync() is { SeedingPending: false }
         && (await EmailsAsync()).Order(StringComparer.Ordinal).SequenceEqual(SeededEmails)
         && (await TitlesAsync()).Order(StringComparer.Ordinal).SequenceEqual(OriginalTitles)
+        && (await HallsAsync()).SequenceEqual(OriginalHalls)
         && await WithDbAsync(db => db.Orders.AnyAsync(Ct));
+
+    /// <summary>One line per hall and per seat, with everything that can be changed in them.</summary>
+    private static List<string> Describe(IEnumerable<Auditorium> halls) =>
+    [
+        .. halls.OrderBy(h => h.Id).SelectMany(h => h.Seats
+            .OrderBy(s => s.Id)
+            .Select(s => $"{s.Id} {s.AuditoriumId} {s.Row}{s.Number} {s.Line} {s.Column} {s.Kind}")
+            .Prepend($"{h.Id} {h.Name} {h.Lines} {h.Columns} {h.Capacity} {h.Active}")),
+    ];
+
+    private static readonly List<string> OriginalHalls = Describe(DemoHalls.All.Select(h => h.ToAuditorium()));
+
+    private async Task<List<string>> HallsAsync() =>
+        Describe(await WithDbAsync(db => db.Auditoriums.AsNoTracking().Include(h => h.Seats).ToListAsync(Ct)));
 
     /// <summary>Only what a first start seeds is there.</summary>
     private async Task AssertCleanDemoAsync()
     {
         Assert.Equal(SeededEmails, (await EmailsAsync()).Order(StringComparer.Ordinal));
         Assert.Equal(OriginalTitles, (await TitlesAsync()).Order(StringComparer.Ordinal));
+        Assert.Equal(OriginalHalls, await HallsAsync());
         Assert.Equal(
             JsonSerializer.Serialize(DefaultTicketTypes.All()),
             JsonSerializer.Serialize(
@@ -327,7 +343,8 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
     }
 
     private Task<List<Guid>> FreeSeatsAsync(Guid screeningId) => WithDbAsync(db => db.Seats
-        .Where(s => !db.SeatReservations.Any(r => r.ScreeningId == screeningId && r.SeatId == s.Id))
+        .Where(s => db.Screenings.Any(x => x.Id == screeningId && x.AuditoriumId == s.AuditoriumId)
+            && !db.SeatReservations.Any(r => r.ScreeningId == screeningId && r.SeatId == s.Id))
         .OrderBy(s => s.Row).ThenBy(s => s.Number)
         .Select(s => s.Id)
         .ToListAsync(Ct));
@@ -348,7 +365,7 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
             model.Order(StringComparer.Ordinal),
             DemoReset.ErasedTables.Concat(DemoReset.KeptTables).Order(StringComparer.Ordinal));
         Assert.Equal(
-            ["AspNetRoleClaims", "AspNetRoles", "Auditoriums", "DemoState", "Seats"],
+            ["AspNetRoleClaims", "AspNetRoles", "DemoState"],
             DemoReset.KeptTables.Order(StringComparer.Ordinal));
     }
 
@@ -385,6 +402,47 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         Assert.Equal(demo.Now, (await MarkAsync())!.LastResetAt);
         using var again = await SignInAsync("admin@seatline.dev");
         await OkAsync(again.GetAsync("/api/admin/users", Ct));
+    }
+
+    [Fact]
+    public async Task A_visitors_hall_goes_and_the_demo_halls_are_as_at_first()
+    {
+        await ExecuteAsync(
+            $"""
+            INSERT INTO "Auditoriums" ("Id", "Name", "Lines", "Columns", "Capacity", "Active")
+                VALUES ('5ea7a000-0000-0000-0000-000000000099', 'A visitor''s hall', 1, 1, 1, true);
+            INSERT INTO "Seats" ("Id", "AuditoriumId", "Row", "Number", "Line", "Column", "Kind")
+                VALUES (gen_random_uuid(), '5ea7a000-0000-0000-0000-000000000099', 'A', 1, 0, 0, 'Standard');
+            UPDATE "Auditoriums" SET "Name" = 'Renamed' WHERE "Id" = '{HallLayout.AuditoriumId}';
+            UPDATE "Auditoriums" SET "Active" = false WHERE "Id" = '{DemoHalls.Ids[1]}';
+            UPDATE "Auditoriums" SET "Columns" = 29 WHERE "Id" = '{DemoHalls.Ids[2]}';
+            UPDATE "Seats" SET "Column" = "Column" + 20, "Kind" = 'Accessible' WHERE "AuditoriumId" = '{DemoHalls.Ids[2]}';
+            """);
+        Assert.NotEqual(OriginalHalls, await HallsAsync());
+
+        await Reset.RunNowAsync(Ct);
+
+        await AssertCleanDemoAsync();
+        Assert.Equal(DemoHalls.Ids, await WithDbAsync(db => db.Screenings
+            .Select(s => s.AuditoriumId).Distinct().OrderBy(id => id).ToListAsync(Ct)));
+    }
+
+    [Theory]
+    [InlineData("Auditoriums")]
+    [InlineData("Seats")]
+    public async Task A_reset_that_cannot_put_the_halls_back_erases_nothing(string table)
+    {
+        await AddVisitorFilmAsync();
+        await FailInsertsAsync(table);
+        var before = await CountsAsync();
+
+        await Assert.ThrowsAnyAsync<DbUpdateException>(() => Reset.RunNowAsync(Ct));
+
+        Assert.Equal(before, await CountsAsync());
+        Assert.False(Pause.IsOn);
+        await StopFailingAsync();
+        Assert.True(await Reset.RunIfDueAsync(Ct)); // still owed
+        await AssertCleanDemoAsync();
     }
 
     [Fact]
@@ -453,6 +511,9 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         Assert.Single(entries, e => e.Action == ActivityActions.OrderCancelled && e.SubjectId == cancelled);
         Assert.Single(entries, e => e.Action == ActivityActions.CouponCreated && e.SubjectLabel == DemoCatalogSeeder.DemoCouponCode);
         Assert.Equal(3, entries.Count(e => e.Action == ActivityActions.TariffCreated));
+        Assert.Equal(
+            DemoHalls.Ids.Skip(1).Cast<Guid?>(),
+            entries.Where(e => e.Action == ActivityActions.HallCreated).Select(e => e.SubjectId).Order());
         Assert.True(entries.Count(e => e.Action == ActivityActions.CounterSold) > 5);
         Assert.Single(entries, e => e.Action == ActivityActions.OrderAutoCancelled);
         var failed = await WithDbAsync(db => db.OutgoingEmails.AsNoTracking()
@@ -682,7 +743,9 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
             return db.SaveChangesAsync(Ct);
         });
         // As if the API had stopped right after the erase; the coupon shows that nothing is erased again.
-        var emptied = DemoReset.ErasedTables.Except(["Coupons", "TicketTypes"]).Select(t => $"\"{t}\"");
+        var emptied = DemoReset.ErasedTables
+            .Except(["Coupons", "TicketTypes", "Auditoriums", "Seats"]) // the erase itself puts back all but the coupon
+            .Select(t => $"\"{t}\"");
         await ExecuteAsync(
             $"""TRUNCATE {string.Join(", ", emptied)}; UPDATE "DemoState" SET "SeedingPending" = true""");
         var lastReset = (await MarkAsync())!.LastResetAt;
@@ -937,6 +1000,29 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         Assert.Contains(demo.Factory.Logs.Entries, e => e.Message.Contains("collided with a running request"));
         await AssertCleanDemoAsync();
         Assert.False(Pause.IsOn);
+    }
+
+    [Fact]
+    public async Task A_hall_change_under_way_ends_before_the_reset_locks_anything()
+    {
+        int Collisions() => demo.Factory.Logs.Entries.Count(e => e.Message.Contains("collided with a running request"));
+        var collisions = Collisions();
+        await using var scope = demo.Host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HallChanges(), Ct);
+
+        var reset = Reset.RunNowAsync(Ct);
+        await DatabaseLocks.WaitForAdvisoryWaitersAsync(db, AdvisoryLocks.HallChanges(), 1, reset);
+        db.Auditoriums.Add(TestHalls.New("A visitor's hall"));
+        await db.SaveChangesAsync(Ct);
+        ActivityLog.Add(db, ActivityActor.System, ActivityActions.HallCreated, null, "A visitor's hall", null, demo.Now);
+        await db.SaveChangesAsync(Ct);
+        await transaction.CommitAsync(Ct);
+        await reset.WaitAsync(Patience, Ct);
+
+        Assert.Equal(collisions, Collisions());
+        await AssertCleanDemoAsync();
     }
 
     [Fact]

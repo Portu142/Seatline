@@ -6,6 +6,7 @@ export interface Occupancy {
   startsAt: string
   endsAt: string
   status: 'Scheduled' | 'Cancelled'
+  hallName: string
   capacity: number
   sold: number
   inside: number
@@ -18,14 +19,16 @@ export interface OccupancySeat {
   id: string
   row: string
   number: number
+  line: number
+  column: number
   kind: string
   state: OccupancySeatState
 }
 
 export interface OccupancyMapData {
   screeningId: string
-  rows: number
-  seatsPerRow: number
+  lines: number
+  columns: number
   seats: OccupancySeat[]
 }
 

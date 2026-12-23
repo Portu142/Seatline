@@ -50,10 +50,7 @@ public static class DemoActivitySeeder
         // One commit: the refunded order, its failed email and its entry appear together or not at all.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var since = now.AddDays(-RecentDays);
-        var admin = await db.Users.AsNoTracking()
-            .Where(u => u.NormalizedEmail == AdminNormalizedEmail)
-            .Select(u => new ActivityActor(u.Id, u.DisplayName))
-            .FirstOrDefaultAsync(ct);
+        var admin = await AdminAsync(db, ct);
 
         await FailConfirmationAsync(db, documents, composer, since, now, ct);
         await FailCancellationNoticeAsync(db, publicDemo, ct);
@@ -76,6 +73,16 @@ public static class DemoActivitySeeder
         await transaction.CommitAsync(ct);
         return written;
     }
+
+    /// <summary>The demo box office account, which signs what the demo created.</summary>
+    internal static Task<ActivityActor?> AdminAsync(AppDbContext db, CancellationToken ct) => db.Users.AsNoTracking()
+        .Where(u => u.NormalizedEmail == AdminNormalizedEmail)
+        .Select(u => new ActivityActor(u.Id, u.DisplayName))
+        .FirstOrDefaultAsync(ct);
+
+    internal static void AddHallCreated(
+        AppDbContext db, ActivityActor admin, Guid id, string name, int capacity, DateTimeOffset at) =>
+        ActivityLog.Add(db, admin, ActivityActions.HallCreated, id, name, new { capacity }, at);
 
     /// <summary>
     /// Drops the entries about to be written whose action and subject are in the log already, and returns how many. An
@@ -275,13 +282,24 @@ public static class DemoActivitySeeder
         return cancels.Count;
     }
 
-    /// <summary>A <c>created</c> entry for each seeded tariff and coupon, stamped with the seeding time.</summary>
+    /// <summary>
+    /// A <c>created</c> entry for each seeded tariff and coupon and for halls 2 and 3 (Hall 1 comes with the database),
+    /// stamped with the seeding time.
+    /// </summary>
     private static async Task<int> AddCreatedAsync(AppDbContext db, ActivityActor admin, DateTimeOffset now, CancellationToken ct)
     {
         var tariffs = await db.TicketTypes.AsNoTracking().OrderBy(t => t.SortOrder).ThenBy(t => t.Id)
             .Select(t => new { t.Id, t.Name }).ToListAsync(ct);
         var coupons = await db.Coupons.AsNoTracking().OrderBy(c => c.CreatedAt).ThenBy(c => c.Id)
             .Select(c => new { c.Id, c.Code }).ToListAsync(ct);
+        var addedHalls = DemoHalls.Ids.Skip(1).ToList();
+        var halls = await db.Auditoriums.AsNoTracking().Where(h => addedHalls.Contains(h.Id)).OrderBy(h => h.Id)
+            .Select(h => new { h.Id, h.Name, h.Capacity }).ToListAsync(ct);
+        foreach (var hall in halls)
+        {
+            AddHallCreated(db, admin, hall.Id, hall.Name, hall.Capacity, now);
+        }
+
         foreach (var tariff in tariffs)
         {
             ActivityLog.Add(db, admin, ActivityActions.TariffCreated, tariff.Id, tariff.Name, null, now);
@@ -292,6 +310,6 @@ public static class DemoActivitySeeder
             ActivityLog.Add(db, admin, ActivityActions.CouponCreated, coupon.Id, coupon.Code, null, now);
         }
 
-        return tariffs.Count + coupons.Count;
+        return halls.Count + tariffs.Count + coupons.Count;
     }
 }

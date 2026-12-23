@@ -16,8 +16,8 @@ public sealed class AdminActivityController(ActivityQueries activity) : Controll
 {
     /// <summary>
     /// Entries of the inclusive cinema days <c>from</c> to <c>to</c> (at most 366 days), newest first, 50 per page.
-    /// <c>actor</c> is a user id or <c>system</c>; <c>category</c> is films, screenings, tariffs, coupons, orders,
-    /// emails or users; <c>before</c> is the <c>next</c> cursor of the previous page.
+    /// <c>actor</c> is a user id or <c>system</c>; <c>category</c> is films, screenings, halls, tariffs, coupons,
+    /// orders, emails or users; <c>before</c> is the <c>next</c> cursor of the previous page.
     /// </summary>
     [HttpGet]
     [ProducesResponseType<ActivityPageDto>(StatusCodes.Status200OK)]

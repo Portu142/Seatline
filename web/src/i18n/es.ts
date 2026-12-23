@@ -1,5 +1,9 @@
 import type { ActivitySentence, Messages } from './en'
 
+/** A hall in a sentence: a name that does not say it is a hall needs the word. */
+const theHall = (name: string) => (/\bsala\b/i.test(name) ? name : `la sala ${name}`)
+const hallSeats = (n: number) => `${n} ${n === 1 ? 'butaca' : 'butacas'}`
+
 /** Spanish (Spain) copy. */
 export const es: Messages = {
   meta: {
@@ -58,7 +62,7 @@ export const es: Messages = {
   },
   home: {
     title: 'La butaca que quieres, sin colas.',
-    lede: 'Elige tu butaca en el mapa en directo de la Sala 1, paga en segundos y entra con una entrada QR que no se puede copiar.',
+    lede: 'Elige tu butaca en el mapa en directo de la sala, paga en segundos y entra con una entrada QR que no se puede copiar.',
   },
   ratings: {
     allAges: 'Todos los públicos',
@@ -78,16 +82,15 @@ export const es: Messages = {
     caption: (day: string) => `Películas del ${day}`,
     minutes: (n: number) => `${n} min`,
     times: (title: string) => `Horarios de ${title}`,
-    timeLabel: (title: string, time: string) => `Elegir butacas para ${title} a las ${time}`,
+    timeLabel: (title: string, time: string, hall: string) => `Elegir butacas para ${title} a las ${time} en ${hall}`,
   },
   screening: {
     loading: 'Cargando la sesión…',
     notFound: 'Esta sesión no existe.',
     loadError: 'No se ha podido cargar la sesión.',
     back: 'Volver a la cartelera',
-    hall: 'Sala 1',
     perSeat: (price: string) => `${price} por butaca`,
-    mapLabel: 'Mapa de butacas de la Sala 1',
+    mapLabel: (hall: string) => `Mapa de butacas: ${hall}`,
     mapHelp: 'Usa las flechas para moverte entre butacas e Intro o Espacio para elegir una.',
     scrollHint: 'Desliza hacia los lados para ver toda la sala.',
     screen: 'Pantalla',
@@ -353,8 +356,10 @@ export const es: Messages = {
       cancelled: 'Entrada anulada',
       other: 'Esta entrada no vale aquí.',
     },
-    otherScreeningToday: (title: string, time: string) => `Es para ${title}, hoy a las ${time}.`,
-    otherScreeningOn: (title: string, day: string, time: string) => `Es para ${title}, ${day}, a las ${time}.`,
+    otherScreeningToday: (title: string, time: string, hall: string) =>
+      `Es para ${title}, hoy a las ${time} en ${hall}.`,
+    otherScreeningOn: (title: string, day: string, time: string, hall: string) =>
+      `Es para ${title}, ${day}, a las ${time} en ${hall}.`,
     notOpenYet: 'Aún no se puede entrar',
     opensAt: (time: string) => `La entrada abre a las ${time}.`,
     opensAtHint: (time: string) => `Las entradas se pueden validar desde las ${time}.`,
@@ -372,6 +377,7 @@ export const es: Messages = {
     sections: 'Secciones de taquilla',
     movies: 'Películas',
     screenings: 'Sesiones',
+    halls: 'Salas',
     occupancy: 'Ocupación',
     sales: 'Ventas',
     orders: 'Compras',
@@ -397,6 +403,7 @@ export const es: Messages = {
     kinds: {
       films: 'Películas',
       screenings: 'Sesiones',
+      halls: 'Salas',
       tariffs: 'Tarifas',
       coupons: 'Cupones',
       orders: 'Compras y ventas',
@@ -409,7 +416,7 @@ export const es: Messages = {
     loading: 'Cargando la actividad…',
     loadError: 'No se pudo cargar la actividad.',
     empty:
-      'Aún no hay nada registrado. Este registro recoge lo que hace el personal: películas, sesiones, tarifas, cupones, anulaciones, ventas en taquilla, reintentos de correo y cambios en las cuentas. Empieza cuando actúan.',
+      'Aún no hay nada registrado. Este registro recoge lo que hace el personal: películas, sesiones, salas, tarifas, cupones, anulaciones, ventas en taquilla, reintentos de correo y cambios en las cuentas. Empieza cuando actúan.',
     noResults: 'Ninguna actividad coincide con estos filtros.',
     clearFilters: 'Quitar filtros',
     loadMore: 'Cargar más',
@@ -427,9 +434,19 @@ export const es: Messages = {
       'screening.created': (a) =>
         `${a.who} programó la sesión de ${a.label} del ${a.date} a las ${a.time} en ${a.auditorium}`,
       'screening.cancelled': (a) =>
-        `${a.who} canceló la sesión de ${a.label} del ${a.date} a las ${a.time}: ${a.orders} ${a.orders === 1 ? 'compra' : 'compras'} por reembolsar, ${a.amount}`,
+        `${a.who} canceló la sesión de ${a.label} del ${a.date} a las ${a.time}${a.auditorium && ` en ${a.auditorium}`}: ${a.orders} ${a.orders === 1 ? 'compra' : 'compras'} por reembolsar, ${a.amount}`,
       'screening.updated': (a) =>
-        `${a.who} cambió la sesión de ${a.label}${a.date === '—' ? '' : ` del ${a.date} a las ${a.time}`}${a.notified > 0 ? ` y avisó a ${a.notified} ${a.notified === 1 ? 'comprador' : 'compradores'}` : ''}`,
+        `${a.who} cambió la sesión de ${a.label}${a.date === '—' ? '' : ` del ${a.date} a las ${a.time}`}${a.auditorium && ` en ${a.auditorium}`}${a.notified > 0 ? ` y avisó a ${a.notified} ${a.notified === 1 ? 'comprador' : 'compradores'}` : ''}`,
+      'hall.created': (a) => `${a.who} creó ${theHall(a.label)}${a.capacity > 0 ? ` (${hallSeats(a.capacity)})` : ''}`,
+      'hall.updated': (a) => {
+        const seats = a.fromCapacity > 0 && a.capacity > 0 ? `: ${a.fromCapacity} → ${hallSeats(a.capacity)}` : ''
+        if (!a.fromName) return `${a.who} cambió el plano de ${theHall(a.label)}${seats}`
+        return `${a.who} cambió el nombre de ${theHall(a.fromName)} a ${a.label}${a.planChanged || seats ? ` y su plano${seats}` : ''}`
+      },
+      'hall.activated': (a) => `${a.who} activó ${theHall(a.label)}`,
+      'hall.deactivated': (a) => `${a.who} desactivó ${theHall(a.label)}`,
+      'hall.deleted': (a) =>
+        `${a.who} eliminó ${theHall(a.label)}${a.capacity > 0 ? ` (${hallSeats(a.capacity)})` : ''}`,
       'tariff.created': (a) => `${a.who} creó la tarifa ${a.label}`,
       'tariff.updated': (a) => `${a.who} editó la tarifa ${a.label}`,
       'tariff.activated': (a) => `${a.who} activó la tarifa ${a.label}`,
@@ -790,7 +807,7 @@ export const es: Messages = {
     loading: 'Cargando la ocupación…',
     loadingMap: 'Cargando la sala…',
     map: 'Mapa de sala',
-    openMap: (movie: string, time: string) => `Mapa de sala de ${movie} a las ${time}`,
+    openMap: (movie: string, time: string, hall: string) => `Mapa de sala de ${movie} a las ${time} en ${hall}`,
     inside: 'Dentro',
     soldNotInside: 'Por llegar',
     free: 'Libres',
@@ -799,6 +816,7 @@ export const es: Messages = {
     freeCount: (n: number) => `${n} libres`,
     heldCount: (n: number) => `${n} reservadas`,
     mapLabel: 'Mapa de la sala',
+    scrollLabel: 'Mapa de la sala, se desplaza hacia los lados',
     mapSummary: (inside: number, sold: number, free: number) => `${inside} dentro, ${sold} vendidas, ${free} libres`,
     seatStates: { free: 'libre', sold: 'vendida, aún no ha entrado', inside: 'dentro' },
   },
@@ -886,16 +904,17 @@ export const es: Messages = {
     until: (time: string) => `hasta las ${time}`,
     cancelled: 'Cancelada',
     soldHeld: (sold: number, held: number) => `${sold} vendidas, ${held} reservadas`,
-    cancelLabel: (title: string, time: string) => `Cancelar ${title} a las ${time}`,
-    confirmCancel: (title: string, time: string) => `¿Cancelar la sesión de «${title}» a las ${time}?`,
+    cancelLabel: (title: string, time: string, hall: string) => `Cancelar ${title} a las ${time} en ${hall}`,
+    confirmCancel: (title: string, time: string, hall: string) =>
+      `¿Cancelar la sesión de «${title}» a las ${time} en ${hall}?`,
     cancelFailed: 'No se ha podido cancelar la sesión.',
     counterRefunds: (cash: string, card: string, purchases: number) =>
       `Devuelve en taquilla: ${cash} en efectivo y ${card} con tarjeta (${purchases} ${purchases === 1 ? 'compra' : 'compras'}).`,
-    confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
-      `¿Cancelar «${title}» a las ${time}? ${orders === 1 ? 'Se reembolsará' : 'Se reembolsarán'} íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}).`,
+    confirmCancelWithSales: (title: string, time: string, hall: string, orders: number, seats: number) =>
+      `¿Cancelar «${title}» a las ${time} en ${hall}? ${orders === 1 ? 'Se reembolsará' : 'Se reembolsarán'} íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}).`,
     alreadyStarted: 'Ya ha empezado',
     edit: 'Editar',
-    editLabel: (title: string, time: string) => `Editar ${title} a las ${time}`,
+    editLabel: (title: string, time: string, hall: string) => `Editar ${title} a las ${time} en ${hall}`,
     saved: 'Guardado.',
     savedTold: (buyers: number) => `Guardado. Se avisará a ${buyers} ${buyers === 1 ? 'comprador' : 'compradores'}.`,
     confirmMove: (seats: number, buyers: number, emailed: number, noEmail: number) =>
@@ -905,19 +924,99 @@ export const es: Messages = {
         ? ` ${noEmail} ${noEmail === 1 ? 'compra de taquilla no tiene correo: avísale' : 'compras de taquilla no tienen correo: avísales'} en taquilla.`
         : ''),
   },
+  halls: {
+    label: 'Sala',
+    numbered: (n: string) => `Sala ${n}`,
+    add: 'Añadir sala',
+    loading: 'Cargando salas…',
+    caption: 'Salas del cine',
+    planLabel: (name: string) => `Plano de ${name}`,
+    active: 'Activa',
+    inactive: 'Inactiva',
+    upcoming: (n: number) =>
+      n === 0 ? 'Sin sesiones próximas' : n === 1 ? '1 sesión próxima' : `${n} sesiones próximas`,
+    editAction: 'Editar',
+    duplicateAction: 'Duplicar',
+    deactivateAction: 'Desactivar',
+    activateAction: 'Activar',
+    deleteAction: 'Borrar',
+    editLabel: (name: string) => `Editar ${name}`,
+    duplicateLabel: (name: string) => `Duplicar ${name}`,
+    deactivateLabel: (name: string) => `Desactivar ${name}`,
+    activateLabel: (name: string) => `Activar ${name}`,
+    deleteLabel: (name: string) => `Borrar ${name}`,
+    confirmDeactivate: (name: string) =>
+      `¿Desactivar «${name}»? Dejará de ofrecerse para sesiones nuevas. Las ya programadas siguen con normalidad.`,
+    confirmDelete: (name: string) => `¿Borrar «${name}»? No se puede deshacer.`,
+    gone: 'Esta sala ya no existe.',
+    refused: (name: string, reason: string) => `${name}: ${reason}`,
+    refusals: {
+      name_taken: 'Ya hay otra sala con ese nombre.',
+      has_screenings:
+        'Esta sala tiene o ha tenido sesiones, así que su plano no se puede cambiar y no se puede borrar. Puedes desactivarla.',
+      has_upcoming_screenings:
+        'Esta sala tiene sesiones próximas, así que su nombre no se puede cambiar hasta que terminen.',
+      last_active: 'El cine necesita al menos una sala activa.',
+      too_many: 'El cine ya tiene 20 salas, el máximo.',
+    },
+    editor: {
+      newTitle: 'Sala nueva',
+      loading: 'Cargando la sala…',
+      back: 'Volver a las salas',
+      name: 'Nombre',
+      rows: 'Filas',
+      columns: 'Columnas',
+      sizeHint: (rows: number, columns: number) => `Hasta ${rows} filas y ${columns} columnas, pasillos incluidos.`,
+      tool: 'Herramienta',
+      tools: { S: 'Butaca', A: 'Accesible', _: 'Vacío' },
+      toolHint:
+        'Haz clic o toca una casilla para pintarla, o arrastra con el ratón. La letra o el número del borde convierte toda su fila o columna en pasillo, o la llena de butacas.',
+      plan: 'Plano de la sala',
+      paintHelp:
+        'Usa las flechas para moverte entre casillas e Intro o Espacio para pintar una. Encima de la primera línea y antes de la primera columna están los botones que cambian una columna o una línea entera.',
+      readHelp: 'Usa las flechas para moverte entre casillas.',
+      kinds: { S: 'normal', A: 'accesible' },
+      seatLabel: (row: string, number: number, kind: string) => `Fila ${row}, butaca ${number}, ${kind}`,
+      emptyLabel: (line: number, column: number) => `Línea ${line}, columna ${column}, vacía`,
+      emptyRow: (row: string) => `Fila ${row}: convertir en pasillo`,
+      fillLine: (line: number) => `Línea ${line}: llenar de butacas`,
+      emptyColumn: (column: number) => `Columna ${column}: convertir en pasillo`,
+      fillColumn: (column: number) => `Columna ${column}: llenar de butacas`,
+      noSeats: 'El plano necesita al menos una butaca.',
+      tooManySeats: (seats: number, max: number) => `El plano tiene ${seats} butacas y puede tener ${max} como máximo.`,
+      planLocked:
+        'Esta sala tiene o ha tenido sesiones, así que su plano no se puede cambiar. Duplícala para dibujar una sala nueva a partir de este plano.',
+      drawingLocked:
+        'Esta sala ya tiene una sesión, así que su plano no se puede cambiar. Duplícala para conservar tu dibujo en una sala nueva.',
+      hallGone: 'Duplícala para conservar tu dibujo en una sala nueva.',
+      planRecovered: 'Hemos recuperado tu dibujo sin guardar.',
+      nameRecovered: 'Hemos recuperado tu nombre sin guardar.',
+      hallChanged: 'La sala ha cambiado desde entonces; si lo descartas, la verás como está ahora.',
+      discard: 'Descartarlo',
+      confirmLeave: '¿Salir sin guardar? Perderás los cambios de esta sala.',
+      save: 'Guardar cambios',
+      errors: {
+        nameMissing: 'Escribe un nombre',
+        nameTooLong: 'El nombre debe tener 40 caracteres o menos',
+        nameRefused: 'Este nombre tiene caracteres invisibles. Bórralo y escríbelo de nuevo',
+        planRefused: 'El plano no se ha aceptado. Revisa su tamaño y sus butacas e inténtalo de nuevo.',
+      },
+    },
+  },
   screeningForm: {
     movie: 'Película',
     chooseMovie: 'Elige una película…',
     date: 'Fecha',
     startTime: 'Hora de inicio',
     price: 'Precio (€)',
-    hallName: (name: string) => name.replace(/^Hall\b/, 'Sala'),
     noAuditorium: 'No hay ninguna sala configurada.',
     noMovies: 'Primero añade una película y luego prográmala aquí.',
     endsAt: (hall: string, end: string, minutes: number) =>
       `${hall}. Termina a las ${end}, con ${minutes} minutos de limpieza incluidos.`,
     endPending: (hall: string) => `${hall}. La hora de fin aparece cuando eliges película y hora de inicio.`,
-    overlap: 'Se solapa con otra sesión de esta sala, contando el tiempo de limpieza entre ellas.',
+    overlap: (hall: string) => `Se solapa con otra sesión en ${hall}, contando el tiempo de limpieza entre ellas.`,
+    chooseHall: 'Elige una sala…',
+    hallRefused: (hall: string) => `${hall} ya no admite sesiones nuevas. Revisa la sala e inténtalo de nuevo.`,
     editTitle: 'Editar sesión',
     save: 'Guardar',
     movieLocked: 'Tiene ventas; para cambiar la película, cancélala y crea otra.',

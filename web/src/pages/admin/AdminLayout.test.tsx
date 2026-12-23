@@ -102,3 +102,11 @@ test('only the nav scrolls: the page is left where it is', async () => {
   expect(pageScroll).not.toHaveBeenCalled()
   delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
 })
+
+test('the Halls tab comes right after Screenings', async () => {
+  const links = await tabs(0)
+  const names = links.map((a) => a.getAttribute('href'))
+  expect(names).toContain('/admin/halls')
+  expect(names.indexOf('/admin/halls')).toBe(names.indexOf('/admin/screenings') + 1)
+  expect(links[names.indexOf('/admin/halls')].textContent).toBe('Halls')
+})

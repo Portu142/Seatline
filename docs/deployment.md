@@ -27,7 +27,7 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Cors__AllowedOrigins__1` | no | A second allowed origin (e.g. a custom domain next to the Vercel one) |
 | `Seed__DemoUsers` | no | `true` to create the three demo accounts (Lucía Ortega `customer@`, Daniel Ruiz `admin@`, Sara Núñez `validator@seatline.dev`) |
 | `Seed__DemoPassword` | if seeding | Password shown in the README for reviewers |
-| `Seed__DemoCatalog` | no | `true` to seed six fictional films with their posters, keep screenings for the last 7 and next 7 days, and fill them with seeded sales (hidden audience accounts, plus a small history for `customer@`). Runs on every start and only fills days and screenings that have nothing yet; real sales are never mixed with seeded ones. Needs `Seed__DemoUsers` for the customer history |
+| `Seed__DemoCatalog` | no | `true` to seed six fictional films with their posters, add Halls 2 and 3 to a cinema with a single hall, keep screenings for the last 7 and next 7 days, and fill them with seeded sales (hidden audience accounts, plus a small history for `customer@`). Runs on every start and only fills days and screenings that have nothing yet; real sales are never mixed with seeded ones. Needs `Seed__DemoUsers` for the customer history |
 | `Demo__Public` | no | `false` by default. `true` runs a [public demo](#public-demo) that **erases its database** on every reset. New databases only |
 | `Demo__ResetHours` | no | Hours between two resets, 1 to 168 (default 24). Only read while `Demo__Public` is `true` |
 | `Demo__ResetKey` | no | Secret for a reset on demand, at least 32 characters (`openssl rand -base64 48`). Empty: there is no reset on demand |
@@ -36,7 +36,7 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Screenings__DoorOpensMinutesBefore` | no | Minutes before the start that the door admits a screening (default 45); earlier scans are refused with the opening time |
 | `Screenings__TimeZone` | no | The cinema's IANA time zone (default `Europe/Madrid`): cinema days, the billboard and the sales days follow it. The API refuses to start with an unknown id |
 | `Cancellations__Window` | no | How long before the screening starts customer cancellations close (a full refund until then), as a `hh:mm:ss` time span, never negative (default `02:00:00`). The web copy ("cancellations close 2 hours before the screening") assumes the default 2 h |
-| `Screenings__CleaningMinutes` | no | Minutes the hall stays blocked after a screening (default 15) |
+| `Screenings__CleaningMinutes` | no | Minutes a hall stays blocked after a screening (default 15) |
 | `RateLimiting__AuthRequestsPerMinute` | no | Login, register, refresh and demo reset requests per IP per minute (default 20). [Check the client address](#check-the-client-address) on the first deploy: if it is a proxy's, all visitors share the limit |
 | `RateLimiting__HoldRequestsPerMinute` | no | Seat hold, quote, checkout and cancel requests per signed-in user per minute (default 30). In a [public demo](#public-demo) the three demo accounts are counted per account and client address |
 | `RateLimiting__DoorRequestsPerMinute` | no | Door validations per signed-in user per minute (default 120); over it the API answers 429. Demo accounts of a public demo: as above |
@@ -68,8 +68,9 @@ from the box office and only the site's own posters are accepted
 (details in the [README](../README.md#public-demo-mode)). The API refuses to start in this mode unless
 `Seed__DemoUsers` and `Seed__DemoCatalog` are `true`, `Email__Enabled` is `false` and `Stripe__SecretKey` is empty.
 
-- **Start on a new database.** The mode only starts on a database with no users, films or orders (or one it marked
-  itself); otherwise the API refuses to start and leaves the data as it is.
+- **Start on a new database.** The mode only starts on a database with no users, films or orders and no hall other than
+  an untouched Hall 1 (or on one it marked itself): a hall someone drew or changed is enough to refuse. Otherwise the
+  API refuses to start and leaves the data as it is.
 - **One database is for one mode and one API instance.** Do not share it between a demo and a real cinema, or between
   two instances: only the instance doing a reset pauses its requests.
 - **Never restore real data into a database that has been a public demo.** The database keeps its demo mark while the
@@ -242,6 +243,23 @@ more if you raised it).
 A host with several proxies can pass step 3 by chance, so repeat steps 2 and 3 a few times. If a step fails, no setting
 fixes it: the API has to be told how many proxies to trust (`ForwardedHeadersOptions` in `Program.cs`). Until then, a
 higher `RateLimiting__AuthRequestsPerMinute` keeps visitors who share an address from blocking each other.
+
+## Upgrading to several halls
+
+The version with several halls and the plan editor changes the tables of halls and seats. **Back up the database before
+you deploy it:** its migrations keep every seat, order and ticket, but there is no way back without that copy.
+
+- **Going back needs the backup.** An older API does not work on the new tables, and undoing the migrations loses the
+  aisles, the shapes of the halls and which ones are inactive. To go back, restore the backup and deploy the older
+  version; what was sold in between is not in it.
+- **Two halls whose names differ only by case stop the upgrade.** Names are now unique without case, so the
+  `AddHallNameIndex` migration fails, and with `Database__MigrateOnStartup` the API does not start. The app never let
+  anyone create a second hall before, so this only happens if one was added by hand. Look for them, rename one and start
+  the API again:
+
+```sql
+SELECT lower("Name"), count(*) FROM "Auditoriums" GROUP BY 1 HAVING count(*) > 1;
+```
 
 ## Checklist before going public
 

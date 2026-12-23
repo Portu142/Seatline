@@ -20,8 +20,8 @@ export function BillboardSkeleton() {
               <div className="mt-3 h-4 w-full rounded-sm bg-paper-2" />
               <div className="mt-2 h-4 w-4/5 rounded-sm bg-paper-2" />
               <div className="mt-4 flex gap-2">
-                <div className="h-10 w-20 rounded bg-paper-2" />
-                <div className="h-10 w-20 rounded bg-paper-2" />
+                <div className="h-14 w-20 rounded bg-paper-2" />
+                <div className="h-14 w-20 rounded bg-paper-2" />
               </div>
             </div>
           </div>

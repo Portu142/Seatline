@@ -7,12 +7,10 @@ import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys, type AdminScreening, type CounterRefunds } from '../../lib/catalog'
 import { clientErrorMessage } from '../../lib/errors'
 import { cinemaDays, formatCinemaTime, formatDay } from '../../lib/dates'
+import { hallName } from '../../lib/hallNames'
 import { ScreeningForm } from './ScreeningForm'
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
-
-/** The MVP has one hall of 10 rows × 20 seats; the sold bar is measured against it. */
-const HALL_SEATS = 200
 
 export function ScreeningsPage() {
   const queryClient = useQueryClient()
@@ -44,10 +42,17 @@ export function ScreeningsPage() {
 
   const onCancel = (screening: AdminScreening) => {
     const time = formatCinemaTime(screening.startsAt)
+    const hall = hallName(screening.hallName)
     const question =
       screening.paidOrders > 0
-        ? t.screenings.confirmCancelWithSales(screening.movieTitle, time, screening.paidOrders, screening.soldSeats)
-        : t.screenings.confirmCancel(screening.movieTitle, time)
+        ? t.screenings.confirmCancelWithSales(
+            screening.movieTitle,
+            time,
+            hall,
+            screening.paidOrders,
+            screening.soldSeats,
+          )
+        : t.screenings.confirmCancel(screening.movieTitle, time, hall)
     if (!window.confirm(question)) return
     setCancelError(null)
     setCounterRefunds(null)
@@ -74,7 +79,7 @@ export function ScreeningsPage() {
                 setSaved(null)
                 setEditingId(s.id)
               }}
-              aria-label={t.screenings.editLabel(s.movieTitle, formatCinemaTime(s.startsAt))}
+              aria-label={t.screenings.editLabel(s.movieTitle, formatCinemaTime(s.startsAt), hallName(s.hallName))}
               className="btn-secondary py-1.5"
             >
               {t.screenings.edit}
@@ -84,7 +89,7 @@ export function ScreeningsPage() {
             type="button"
             onClick={() => onCancel(s)}
             disabled={cancel.isPending || hasStarted}
-            aria-label={t.screenings.cancelLabel(s.movieTitle, formatCinemaTime(s.startsAt))}
+            aria-label={t.screenings.cancelLabel(s.movieTitle, formatCinemaTime(s.startsAt), hallName(s.hallName))}
             className="btn-secondary py-1.5"
           >
             {t.admin.cancel}
@@ -165,7 +170,7 @@ export function ScreeningsPage() {
       {screenings.data && screenings.data.length > 0 && (
         <>
           <ul
-            className="mt-4 divide-y divide-rule border-y border-rule md:hidden"
+            className="mt-4 divide-y divide-rule border-y border-rule lg:hidden"
             aria-label={t.screenings.caption(formatDay(date))}
           >
             {screenings.data.map((s) => {
@@ -181,7 +186,9 @@ export function ScreeningsPage() {
                       </span>
                     </p>
                     <p className={`font-medium ${struck}`}>{s.movieTitle}</p>
-                    <p className="text-sm text-ink-soft tabular-nums">
+                    <p className="text-sm text-ink-soft tabular-nums [overflow-wrap:anywhere]">
+                      <span className={struck}>{hallName(s.hallName)}</span>
+                      {' · '}
                       <span className={struck}>{euro.format(s.price)}</span>
                       {' · '}
                       {cancelled ? t.screenings.cancelled : t.screenings.soldHeld(s.soldSeats, s.heldSeats)}
@@ -192,7 +199,7 @@ export function ScreeningsPage() {
               )
             })}
           </ul>
-          <table className="mt-4 hidden w-full text-left md:table">
+          <table className="mt-4 hidden w-full text-left lg:table">
             <caption className="sr-only">{t.screenings.caption(formatDay(date))}</caption>
             <thead className="text-sm text-ink-soft">
               <tr className="border-b border-rule">
@@ -200,9 +207,12 @@ export function ScreeningsPage() {
                   {t.screenings.time}
                 </th>
                 <th scope="col" className="py-2 pr-4 font-medium">
+                  {t.halls.label}
+                </th>
+                <th scope="col" className="py-2 pr-4 font-medium">
                   {t.screenings.movie}
                 </th>
-                <th scope="col" className="hidden py-2 pr-4 font-medium sm:table-cell">
+                <th scope="col" className="py-2 pr-4 font-medium">
                   {t.screenings.price}
                 </th>
                 <th scope="col" className="py-2 pr-4 font-medium">
@@ -225,20 +235,23 @@ export function ScreeningsPage() {
                         {t.screenings.until(formatCinemaTime(s.endsAt))}
                       </span>
                     </td>
+                    <td className={`py-3.5 pr-4 text-sm ${struck}`}>
+                      <span className="block min-w-20 [overflow-wrap:anywhere]">{hallName(s.hallName)}</span>
+                    </td>
                     <td className={`py-3.5 pr-4 font-medium ${struck}`}>{s.movieTitle}</td>
-                    <td className={`hidden py-3.5 pr-4 sm:table-cell ${struck}`}>{euro.format(s.price)}</td>
+                    <td className={`py-3.5 pr-4 ${struck}`}>{euro.format(s.price)}</td>
                     <td className="py-3.5 pr-4 text-sm text-ink-soft">
                       {cancelled ? (
                         t.screenings.cancelled
                       ) : (
                         <div className="flex items-center gap-2.5">
                           <span
-                            className="hidden h-1.5 w-24 shrink-0 overflow-hidden sm:block rounded-[1px] bg-paper-2"
+                            className="h-1.5 w-24 shrink-0 overflow-hidden rounded-[1px] bg-paper-2"
                             aria-hidden="true"
                           >
                             <span
                               className="block h-full origin-left animate-[grow_600ms_var(--ease-out)] bg-ink"
-                              style={{ width: `${(s.soldSeats / HALL_SEATS) * 100}%` }}
+                              style={{ width: `${(s.soldSeats / s.capacity) * 100}%` }}
                             />
                           </span>
                           <span className="whitespace-nowrap">{t.screenings.soldHeld(s.soldSeats, s.heldSeats)}</span>

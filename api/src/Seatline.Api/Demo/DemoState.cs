@@ -2,7 +2,7 @@ namespace Seatline.Api.Demo;
 
 /// <summary>
 /// The single row that marks a database as disposable. It is written only into a database with no users, films or
-/// orders, so a database without it is never erased.
+/// orders and no hall but an untouched Hall 1, so a database without it is never erased.
 /// </summary>
 public sealed class DemoState
 {

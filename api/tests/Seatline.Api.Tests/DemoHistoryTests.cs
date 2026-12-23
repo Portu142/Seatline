@@ -132,7 +132,7 @@ public sealed class DemoHistoryTests(SeatlineApiFactory factory) : IAsyncLifetim
             .ToDictionary(g => g.Key, g => g.Count());
         for (var offset = -7 * DemoCatalogSeeder.HistoryWeeks; offset <= -DemoCatalogSeeder.DaysBack - 1; offset++)
         {
-            Assert.Equal(4, perDay.GetValueOrDefault(Today.AddDays(offset)));
+            Assert.Equal(8, perDay.GetValueOrDefault(Today.AddDays(offset))); // 4, 2 and 2 in the three halls
         }
 
         Assert.Equal(7 * DemoCatalogSeeder.HistoryWeeks - DemoCatalogSeeder.DaysBack, perDay.Count);
@@ -156,7 +156,7 @@ public sealed class DemoHistoryTests(SeatlineApiFactory factory) : IAsyncLifetim
         static bool IsWeekend(DayOfWeek d) => d is DayOfWeek.Friday or DayOfWeek.Saturday or DayOfWeek.Sunday;
         double Average(bool weekend) => screenings
             .Where(s => IsWeekend(TimeZoneInfo.ConvertTime(s.StartsAt, Madrid).DayOfWeek) == weekend)
-            .Average(s => sold.GetValueOrDefault(s.Id));
+            .Average(s => sold.GetValueOrDefault(s.Id) / (double)DemoHalls.All.Single(h => h.Id == s.AuditoriumId).Plan.Capacity);
         Assert.True(Average(weekend: true) > Average(weekend: false));
 
         // The demo coupon keeps all its uses for the upcoming week.
@@ -374,7 +374,7 @@ public sealed class DemoHistoryTests(SeatlineApiFactory factory) : IAsyncLifetim
         Assert.False(service.ExecuteTask!.IsCompleted);
         await service.ExecuteTask;
         await service.StopAsync(Ct);
-        Assert.Equal(4 * (7 * DemoCatalogSeeder.HistoryWeeks - DemoCatalogSeeder.DaysBack), (await HistoryScreeningsAsync()).Count);
+        Assert.Equal(8 * (7 * DemoCatalogSeeder.HistoryWeeks - DemoCatalogSeeder.DaysBack), (await HistoryScreeningsAsync()).Count);
         Assert.NotEmpty(await HistoryOrdersAsync());
     }
 

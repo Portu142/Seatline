@@ -45,7 +45,8 @@ public static class OrderQueries
         var screening = await db.Screenings.AsNoTracking()
             .Where(s => s.Id == order.ScreeningId)
             .Select(s => new OrderScreeningDto(
-                s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.EndsAt))
+                s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.EndsAt,
+                db.Auditoriums.Where(a => a.Id == s.AuditoriumId).Select(a => a.Name).First()))
             .SingleAsync(ct);
 
         var ticketRows = await db.Tickets.AsNoTracking()

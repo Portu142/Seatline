@@ -1,5 +1,15 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { accounts, apiLogin, createMovie, createScreening, daysBetween, demoPassword, madridDay, mailpitMessages } from './support'
+import {
+  accounts,
+  apiLogin,
+  createMovie,
+  createScreening,
+  daysBetween,
+  demoPassword,
+  madridDay,
+  madridTime,
+  mailpitMessages,
+} from './support'
 
 const minute = 60_000
 
@@ -10,10 +20,6 @@ async function signInThroughTheForm(page: Page, email: string) {
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
 }
-
-/** HH:mm in the cinema's time zone, the way the Screenings tab and the form show it. */
-const madridTime = (at: Date) =>
-  new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)
 
 /** Opens the Screenings tab on the cinema day of an instant. */
 async function openScreeningsOn(page: Page, at: Date) {
@@ -51,7 +57,7 @@ async function scheduleMovie(request: APIRequestContext, title: string, startsIn
 
 test('admin edits the price and time of a screening and finds it in the activity log', async ({ page, request }) => {
   const title = `E2E Edit ${Date.now()}`
-  // Eleven hours out, clear of the other specs' screenings in the one hall; the edit moves it an hour later.
+  // Eleven hours out, clear of the other specs' screenings in Hall 1; the edit moves it an hour later.
   const startsInMinutes = 660
   await scheduleMovie(request, title, startsInMinutes)
   const from = new Date(Date.now() + startsInMinutes * minute)

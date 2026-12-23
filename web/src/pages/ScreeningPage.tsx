@@ -14,6 +14,7 @@ import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
 import { checkoutFailure } from '../lib/errors'
 import { formatDay, formatTime, localDate } from '../lib/dates'
+import { hallName } from '../lib/hallNames'
 import { checkoutSelection, priceReady, pricingApi, totalToShow } from '../lib/pricing'
 import { purchaseApi } from '../lib/purchase'
 import {
@@ -233,7 +234,7 @@ function Screening({ id }: { id: string }) {
             <span className="font-medium text-ink">
               {formatDay(localDate(show.startsAt))}, {formatTime(show.startsAt)}
             </span>
-            <span>{t.screening.hall}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{hallName(show.hallName)}</span>
             <span>{t.screening.perSeat(euro.format(show.price))}</span>
             {show.isSpectatorDay && <span className="font-medium text-ink">{t.pricing.spectatorDay}</span>}
             <span>{t.billboard.minutes(show.durationMinutes)}</span>
@@ -255,7 +256,16 @@ function Screening({ id }: { id: string }) {
 
       <div className="mt-8 lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-12">
         <div className={closed ? 'opacity-60' : ''}>
-          <SeatMap seats={seats} selected={selectedSet} mine={mine} onToggle={onToggle} readOnly={closed} />
+          <SeatMap
+            hall={hallName(show.hallName)}
+            seats={seats}
+            lines={seatMap.data.lines}
+            columns={seatMap.data.columns}
+            selected={selectedSet}
+            mine={mine}
+            onToggle={onToggle}
+            readOnly={closed}
+          />
           <SeatLegend />
         </div>
         <div className="hidden lg:sticky lg:top-6 lg:block">
