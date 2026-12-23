@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Seatline.Api.Catalog;
 using Seatline.Api.Door;
 using Seatline.Api.Payments;
@@ -139,6 +140,33 @@ public sealed class HallAnswersTests(SeatlineApiFactory factory) : IAsyncLifetim
             var cancelled = await admin.PostAsync($"/api/admin/screenings/{second.Id}/cancel", null, Ct);
             Assert.Equal("Hall 31", (await cancelled.Content.ReadFromJsonAsync<CancelledScreeningDto>(Ct))!.HallName);
         }
+    }
+
+    /// <summary>Renames the hall as soon as the cancellation has committed, when the occupancy is notified.</summary>
+    private sealed class RenamingNotifier(SeatlineApiFactory factory, Guid hallId) : IOccupancyNotifier
+    {
+        public Task NotifyAsync(Guid screeningId, CancellationToken ct) => factory.WithDbAsync(db => db.Auditoriums
+            .Where(a => a.Id == hallId).ExecuteUpdateAsync(s => s.SetProperty(a => a.Name, "Renamed since"), ct));
+    }
+
+    [Fact]
+    public async Task Cancelling_reads_the_hall_before_it_commits()
+    {
+        var hall = await NewHallAsync("Hall 36");
+        using var admin = await factory.CreateClientAsAsync(AdminEmail);
+        var movie = await CatalogApi.CreateMovieAsync(admin);
+        var screening = await NewScreeningAsync(
+            admin, movie.Id, hall.Id, new DateTimeOffset(2051, 9, 7, 17, 0, 0, TimeSpan.Zero));
+        await using var host = factory.WithPayments(services =>
+            services.AddSingleton<IOccupancyNotifier>(new RenamingNotifier(factory, hall.Id)));
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Authorization = admin.DefaultRequestHeaders.Authorization;
+
+        var cancelled = await client.PostAsync($"/api/admin/screenings/{screening.Id}/cancel", null, Ct);
+
+        Assert.Equal("Hall 36", (await cancelled.Content.ReadFromJsonAsync<CancelledScreeningDto>(Ct))!.HallName);
+        Assert.Equal("Renamed since", await factory.WithDbAsync(
+            db => db.Auditoriums.Where(a => a.Id == hall.Id).Select(a => a.Name).SingleAsync(Ct)));
     }
 
     [Fact]

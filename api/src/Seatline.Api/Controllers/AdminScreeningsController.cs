@@ -435,6 +435,9 @@ public sealed class AdminScreeningsController(
             return Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.");
         }
 
+        // Read before anything commits, so failing to read it cannot answer 500 for a cancel that went through.
+        var hallName = await db.Auditoriums.Where(a => a.Id == screening.AuditoriumId).Select(a => a.Name).SingleAsync(ct);
+
         if (screening.Status != ScreeningStatus.Cancelled)
         {
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -450,7 +453,7 @@ public sealed class AdminScreeningsController(
             {
                 // Cancelled by a concurrent request while we waited for the lock.
                 await transaction.CommitAsync(ct);
-                return await ToCancelledDtoAsync(screening, await CounterRefundsAsync(id, ct), ct);
+                return ToCancelledDto(screening, hallName, await CounterRefundsAsync(id, ct));
             }
 
             // Decided under the row lock, against the injected clock: once it has started it cannot be cancelled.
@@ -513,10 +516,10 @@ public sealed class AdminScreeningsController(
             // The refunds run after the response (one gateway call per order): on a scope of their own, never awaited.
             // A crash or an outage mid-way is finished by the sweeper (CancelPaidOrdersOfCancelledScreeningsAsync).
             RefundInBackground(id);
-            return await ToCancelledDtoAsync(screening, counterRefunds, CancellationToken.None);
+            return ToCancelledDto(screening, hallName, counterRefunds);
         }
 
-        return await ToCancelledDtoAsync(screening, await CounterRefundsAsync(id, ct), ct);
+        return ToCancelledDto(screening, hallName, await CounterRefundsAsync(id, ct));
     }
 
     /// <summary>
@@ -608,10 +611,8 @@ public sealed class AdminScreeningsController(
 
     private DateTimeOffset Local(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, _zone);
 
-    private async Task<CancelledScreeningDto> ToCancelledDtoAsync(
-        Screening s, CounterRefundsDto counterRefunds, CancellationToken ct)
+    private CancelledScreeningDto ToCancelledDto(Screening s, string hallName, CounterRefundsDto counterRefunds)
     {
-        var hallName = await db.Auditoriums.Where(a => a.Id == s.AuditoriumId).Select(a => a.Name).SingleAsync(ct);
         var dto = ToDto(s, s.Movie.TitleIn(Spanish), hallName);
         return new CancelledScreeningDto(
             dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.HallName, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status,
