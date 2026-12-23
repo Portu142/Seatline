@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
 import { ApiError } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
+import { formatDay, formatTime, localDate } from '../lib/dates'
 import { purchaseApi, type Order } from '../lib/purchase'
 import { OrderPage } from './OrderPage'
 import { SimulatedPaymentPage } from './SimulatedPaymentPage'
@@ -89,6 +90,17 @@ describe('order and payment pages', () => {
     expect(text).toMatch(/10[.,]00/)
     expect(text).toMatch(/7[.,]50/)
     expect(text).toContain(t.pricing.discountWithCode('ESTRENO10'))
+  })
+
+  test.each([
+    ['names the hall next to the time', 'Hall 3', ' · Hall 3'],
+    ['leaves the hall out when an older API does not say it', undefined, ''],
+  ])('the payment page %s', (_, hallName, shownHall) => {
+    const data = order('Pending')
+    data.screening.hallName = hallName
+    const when = `${formatDay(localDate(data.screening.startsAt))}, ${formatTime(data.screening.startsAt)}`
+    renderAt('/pay/o1', '/pay/:orderId', <SimulatedPaymentPage />, data)
+    expect([...container.querySelectorAll('p')].map((p) => p.textContent)).toContain(`${when}${shownHall}`)
   })
 
   test('an older API response without lines still shows the seats', () => {

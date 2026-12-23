@@ -24,7 +24,9 @@ public sealed record CancelOrderRequest([MaxLength(HoldOptions.MaxSeatsLimit)] I
 
 public sealed record CheckoutDto(Guid OrderId, string PaymentUrl);
 
-public sealed record OrderScreeningDto(Guid Id, string MovieTitle, DateTimeOffset StartsAt, DateTimeOffset EndsAt);
+/// <summary><see cref="HallName"/> is the hall's name as stored; a page shows it in its language.</summary>
+public sealed record OrderScreeningDto(
+    Guid Id, string MovieTitle, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string HallName);
 
 /// <summary>
 /// <see cref="Status"/> is the <see cref="OrderStatus"/> name; <see cref="RefundReason"/> one of <see cref="RefundReasons"/>.

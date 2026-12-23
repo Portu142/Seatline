@@ -84,6 +84,19 @@ async function click(el: HTMLElement | undefined) {
   })
 }
 
+describe('the hall of the purchase', () => {
+  test('is next to the date and the time', () => {
+    renderOrder({ ...paid, screening: { ...paid.screening, hallName: 'Hall 3' } })
+    const terms = [...container.querySelectorAll('dt')]
+    expect(terms.find((dt) => dt.textContent === t.halls.label)?.nextElementSibling?.textContent).toBe('Hall 3')
+  })
+
+  test('is left out when an older API does not say it', () => {
+    renderOrder(paid)
+    expect([...container.querySelectorAll('dt')].map((dt) => dt.textContent)).not.toContain(t.halls.label)
+  })
+})
+
 describe('the tickets of the purchase', () => {
   test('have no link back to the purchase they are already on', () => {
     renderOrder(paid, [

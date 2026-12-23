@@ -6,6 +6,7 @@ import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { isDemoRestarting } from '../lib/errors'
+import { hallName } from '../lib/hallNames'
 import { purchaseApi, type Order } from '../lib/purchase'
 
 const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
@@ -74,8 +75,9 @@ export function SimulatedPaymentPage() {
       <h2 className="mt-8 text-sm font-semibold">{t.payment.summary}</h2>
       <div className="mt-2 border-t-2 border-ink pt-4">
         <p className="font-display text-3xl break-words">{data.screening.movieTitle}</p>
-        <p className="mt-1 text-ink-soft">
+        <p className="mt-1 text-ink-soft [overflow-wrap:anywhere]">
           {formatDay(localDate(data.screening.startsAt))}, {formatTime(data.screening.startsAt)}
+          {data.screening.hallName && ` · ${hallName(data.screening.hallName)}`}
         </p>
         <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
           {!hasLines && (
