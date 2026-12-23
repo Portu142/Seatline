@@ -233,9 +233,13 @@ public sealed class DemoActivityTests(SeatlineApiFactory factory) : IAsyncLifeti
             Assert.Equal("{}", e.Data);
         });
 
+        // Hall 1 comes with the database, so only the other two were created by someone (DemoHallTests has their data).
+        var halls = entries.Where(e => e.Action == ActivityActions.HallCreated).ToList();
+        Assert.Equal(DemoHalls.Ids.Skip(1).Cast<Guid?>(), halls.Select(e => e.SubjectId).Order());
+
         // Nothing else: no seeded edits, no cancelled screenings or box office cancels exist to match.
         Assert.Equal(
-            counter.Count + 1 + tariffs.Count + coupons.Count,
+            counter.Count + 1 + halls.Count + tariffs.Count + coupons.Count,
             entries.Count);
     }
 

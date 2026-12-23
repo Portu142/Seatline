@@ -109,18 +109,19 @@ public static partial class DatabaseInitializer
         // Checked and marked under locks that stop writers, so nothing can be added between the two.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlRawAsync(
-            """LOCK TABLE "AspNetUsers", "Movies", "Orders" IN SHARE ROW EXCLUSIVE MODE""", ct);
+            """LOCK TABLE "AspNetUsers", "Movies", "Orders", "Auditoriums", "Seats" IN SHARE ROW EXCLUSIVE MODE""", ct);
         if (await db.DemoStates.AnyAsync(ct))
         {
             return; // another instance marked it while this one waited
         }
 
-        if (await db.Users.AnyAsync(ct) || await db.Movies.AnyAsync(ct) || await db.Orders.AnyAsync(ct))
+        if (await db.Users.AnyAsync(ct) || await db.Movies.AnyAsync(ct) || await db.Orders.AnyAsync(ct)
+            || !await DemoHalls.IsOnlyUntouchedHallOneAsync(db, ct))
         {
             throw new InvalidOperationException(
-                "Demo:Public is true, but this database holds users, films or orders and is not marked as a demo, "
-                + "so the API will not start: a public demo erases its database. Set Demo:Public to false, or point "
-                + "ConnectionStrings:Default at an empty database.");
+                "Demo:Public is true, but this database holds users, films, orders or halls of its own and is not "
+                + "marked as a demo, so the API will not start: a public demo erases its database. Set Demo:Public to "
+                + "false, or point ConnectionStrings:Default at an empty database.");
         }
 
         db.DemoStates.Add(new DemoState

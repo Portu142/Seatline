@@ -9,10 +9,11 @@ public readonly record struct DemoCatalogResult(int MoviesCreated, int Screening
 
 /// <summary>
 /// Seeds fictional movies (into an empty catalog, or in a public demo whose seeding is pending, whichever of them are
-/// missing) and keeps a rolling fortnight of screenings (a week back, a week ahead) topped up, so a freshly deployed
-/// demo always has upcoming screenings. Safe to run on every start: slots that would overlap
-/// an existing Scheduled screening are skipped (and <see cref="DatabaseInitializer"/> never lets a failure here
-/// block startup).
+/// missing), adds the other demo halls to a cinema that only has one (<see cref="DemoHalls.EnsureAsync"/>) and keeps a
+/// rolling fortnight of screenings (a week back, a week ahead) topped up in each demo hall, so a freshly deployed demo
+/// always has upcoming screenings. Halls made by hand are never scheduled. Safe to run on every start: slots that would
+/// overlap an existing Scheduled screening of the hall are skipped (and <see cref="DatabaseInitializer"/> never lets a
+/// failure here block startup).
 /// </summary>
 public static class DemoCatalogSeeder
 {
@@ -33,17 +34,19 @@ public static class DemoCatalogSeeder
     /// </summary>
     public const string DemoCouponCode = "ESTRENO10";
 
-    /// <summary>Local wall-clock start times, in <see cref="ScreeningOptions.TimeZone"/>.</summary>
-    private static readonly TimeSpan[] Slots =
+    /// <summary>
+    /// Local wall-clock start times per demo hall, in <see cref="ScreeningOptions.TimeZone"/>. Hall 1 goes first: it
+    /// takes its films in turn, and the other halls work around them.
+    /// </summary>
+    private static readonly (Guid HallId, TimeSpan[] Slots)[] Programme =
     [
-        new(16, 0, 0),
-        new(18, 30, 0),
-        new(21, 0, 0),
-        new(23, 15, 0),
+        (DemoHalls.Ids[0], [new(16, 0, 0), new(18, 30, 0), new(21, 0, 0), new(23, 15, 0)]),
+        (DemoHalls.Ids[1], [new(17, 15, 0), new(20, 0, 0)]),
+        (DemoHalls.Ids[2], [new(17, 45, 0), new(22, 15, 0)]),
     ];
 
     // Every title is invented. Durations stay at or below 120 min so that, with the cleaning buffer,
-    // each fits the shortest gap between two slots (21:00 to 23:15) and all four slots run daily.
+    // each fits the shortest gap between two slots of a hall (21:00 to 23:15) and every slot runs daily.
     private static readonly SeedMovie[] Movies =
     [
         new("The Lighthouse Cartographer",
@@ -180,6 +183,8 @@ public static class DemoCatalogSeeder
             await db.SaveChangesAsync(ct);
         }
 
+        await DemoHalls.EnsureAsync(db, now, ct);
+
         var catalog = await db.Movies
             .Where(m => !restoreMissing || seededTitles.Contains(m.Title))
             .OrderBy(m => m.Title)
@@ -196,8 +201,8 @@ public static class DemoCatalogSeeder
 
     /// <summary>
     /// Adds the past screenings of the demo history: every day from <see cref="HistoryWeeks"/> weeks back up to, but
-    /// not including, the first day of the demo fortnight (so the fortnight keeps exactly the seeding it had). Days
-    /// that already have a screening are left alone, as are slots that overlap a Scheduled screening. Does nothing
+    /// not including, the first day of the demo fortnight (so the fortnight keeps exactly the seeding it had). Days on
+    /// which a hall already has a screening are left alone, as are slots that overlap a Scheduled one. Does nothing
     /// on an empty catalog. Returns how many screenings it created.
     /// </summary>
     public static async Task<int> SeedHistoryAsync(
@@ -215,7 +220,10 @@ public static class DemoCatalogSeeder
         return await TopUpAsync(db, catalog, now, today, zone, options, -HistoryWeeks * 7, -DaysBack, ct);
     }
 
-    /// <summary>Creates the missing screenings for the days <c>today + firstOffset</c> up to <c>today + endOffset - 1</c>.</summary>
+    /// <summary>
+    /// Creates the missing screenings of every demo hall for the days <c>today + firstOffset</c> up to
+    /// <c>today + endOffset - 1</c>. A hall that is not active gets none from today on.
+    /// </summary>
     private static async Task<int> TopUpAsync(
         AppDbContext db,
         List<Movie> catalog,
@@ -227,69 +235,90 @@ public static class DemoCatalogSeeder
         int endOffset,
         CancellationToken ct)
     {
-        var screeningsCreated = 0;
+        var active = await db.Auditoriums.AsNoTracking()
+            .Where(a => DemoHalls.Ids.Contains(a.Id))
+            .ToDictionaryAsync(a => a.Id, a => a.Active, ct);
 
-        // Every Scheduled screening that could touch the seeded week (including ones an admin created by hand,
-        // e.g. at 00:30 just after a seeded day). A slot that overlaps any of them is skipped, so the exclusion
-        // constraint never fires here. Same half-open predicate as the admin create pre-check.
-        var weekStart = ToUtc(today.AddDays(firstOffset), TimeSpan.Zero, zone);
-        var weekEnd = ToUtc(today.AddDays(endOffset + 1), TimeSpan.Zero, zone);
-        var busy = await db.Screenings.AsNoTracking()
-            .Where(s => s.AuditoriumId == HallLayout.AuditoriumId
-                && s.Status == ScreeningStatus.Scheduled
-                && s.StartsAt < weekEnd
-                && s.EndsAt > weekStart)
-            .Select(s => new { s.StartsAt, s.EndsAt })
+        // Every screening that could touch the seeded days, in any hall (including ones an admin created by hand,
+        // e.g. at 00:30 just after a seeded day). A slot that overlaps a Scheduled one of its hall is skipped, so the
+        // exclusion constraint never fires here. Same half-open predicate as the admin create pre-check.
+        var windowStart = ToUtc(today.AddDays(firstOffset), TimeSpan.Zero, zone);
+        var windowEnd = ToUtc(today.AddDays(endOffset + 1), TimeSpan.Zero, zone);
+        var existing = await db.Screenings.AsNoTracking()
+            .Where(s => s.StartsAt < windowEnd && s.EndsAt > windowStart)
+            .Select(s => new { s.AuditoriumId, s.MovieId, s.StartsAt, s.EndsAt, s.Status })
             .ToListAsync(ct);
-        var taken = busy.Select(s => (s.StartsAt, s.EndsAt)).ToList();
+        var daysInUse = existing.Select(s => (s.AuditoriumId, LocalDay(s.StartsAt))).ToHashSet();
+        var running = existing.Where(s => s.Status == ScreeningStatus.Scheduled)
+            .Select(s => (HallId: s.AuditoriumId, s.MovieId, s.StartsAt, s.EndsAt))
+            .ToList();
 
-        for (var offset = firstOffset; offset < endOffset; offset++)
+        var screeningsCreated = 0;
+        var filmsBefore = 0; // films the halls before this one take each day
+        foreach (var (hallId, slots) in Programme)
         {
-            var day = today.AddDays(offset);
-            var dayStart = ToUtc(day, TimeSpan.Zero, zone);
-            var dayEnd = ToUtc(day.AddDays(1), TimeSpan.Zero, zone);
-
-            var hasScreenings = await db.Screenings.AnyAsync(
-                s => s.AuditoriumId == HallLayout.AuditoriumId && s.StartsAt >= dayStart && s.StartsAt < dayEnd, ct);
-            if (hasScreenings)
+            var exists = active.TryGetValue(hallId, out var isActive);
+            var end = isActive ? endOffset : Math.Min(endOffset, 0);
+            for (var offset = firstOffset; exists && offset < end; offset++)
             {
-                continue;
-            }
-
-            var price = day.DayOfWeek == DayOfWeek.Wednesday ? WednesdayPrice : Price;
-
-            for (var slot = 0; slot < Slots.Length; slot++)
-            {
-                var startsAt = ToUtc(day, Slots[slot], zone);
-                if (offset >= 0 && startsAt <= now)
+                var day = today.AddDays(offset);
+                if (daysInUse.Contains((hallId, day)))
                 {
                     continue;
                 }
 
-                var movie = catalog[(day.DayNumber * Slots.Length + slot) % catalog.Count];
-                var endsAt = startsAt.AddMinutes(movie.DurationMinutes + options.CleaningMinutes);
-                if (taken.Any(t => t.StartsAt < endsAt && t.EndsAt > startsAt))
+                for (var slot = 0; slot < slots.Length; slot++)
                 {
-                    continue;
-                }
+                    var startsAt = ToUtc(day, slots[slot], zone);
+                    if (offset >= 0 && startsAt <= now)
+                    {
+                        continue;
+                    }
 
-                taken.Add((startsAt, endsAt));
-                db.Screenings.Add(new Screening
-                {
-                    MovieId = movie.Id,
-                    AuditoriumId = HallLayout.AuditoriumId,
-                    StartsAt = startsAt,
-                    EndsAt = endsAt,
-                    Price = price,
-                    Status = ScreeningStatus.Scheduled,
-                    CreatedAt = now,
-                });
-                screeningsCreated++;
+                    var turn = day.DayNumber * Programme[0].Slots.Length + filmsBefore + slot;
+                    if (NextFilm(turn, hallId, startsAt) is not { } movie)
+                    {
+                        continue;
+                    }
+
+                    var endsAt = EndOf(movie, startsAt);
+                    if (running.Any(r => r.HallId == hallId && r.StartsAt < endsAt && r.EndsAt > startsAt))
+                    {
+                        continue;
+                    }
+
+                    running.Add((hallId, movie.Id, startsAt, endsAt));
+                    db.Screenings.Add(new Screening
+                    {
+                        MovieId = movie.Id,
+                        AuditoriumId = hallId,
+                        StartsAt = startsAt,
+                        EndsAt = endsAt,
+                        Price = day.DayOfWeek == DayOfWeek.Wednesday ? WednesdayPrice : Price,
+                        Status = ScreeningStatus.Scheduled,
+                        CreatedAt = now,
+                    });
+                    screeningsCreated++;
+                }
             }
+
+            filmsBefore += slots.Length;
         }
 
         await db.SaveChangesAsync(ct);
         return screeningsCreated;
+
+        DateOnly LocalDay(DateTimeOffset instant) =>
+            DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, zone).DateTime);
+
+        DateTimeOffset EndOf(Movie movie, DateTimeOffset startsAt) =>
+            startsAt.AddMinutes(movie.DurationMinutes + options.CleaningMinutes);
+
+        // The film whose turn it is, or the next one that no other hall is showing at that time.
+        Movie? NextFilm(int turn, Guid hallId, DateTimeOffset startsAt) => Enumerable.Range(turn, catalog.Count)
+            .Select(i => catalog[i % catalog.Count])
+            .FirstOrDefault(movie => !running.Any(r => r.HallId != hallId && r.MovieId == movie.Id
+                && r.StartsAt < EndOf(movie, startsAt) && r.EndsAt > startsAt));
     }
 
     internal static DateTimeOffset ToUtc(DateOnly day, TimeSpan timeOfDay, TimeZoneInfo zone)

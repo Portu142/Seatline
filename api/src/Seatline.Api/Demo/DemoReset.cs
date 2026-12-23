@@ -31,6 +31,8 @@ public sealed partial class DemoReset(
         "Orders",
         "SeatReservations",
         "Screenings",
+        "Seats",
+        "Auditoriums",
         "Movies",
         "Coupons",
         "TicketTypes",
@@ -42,9 +44,8 @@ public sealed partial class DemoReset(
         "AspNetUsers",
     ];
 
-    /// <summary>The hall, its seats, the roles and the mark itself.</summary>
-    public static readonly string[] KeptTables =
-        ["Auditoriums", "Seats", "AspNetRoles", "AspNetRoleClaims", "DemoState"];
+    /// <summary>The roles and the mark itself.</summary>
+    public static readonly string[] KeptTables = ["AspNetRoles", "AspNetRoleClaims", "DemoState"];
 
     private const int MaxEraseAttempts = 3;
 
@@ -198,7 +199,8 @@ public sealed partial class DemoReset(
     }
 
     /// <summary>
-    /// Empties the demo in one transaction and notes that seeding is pending. A request that was already running can
+    /// Empties the demo and puts the default tariffs and the demo halls back in one transaction, and notes that seeding
+    /// is pending. A request that was already running can
     /// deadlock with it: then PostgreSQL ends one of the two, and if it is this one, it starts again.
     /// </summary>
     private async Task<bool> EraseAsync(bool onlyIfDue, CancellationToken ct)
@@ -239,6 +241,7 @@ public sealed partial class DemoReset(
 
         await db.Database.ExecuteSqlRawAsync(TruncateSql, ct);
         db.TicketTypes.AddRange(DefaultTicketTypes.All());
+        db.Auditoriums.AddRange(DemoHalls.All.Select(hall => hall.ToAuditorium()));
         mark.LastResetAt = clock.GetUtcNow();
         mark.SeedingPending = true;
         mark.HistoryPending = true;

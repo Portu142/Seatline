@@ -157,6 +157,7 @@ public sealed class PublicDemoTests(SeatlineApiFactory factory) : IAsyncLifetime
         Assert.Equal(new Status(true, 24, Now.AddHours(24)), status);
         Assert.Equal(new Mark(1, Now, false), Assert.Single(await MarksAsync()));
         Assert.True(await CountAsync("AspNetUsers") >= DatabaseInitializer.DemoAccounts.Count);
+        Assert.Equal(3, await CountAsync("Auditoriums"));
         Assert.True(await CountAsync("Screenings") > 0);
         Assert.True(await CountAsync("Orders") > 0);
     }
@@ -232,13 +233,26 @@ public sealed class PublicDemoTests(SeatlineApiFactory factory) : IAsyncLifetime
         VALUES (gen_random_uuid(), 'Ana', now(), 'ana@example.com', true, false, false, true, 0)
         """;
 
+    private const string InsertHall =
+        """
+        INSERT INTO "Auditoriums" ("Id", "Name", "Lines", "Columns", "Capacity", "Active")
+        VALUES (gen_random_uuid(), 'Sala Azul', 1, 1, 1, true)
+        """;
+
+    private const string RepaintSeat = """UPDATE "Seats" SET "Kind" = 'Accessible' WHERE "Row" = 'A' AND "Number" = 1""";
+
     [Theory]
     [InlineData(InsertFilm)]
     [InlineData(InsertUser)]
-    public async Task A_database_holding_only_films_or_only_a_user_is_refused(string insert)
+    [InlineData(InsertHall)]
+    [InlineData("""UPDATE "Auditoriums" SET "Name" = 'Sala Azul'""")]
+    [InlineData("""UPDATE "Auditoriums" SET "Active" = false""")]
+    [InlineData("""DELETE FROM "Seats" WHERE "Row" = 'J'; UPDATE "Auditoriums" SET "Lines" = 9, "Capacity" = 180""")]
+    [InlineData(RepaintSeat)]
+    public async Task A_database_holding_only_films_a_user_or_a_hall_someone_made_is_refused(string change)
     {
         await MigrateAsync();
-        await ExecuteAsync(insert);
+        await ExecuteAsync(change);
         var before = await SnapshotAsync();
 
         var refused = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(PublicHost()));
@@ -248,14 +262,17 @@ public sealed class PublicDemoTests(SeatlineApiFactory factory) : IAsyncLifetime
         Assert.Empty(await MarksAsync());
     }
 
-    [Fact]
-    public async Task A_film_being_added_while_the_database_is_checked_is_seen()
+    [Theory]
+    [InlineData("Movies", InsertFilm)]
+    [InlineData("Auditoriums", InsertHall)]
+    [InlineData("Seats", RepaintSeat)]
+    public async Task A_change_being_made_while_the_database_is_checked_is_seen(string table, string change)
     {
         await MigrateAsync();
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(Ct);
         await using var transaction = await connection.BeginTransactionAsync(Ct);
-        await using (var insert = new NpgsqlCommand(InsertFilm, connection))
+        await using (var insert = new NpgsqlCommand(change, connection))
         {
             await insert.ExecuteNonQueryAsync(Ct);
         }
@@ -266,16 +283,17 @@ public sealed class PublicDemoTests(SeatlineApiFactory factory) : IAsyncLifetime
         {
             await Task.Delay(50, Ct);
             waiting = (await QueryAsync(
-                "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = '\"Movies\"'::regclass",
+                $"SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = '\"{table}\"'::regclass",
                 r => r.GetInt64(0)))[0];
         }
 
         await transaction.CommitAsync(Ct);
 
+        Assert.True(waiting > 0, "the start did not wait for the change");
         var refused = await Assert.ThrowsAnyAsync<Exception>(() => start);
         Assert.Contains("Demo:Public", refused.ToString());
         Assert.Empty(await MarksAsync());
-        Assert.Equal(1, await CountAsync("Movies"));
+        Assert.Equal(table == "Movies" ? 1 : 0, await CountAsync("Movies"));
         Assert.Equal(0, await CountAsync("AspNetUsers"));
     }
 

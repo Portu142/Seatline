@@ -28,7 +28,7 @@ namespace Seatline.Api.Tests;
 [Collection(ApiCollection.Name)]
 public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLifetime
 {
-    private const int HallSeats = HallLayout.Rows * HallLayout.SeatsPerRow;
+    private static readonly Dictionary<Guid, int> Capacity = DemoHalls.All.ToDictionary(h => h.Id, h => h.Plan.Capacity);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -125,16 +125,15 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         foreach (var screening in screenings)
         {
             var count = sold.GetValueOrDefault(screening.Id);
-            var target = (int)Math.Round(DemoSalesSeeder.TargetFill(screening.Id, screening.StartsAt, Madrid) * HallSeats);
-            Assert.InRange(count, (int)(0.15 * HallSeats), (int)(0.85 * HallSeats));
+            var capacity = Capacity[screening.AuditoriumId];
+            var target = (int)Math.Round(DemoSalesSeeder.TargetFill(screening.Id, screening.StartsAt, Madrid) * capacity);
+            Assert.InRange(count, (int)(0.15 * capacity), (int)(0.85 * capacity));
             Assert.InRange(count, target - 4, target + 4);
         }
 
-        // Realistic groups, mostly in the middle rows.
+        // Realistic groups (DemoHallTests looks at where they sit).
         var orders = await _db.Orders.AsNoTracking().Include(o => o.Seats).ToListAsync(Ct);
         Assert.All(orders, o => Assert.InRange(o.Seats.Count, 1, 4));
-        var seats = orders.SelectMany(o => o.Seats).ToList();
-        Assert.True(seats.Count(s => s.Row[0] is >= 'D' and <= 'H') > seats.Count / 2);
     }
 
     [Fact]
@@ -195,7 +194,8 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
     [Fact]
     public async Task Skips_screenings_with_real_orders_or_live_holds()
     {
-        var upcoming = (await ScreeningsAsync()).Where(s => s.StartsAt > Now).ToList();
+        var upcoming = (await ScreeningsAsync())
+            .Where(s => s.StartsAt > Now && s.AuditoriumId == HallLayout.AuditoriumId).ToList();
         var held = upcoming[0];
         var ordered = upcoming[1];
         var customer = await NewCustomerAsync();
@@ -291,6 +291,8 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         var reservations = (await _db.SeatReservations.AsNoTracking().ToListAsync(Ct)).ToLookup(r => r.HoldId);
         var tickets = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToLookup(t => t.OrderId);
         Assert.NotEmpty(orders);
+        var hallOf = (await ScreeningsAsync()).ToDictionary(s => s.Id, s => s.AuditoriumId);
+        var hallSeats = DemoHalls.All.SelectMany(h => h.Seats).ToDictionary(s => (s.AuditoriumId, s.Row, s.Number), s => s.Id);
 
         foreach (var order in orders.Where(o => o.Status == OrderStatus.Paid))
         {
@@ -312,7 +314,7 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
             Assert.Equal(order.Seats.Count - gone.Count, held.Count);
             foreach (var seat in order.Seats)
             {
-                Assert.Equal(HallLayout.SeatId(seat.Row, seat.Number), seat.SeatId);
+                Assert.Equal(hallSeats[(hallOf[order.ScreeningId], seat.Row, seat.Number)], seat.SeatId);
 
                 if (gone.Contains(seat.SeatId))
                 {
@@ -535,7 +537,8 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
     {
         await SeedAsync();
         var upcoming = (await ScreeningsAsync()).Where(s => s.StartsAt > Now).ToList();
-        var soon = upcoming.First(s => s.StartsAt > Now.AddHours(30));
+        var soon = upcoming.First(
+            s => s.StartsAt > Now.AddHours(30) && s.AuditoriumId == HallLayout.AuditoriumId);
         var realOrder = await AddRealOrderAsync(soon);
         var before = (await _db.Tickets.AsNoTracking().ToListAsync(Ct)).ToDictionary(t => t.Id);
         Assert.All(
@@ -606,7 +609,7 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
     private async Task<Guid> AddRealOrderAsync(Screening screening)
     {
         var taken = (await _db.Tickets.Where(t => t.ScreeningId == screening.Id).Select(t => t.SeatId).ToListAsync(Ct)).ToHashSet();
-        var number = Enumerable.Range(1, HallLayout.SeatsPerRow).First(n => !taken.Contains(HallLayout.SeatId("A", n)));
+        var number = HallLayout.Seats().First(s => s.Row == "A" && !taken.Contains(s.Id)).Number;
         var userId = await NewCustomerAsync();
         var order = new Order
         {
@@ -731,7 +734,9 @@ public sealed class DemoSalesSeederTests(SeatlineApiFactory factory) : IAsyncLif
         var sold = await SoldPerScreeningAsync();
         foreach (var screening in (await ScreeningsAsync()).Where(s => s.StartsAt > Now))
         {
-            Assert.True(HallSeats - sold.GetValueOrDefault(screening.Id) >= 30);
+            var capacity = Capacity[screening.AuditoriumId];
+            Assert.True(
+                capacity - sold.GetValueOrDefault(screening.Id) >= DemoSalesSeeder.FreeSeatsUpcoming(capacity));
         }
     }
 }

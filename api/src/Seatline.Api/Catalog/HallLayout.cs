@@ -5,10 +5,6 @@ public static class HallLayout
 {
     public const string Name = "Hall 1";
 
-    /// <summary>Rows and seats per row, for code that addresses Hall 1's seats by name. Its size is in <see cref="Plan"/>.</summary>
-    public const int Rows = 10;
-    public const int SeatsPerRow = 20;
-
     public static readonly Guid AuditoriumId = Guid.Parse("5ea7a000-0000-0000-0000-000000000001");
 
     public static readonly HallPlan Plan = HallPlan.TryParse(

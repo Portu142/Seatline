@@ -9,6 +9,7 @@ public static class ActivityActions
     public const string ScreeningCreated = "screening.created";
     public const string ScreeningUpdated = "screening.updated";
     public const string ScreeningCancelled = "screening.cancelled";
+    public const string HallCreated = "hall.created";
     public const string TariffCreated = "tariff.created";
     public const string TariffUpdated = "tariff.updated";
     public const string TariffActivated = "tariff.activated";
@@ -30,6 +31,7 @@ public static class ActivityActions
     [
         MovieCreated, MovieUpdated, MovieDeleted,
         ScreeningCreated, ScreeningUpdated, ScreeningCancelled,
+        HallCreated,
         TariffCreated, TariffUpdated, TariffActivated, TariffDeactivated,
         CouponCreated, CouponUpdated, CouponActivated, CouponDeactivated,
         OrderCancelled, CounterSold, OrderAutoCancelled,
