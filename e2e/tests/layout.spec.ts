@@ -131,7 +131,7 @@ test('no page overflows at 375 px', async ({ page, request }) => {
   await expectNoHorizontalOverflow(page, 'admin movies with the long title')
 })
 
-/** How far each text that is exactly `text` reaches past the padding edge of its column, in px. */
+/** How far each text that is exactly `text` reaches past the padding edge of its column, in px. Fails without any. */
 function overhang(page: Page, text: string) {
   return page.locator('main').evaluate((main, text) => {
     const past: number[] = []
@@ -143,6 +143,7 @@ function overhang(page: Page, text: string) {
       words.selectNodeContents(element)
       past.push(Math.round(words.getBoundingClientRect().right - column.getBoundingClientRect().right))
     }
+    if (past.length === 0) throw new Error(`Nothing on the page is exactly "${text}"`)
     return past
   }, text)
 }
@@ -179,4 +180,42 @@ test('a hall name of 40 characters without spaces stays in its column', async ({
       }
     }
   }
+  // The page can still be asking for something, which would fail once the test is over.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test.describe('in Spanish, whose texts are longer', () => {
+  const width = 1024
+  test.use({ locale: 'es-ES', viewport: { width, height: 812 } })
+
+  test('the table of screenings fits the narrowest page that shows it', async ({ page, request }) => {
+    const adminToken = await apiLogin(request, accounts.admin)
+    const movieId = await createMovie(request, adminToken, 'La última sesión del verano')
+    // Twenty-two hours out: clear of the other specs' screenings in Hall 1.
+    const startsInMinutes = 1320
+    await createScreening(request, adminToken, movieId, startsInMinutes)
+    const day = madridDay(new Date(Date.now() + startsInMinutes * 60_000))
+    await page.route(/\/api\/admin\/screenings\?/, (route) => {
+      const url = new URL(route.request().url())
+      url.searchParams.set('date', day)
+      return route.continue({ url: url.href })
+    })
+
+    await page.goto('/login')
+    await page.getByLabel('Correo electrónico').fill(accounts.admin)
+    await page.getByLabel('Contraseña').fill(demoPassword)
+    await page.getByRole('button', { name: 'Iniciar sesión' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Mi cuenta' })).toBeVisible()
+
+    await page.goto('/admin/screenings')
+    const row = page.getByRole('row').filter({ hasText: 'La última sesión del verano' })
+    await expect(row).toBeVisible()
+    await expect(row.getByRole('cell', { name: 'Sala 1', exact: true })).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+    expect(pageWidth, `the page is wider than ${width} px`).toBeLessThanOrEqual(width)
+    const [table, main] = await Promise.all([page.getByRole('table').boundingBox(), page.locator('main').boundingBox()])
+    expect(table!.x + table!.width, 'the table reaches past the page').toBeLessThanOrEqual(main!.x + main!.width)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
 })
