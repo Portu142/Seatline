@@ -11,9 +11,9 @@ import {
 } from './door'
 import { tokenFactory } from './useOccupancyUpdates'
 
-function screening(id: string, startsAt: string, endsAt: string): DoorScreening {
+function screening(id: string, startsAt: string, endsAt: string, hallName = 'Hall 1'): DoorScreening {
   const opensAt = new Date(Date.parse(startsAt) - 45 * 60_000).toISOString()
-  return { id, movieTitle: `Movie ${id}`, startsAt, endsAt, opensAt, hallName: 'Hall 1', sold: 0, inside: 0 }
+  return { id, movieTitle: `Movie ${id}`, startsAt, endsAt, opensAt, hallName, sold: 0, inside: 0 }
 }
 
 const early = screening('early', '2026-12-04T16:00:00Z', '2026-12-04T18:00:00Z')
@@ -43,6 +43,17 @@ describe('defaultScreening', () => {
     expect(defaultScreening(list, new Date('2026-12-04T20:50:00Z'))?.id).toBe('late')
     // Nothing in progress and the next one 40 minutes away: the next one.
     expect(defaultScreening(list, new Date('2026-12-04T18:20:00Z'))?.id).toBe('middle')
+  })
+
+  test('at a hall, only its screenings count while it has any', () => {
+    const other = screening('other', '2026-12-04T17:00:00Z', '2026-12-04T19:00:00Z', 'Hall 2')
+    const list = [late, other, early, middle]
+    const soon = new Date('2026-12-04T16:15:00Z')
+    expect(defaultScreening(list, soon)?.id).toBe('other')
+    expect(defaultScreening(list, soon, 'Hall 1')?.id).toBe('early')
+    expect(defaultScreening(list, new Date('2026-12-04T10:00:00Z'), 'Hall 2')?.id).toBe('other')
+    expect(defaultScreening(list, new Date('2026-12-04T20:50:00Z'), 'Hall 2')?.id).toBe('other')
+    expect(defaultScreening(list, soon, 'Hall 9')?.id).toBe('other')
   })
 })
 
