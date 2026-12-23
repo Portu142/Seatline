@@ -19,7 +19,16 @@ export interface ActivitySentence {
   from: string
   /** Buyers told of a screening edit. */
   notified: number
+  /** Seats of a hall now, and before the change; 0 when the entry does not say. */
+  capacity: number
+  fromCapacity: number
+  /** A renamed hall's name before; empty when it was not renamed. */
+  fromName: string
 }
+
+/** A hall in a sentence: a name that does not say it is a hall needs the word. */
+const theHall = (name: string) => (/\bhall\b/i.test(name) ? name : `the hall ${name}`)
+const hallSeats = (n: number) => `${n} ${n === 1 ? 'seat' : 'seats'}`
 
 /** English copy. The shape of this object is the contract every other language must fill. */
 export const en = {
@@ -392,6 +401,7 @@ export const en = {
     sections: 'Box office sections',
     movies: 'Movies',
     screenings: 'Screenings',
+    halls: 'Halls',
     occupancy: 'Occupancy',
     sales: 'Sales',
     orders: 'Purchases',
@@ -417,6 +427,7 @@ export const en = {
     kinds: {
       films: 'Films',
       screenings: 'Screenings',
+      halls: 'Halls',
       tariffs: 'Tariffs',
       coupons: 'Coupons',
       orders: 'Orders and sales',
@@ -429,7 +440,7 @@ export const en = {
     loading: 'Loading the activity…',
     loadError: 'Could not load the activity.',
     empty:
-      'Nothing recorded yet. This log lists what staff do: films, screenings, tariffs, coupons, cancellations, counter sales, email retries and account changes. It starts when they act.',
+      'Nothing recorded yet. This log lists what staff do: films, screenings, halls, tariffs, coupons, cancellations, counter sales, email retries and account changes. It starts when they act.',
     noResults: 'No activity matches these filters.',
     clearFilters: 'Clear filters',
     loadMore: 'Load more',
@@ -450,6 +461,17 @@ export const en = {
         `${a.who} cancelled the ${a.date} ${a.time} screening of ${a.label}: ${a.orders} ${a.orders === 1 ? 'order' : 'orders'} to refund, ${a.amount}`,
       'screening.updated': (a) =>
         `${a.who} changed the screening of ${a.label}${a.date === '—' ? '' : ` on ${a.date} at ${a.time}`}${a.notified > 0 ? ` and notified ${a.notified} ${a.notified === 1 ? 'buyer' : 'buyers'}` : ''}`,
+      'hall.created': (a) =>
+        `${a.who} created ${theHall(a.label)}${a.capacity > 0 ? ` (${hallSeats(a.capacity)})` : ''}`,
+      'hall.updated': (a) => {
+        const seats = a.fromCapacity > 0 && a.capacity > 0 ? `: ${a.fromCapacity} → ${hallSeats(a.capacity)}` : ''
+        if (!a.fromName) return `${a.who} changed the plan of ${theHall(a.label)}${seats}`
+        return `${a.who} renamed ${theHall(a.fromName)} to ${a.label}${seats && ` and changed its plan${seats}`}`
+      },
+      'hall.activated': (a) => `${a.who} activated ${theHall(a.label)}`,
+      'hall.deactivated': (a) => `${a.who} deactivated ${theHall(a.label)}`,
+      'hall.deleted': (a) =>
+        `${a.who} deleted ${theHall(a.label)}${a.capacity > 0 ? ` (${hallSeats(a.capacity)})` : ''}`,
       'tariff.created': (a) => `${a.who} created the tariff ${a.label}`,
       'tariff.updated': (a) => `${a.who} edited the tariff ${a.label}`,
       'tariff.activated': (a) => `${a.who} activated the tariff ${a.label}`,
@@ -926,6 +948,36 @@ export const en = {
     label: 'Hall',
     /** The API stores a numbered hall as "Hall 4"; see `hallName`. */
     numbered: (n: string) => `Hall ${n}`,
+    add: 'Add hall',
+    loading: 'Loading halls…',
+    caption: 'Halls of the cinema',
+    planLabel: (name: string) => `Plan of ${name}`,
+    active: 'Active',
+    inactive: 'Inactive',
+    upcoming: (n: number) =>
+      n === 0 ? 'No upcoming screenings' : n === 1 ? '1 upcoming screening' : `${n} upcoming screenings`,
+    editAction: 'Edit',
+    duplicateAction: 'Duplicate',
+    deactivateAction: 'Deactivate',
+    activateAction: 'Activate',
+    deleteAction: 'Delete',
+    editLabel: (name: string) => `Edit ${name}`,
+    duplicateLabel: (name: string) => `Duplicate ${name}`,
+    deactivateLabel: (name: string) => `Deactivate ${name}`,
+    activateLabel: (name: string) => `Activate ${name}`,
+    deleteLabel: (name: string) => `Delete ${name}`,
+    confirmDeactivate: (name: string) =>
+      `Deactivate "${name}"? It will no longer be offered for new screenings. Those already scheduled go on as normal.`,
+    confirmDelete: (name: string) => `Delete "${name}"? This cannot be undone.`,
+    gone: 'This hall no longer exists.',
+    refusals: {
+      name_taken: 'Another hall already has this name.',
+      has_screenings:
+        'This hall has or had screenings, so its plan cannot change and it cannot be deleted. You can deactivate it.',
+      has_upcoming_screenings: 'This hall has upcoming screenings, so its name cannot change until they are over.',
+      last_active: 'The cinema needs at least one active hall.',
+      too_many: 'The cinema already has 20 halls, the maximum.',
+    },
   },
   screeningForm: {
     movie: 'Movie',

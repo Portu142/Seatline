@@ -1,5 +1,9 @@
 import type { ActivitySentence, Messages } from './en'
 
+/** A hall in a sentence: a name that does not say it is a hall needs the word. */
+const theHall = (name: string) => (/\bsala\b/i.test(name) ? name : `la sala ${name}`)
+const hallSeats = (n: number) => `${n} ${n === 1 ? 'butaca' : 'butacas'}`
+
 /** Spanish (Spain) copy. */
 export const es: Messages = {
   meta: {
@@ -373,6 +377,7 @@ export const es: Messages = {
     sections: 'Secciones de taquilla',
     movies: 'Películas',
     screenings: 'Sesiones',
+    halls: 'Salas',
     occupancy: 'Ocupación',
     sales: 'Ventas',
     orders: 'Compras',
@@ -398,6 +403,7 @@ export const es: Messages = {
     kinds: {
       films: 'Películas',
       screenings: 'Sesiones',
+      halls: 'Salas',
       tariffs: 'Tarifas',
       coupons: 'Cupones',
       orders: 'Compras y ventas',
@@ -410,7 +416,7 @@ export const es: Messages = {
     loading: 'Cargando la actividad…',
     loadError: 'No se pudo cargar la actividad.',
     empty:
-      'Aún no hay nada registrado. Este registro recoge lo que hace el personal: películas, sesiones, tarifas, cupones, anulaciones, ventas en taquilla, reintentos de correo y cambios en las cuentas. Empieza cuando actúan.',
+      'Aún no hay nada registrado. Este registro recoge lo que hace el personal: películas, sesiones, salas, tarifas, cupones, anulaciones, ventas en taquilla, reintentos de correo y cambios en las cuentas. Empieza cuando actúan.',
     noResults: 'Ninguna actividad coincide con estos filtros.',
     clearFilters: 'Quitar filtros',
     loadMore: 'Cargar más',
@@ -431,6 +437,16 @@ export const es: Messages = {
         `${a.who} canceló la sesión de ${a.label} del ${a.date} a las ${a.time}: ${a.orders} ${a.orders === 1 ? 'compra' : 'compras'} por reembolsar, ${a.amount}`,
       'screening.updated': (a) =>
         `${a.who} cambió la sesión de ${a.label}${a.date === '—' ? '' : ` del ${a.date} a las ${a.time}`}${a.notified > 0 ? ` y avisó a ${a.notified} ${a.notified === 1 ? 'comprador' : 'compradores'}` : ''}`,
+      'hall.created': (a) => `${a.who} creó ${theHall(a.label)}${a.capacity > 0 ? ` (${hallSeats(a.capacity)})` : ''}`,
+      'hall.updated': (a) => {
+        const seats = a.fromCapacity > 0 && a.capacity > 0 ? `: ${a.fromCapacity} → ${hallSeats(a.capacity)}` : ''
+        if (!a.fromName) return `${a.who} cambió el plano de ${theHall(a.label)}${seats}`
+        return `${a.who} cambió el nombre de ${theHall(a.fromName)} a ${a.label}${seats && ` y su plano${seats}`}`
+      },
+      'hall.activated': (a) => `${a.who} activó ${theHall(a.label)}`,
+      'hall.deactivated': (a) => `${a.who} desactivó ${theHall(a.label)}`,
+      'hall.deleted': (a) =>
+        `${a.who} eliminó ${theHall(a.label)}${a.capacity > 0 ? ` (${hallSeats(a.capacity)})` : ''}`,
       'tariff.created': (a) => `${a.who} creó la tarifa ${a.label}`,
       'tariff.updated': (a) => `${a.who} editó la tarifa ${a.label}`,
       'tariff.activated': (a) => `${a.who} activó la tarifa ${a.label}`,
@@ -911,6 +927,37 @@ export const es: Messages = {
   halls: {
     label: 'Sala',
     numbered: (n: string) => `Sala ${n}`,
+    add: 'Añadir sala',
+    loading: 'Cargando salas…',
+    caption: 'Salas del cine',
+    planLabel: (name: string) => `Plano de ${name}`,
+    active: 'Activa',
+    inactive: 'Inactiva',
+    upcoming: (n: number) =>
+      n === 0 ? 'Sin sesiones próximas' : n === 1 ? '1 sesión próxima' : `${n} sesiones próximas`,
+    editAction: 'Editar',
+    duplicateAction: 'Duplicar',
+    deactivateAction: 'Desactivar',
+    activateAction: 'Activar',
+    deleteAction: 'Borrar',
+    editLabel: (name: string) => `Editar ${name}`,
+    duplicateLabel: (name: string) => `Duplicar ${name}`,
+    deactivateLabel: (name: string) => `Desactivar ${name}`,
+    activateLabel: (name: string) => `Activar ${name}`,
+    deleteLabel: (name: string) => `Borrar ${name}`,
+    confirmDeactivate: (name: string) =>
+      `¿Desactivar «${name}»? Dejará de ofrecerse para sesiones nuevas. Las ya programadas siguen con normalidad.`,
+    confirmDelete: (name: string) => `¿Borrar «${name}»? No se puede deshacer.`,
+    gone: 'Esta sala ya no existe.',
+    refusals: {
+      name_taken: 'Ya hay otra sala con ese nombre.',
+      has_screenings:
+        'Esta sala tiene o ha tenido sesiones, así que su plano no se puede cambiar y no se puede borrar. Puedes desactivarla.',
+      has_upcoming_screenings:
+        'Esta sala tiene sesiones próximas, así que su nombre no se puede cambiar hasta que terminen.',
+      last_active: 'El cine necesita al menos una sala activa.',
+      too_many: 'El cine ya tiene 20 salas, el máximo.',
+    },
   },
   screeningForm: {
     movie: 'Película',
