@@ -187,9 +187,10 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
     }
 
     [Fact]
-    public void Render_keeps_one_page_per_ticket_in_the_worst_case_title_type_and_coupon()
+    public void Render_keeps_one_page_per_ticket_in_the_worst_case_title_hall_type_and_coupon()
     {
         var title = new string('W', 200);
+        var hall = new string('W', HallNames.MaxLength);
         var typeName = new string('M', 40);
         var tickets = Enumerable.Range(1, 4)
             .Select(i => new TicketLine(Guid.CreateVersion7(), "C", i, $"SL1.{i}.sig", TicketStatus.Valid, typeName, 6.38m))
@@ -197,7 +198,7 @@ public sealed partial class TicketPdfTests(SeatlineApiFactory factory)
         foreach (var language in new[] { "en", "es" })
         {
             var doc = new TicketDocument(
-                Guid.NewGuid(), language, "a@b.c", title, "Hall 1",
+                Guid.NewGuid(), language, "a@b.c", title, hall,
                 new DateTimeOffset(2026, 12, 4, 21, 0, 0, TimeSpan.FromHours(1)), tickets, 1.49m, "ABCDEFGHIJKLMNOPQRST");
 
             var bytes = TicketPdf.Render(doc);
