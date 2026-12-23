@@ -46,7 +46,7 @@ export function HallDrawing({ layout, scrollLabel, children, ...svg }: HallDrawi
 
   return (
     <>
-      {wider && <p className="mb-2 text-xs text-ink-soft">{t.screening.scrollHint}</p>}
+      {wider && <ScrollHint />}
       <div
         ref={scroller}
         {...(wider && scrollLabel ? { tabIndex: 0, role: 'region', 'aria-label': scrollLabel } : {})}
@@ -70,6 +70,11 @@ export function HallDrawing({ layout, scrollLabel, children, ...svg }: HallDrawi
       </div>
     </>
   )
+}
+
+/** Says that a hall's map is wider than its box. */
+export function ScrollHint() {
+  return <p className="mb-2 text-xs text-ink-soft">{t.screening.scrollHint}</p>
 }
 
 /** The screen at the front of a hall's map, in the units of the plan. */

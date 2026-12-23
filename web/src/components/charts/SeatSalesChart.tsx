@@ -77,7 +77,7 @@ function HallChoice({ halls, value, onChoose, bare }: HallChoiceProps) {
             id={id}
             value={value}
             onChange={(event) => onChoose(event.target.value)}
-            className="max-w-full rounded-md border border-rule bg-paper px-3 py-2"
+            className="h-11 max-w-full rounded-md border border-rule bg-paper px-3 py-2 text-base sm:h-auto sm:text-sm"
           >
             {halls.map((h) => (
               <option key={h.id} value={h.id}>
@@ -261,7 +261,7 @@ export function SeatSalesChart({ from, to, hallId, onChooseHall }: SeatSalesChar
               viewBox={`0 0 ${width} ${height}`}
               width={width}
               height={height}
-              className="block max-w-none overflow-visible"
+              className="block max-w-none overflow-visible transition-none"
               role="group"
               aria-label={summary}
             >

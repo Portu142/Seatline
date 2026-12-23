@@ -249,6 +249,8 @@ describe('the hall', () => {
     expect([...select().options].map((o) => o.textContent)).toEqual(['Hall 1', 'IMAX'])
     expect(select().value).toBe('h1')
     expect(text()).toContain('100 screenings')
+    // On a phone, a target of 44 px and text that iOS does not zoom into.
+    expect(select().className.split(' ')).toEqual(expect.arrayContaining(['h-11', 'text-base']))
   })
 
   test('a single hall is named as text', async () => {
@@ -387,6 +389,8 @@ describe('the size of the drawing', () => {
     })),
   })
   const inBox = (width: number) => vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
+  /** What the browser can still give right after another drawing, or the first render, was as wide as this. */
+  const staleScrollWidth = () => vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(640)
   const draw = async (hall: HallSeatSales) => {
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200)
     seats.mockResolvedValue(answer({ hall }))
@@ -424,7 +428,7 @@ describe('the size of the drawing', () => {
 
   test('on a phone it keeps 24 px a seat and starts at its middle, again for each hall', async () => {
     inBox(343)
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(663)
+    staleScrollWidth()
     await draw(wide(26))
     expect(pitch()).toBeCloseTo(24, 1)
     expect(pitch()).toBeGreaterThanOrEqual(24)
@@ -437,13 +441,13 @@ describe('the size of the drawing', () => {
     seats.mockResolvedValue(answer({ hall: wide(27) }))
     show('2026-11-01', '2026-11-30')
     await until(() => expect(marks()).toHaveLength(270))
-    expect(scroller().scrollLeft).toBe(160)
+    expect(scroller().scrollLeft).toBe(172)
   })
 
   test('after a failure and a retry the same hall starts at its middle again', async () => {
     expectError()
     inBox(343)
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(663)
+    staleScrollWidth()
     await draw(wide(26))
     seats.mockRejectedValueOnce(new ApiError(500, 'Boom'))
     show('2026-11-01', '2026-11-30')
@@ -451,6 +455,54 @@ describe('the size of the drawing', () => {
     await click(button(kit.container, t.errors.retry))
     await until(() => expect(marks()).toHaveLength(260))
     expect(scroller().scrollLeft).toBe(160)
+  })
+
+  test('a hall wider than the size assumed before measuring starts at its middle too', async () => {
+    inBox(343)
+    await draw(wide(40))
+    expect(scroller().scrollLeft).toBe(328)
+  })
+
+  test('its width changes at once: reduced motion turns every other change into a short transition', async () => {
+    inBox(343)
+    await draw(wide(26))
+    for (const element of [svg(), svg().parentElement!]) {
+      expect(element.getAttribute('class')!.split(' ')).toContain('transition-none')
+    }
+  })
+
+  test('it says that it scrolls, as the customer map does, only when it does', async () => {
+    const box = inBox(343)
+    await draw(wide(26))
+    expect(text()).toContain('Swipe sideways to see the whole hall.')
+
+    kit.unmount()
+    kit = mountAdmin()
+    box.mockReturnValue(1200)
+    await draw(wide(26))
+    expect(text()).not.toContain('Swipe sideways')
+  })
+
+  test('a seat that gets the focus is brought whole into the box, with room for its ring; hover moves nothing', async () => {
+    inBox(343)
+    await draw(wide(26))
+    const at = (left: number, right: number) => ({ left, right }) as DOMRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(at(16, 359))
+    const seatAt = vi.spyOn(SVGElement.prototype, 'getBoundingClientRect')
+    const focusAt = (index: number, left: number) => {
+      scroller().scrollLeft = 100
+      seatAt.mockReturnValue(at(left, left + 24))
+      act(() => marks()[index].focus())
+      return scroller().scrollLeft
+    }
+    expect(focusAt(1, 357)).toBe(130)
+    expect(focusAt(2, -6)).toBe(70)
+    expect(focusAt(3, 334)).toBe(107)
+    expect(focusAt(4, 100)).toBe(100)
+
+    seatAt.mockReturnValue(at(357, 381))
+    hover(marks()[5])
+    expect(scroller().scrollLeft).toBe(100)
   })
 
   test('a drawing that fitted starts at its middle when its box gets too narrow', async () => {
@@ -467,13 +519,11 @@ describe('the size of the drawing', () => {
     )
     try {
       const box = inBox(1200)
-      const content = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(1200)
       await draw(wide(40))
       expect(scroller().scrollLeft).toBe(0)
       box.mockReturnValue(343)
-      content.mockReturnValue(1001)
       act(() => resized())
-      expect(scroller().scrollLeft).toBe(329)
+      expect(scroller().scrollLeft).toBe(328)
 
       // And again after it fitted in between.
       scroller().scrollLeft = 10
@@ -481,7 +531,7 @@ describe('the size of the drawing', () => {
       act(() => resized())
       box.mockReturnValue(343)
       act(() => resized())
-      expect(scroller().scrollLeft).toBe(329)
+      expect(scroller().scrollLeft).toBe(328)
     } finally {
       vi.unstubAllGlobals()
     }
@@ -489,7 +539,7 @@ describe('the size of the drawing', () => {
 
   test('the detail stays inside what the box shows, also after scrolling', async () => {
     inBox(343)
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(663)
+    staleScrollWidth()
     await draw(wide(26))
     for (const scrolled of [0, 160, 320]) {
       scroller().scrollLeft = scrolled

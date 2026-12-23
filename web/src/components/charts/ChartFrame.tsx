@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react'
 import { t } from '../../i18n'
+import { ScrollHint } from '../HallDrawing'
 import { TOOLTIP_GAP, tooltipHeight } from './tooltip'
 
 /** Width the charts draw at before the container is measured (and in tests, where nothing has a size). */
@@ -35,8 +36,8 @@ interface ChartFrameProps {
   /** Below this width the chart keeps its size and scrolls sideways inside the frame. */
   minWidth?: number
   /**
-   * Names what is drawn, in a chart that starts scrolled to its middle, once for each name. Its tooltip stays inside
-   * the part that shows.
+   * Names what is drawn, in a hall's map that starts scrolled to its middle, once for each name. Its tooltip and the
+   * mark with the focus stay inside the part that shows, and it says that it scrolls.
    */
   centredFor?: string
   /** Shown in place of the summary, the legend, the drawing and the table: there is nothing to draw. */
@@ -46,6 +47,9 @@ interface ChartFrameProps {
   /** Draws the chart at the given width in pixels, so its text stays at its real size on any screen. */
   children: (width: number) => ReactNode
 }
+
+/** Between a focused mark and the edge of the box, in pixels: its focus ring is a little wider than the mark. */
+const FOCUS_ROOM = 8
 
 const TOOLTIP =
   'pointer-events-none absolute z-10 max-w-56 rounded-sm bg-ink px-2.5 py-1.5 text-xs/[18px] text-paper tabular-nums'
@@ -141,6 +145,7 @@ export function ChartFrame({
 
   const width = Math.max(available, minWidth)
   const scrolls = width > available
+  const isMap = centredFor !== undefined
 
   const centred = useRef<string>(undefined)
   useLayoutEffect(() => {
@@ -151,12 +156,21 @@ export function ChartFrame({
       return
     }
     if (centredFor === undefined || centred.current === centredFor) return
-    const hidden = element.scrollWidth - element.clientWidth
-    // Nothing to scroll yet: this is the render before the box is measured.
-    if (hidden <= 0) return
-    element.scrollLeft = hidden / 2
+    // The render before the box is measured: `available` is still a guess.
+    if (Math.floor(element.clientWidth) !== available) return
+    element.scrollLeft = (width - available) / 2
     centred.current = centredFor
-  }, [centredFor, scrolls, drawn])
+  }, [centredFor, scrolls, drawn, width, available])
+
+  // The browser scrolls to a focused mark only when it is wholly hidden, so one cut by the edge would stay cut.
+  const showWhole = (event: FocusEvent<HTMLElement>) => {
+    const mark = event.target.getBoundingClientRect()
+    const view = event.currentTarget.getBoundingClientRect()
+    const before = mark.left - FOCUS_ROOM - view.left
+    const after = mark.right + FOCUS_ROOM - view.right
+    if (before < 0) event.currentTarget.scrollLeft += before
+    else if (after > 0) event.currentTarget.scrollLeft += after
+  }
 
   const labels = table.labelColumns ?? 1
   const tip = instead ? null : tooltip(width)
@@ -178,11 +192,22 @@ export function ChartFrame({
 
       {drawn && (
         <>
-          <div ref={box} className={`mt-4 ${scrolls ? 'overflow-x-auto' : ''}`}>
-            <div className="relative" style={{ width }}>
+          {isMap && scrolls && (
+            <div className="mt-4">
+              <ScrollHint />
+            </div>
+          )}
+          <div
+            ref={box}
+            className={`${isMap && scrolls ? '' : 'mt-4'} ${scrolls ? 'overflow-x-auto' : ''}`}
+            onFocus={isMap && scrolls ? showWhole : undefined}
+          >
+            {/* With reduced motion every change is a 1 ms transition, so a new width would not be there yet when the
+                effect above scrolls to its middle. */}
+            <div className={`relative ${isMap ? 'transition-none' : ''}`.trim()} style={{ width }}>
               {children(width)}
               {tip &&
-                (centredFor === undefined ? (
+                (!isMap ? (
                   <div data-tooltip aria-hidden="true" className={TOOLTIP} style={tooltipStyle(tip, width)}>
                     <TooltipLines lines={tip.lines} />
                   </div>
