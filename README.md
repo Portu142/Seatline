@@ -577,7 +577,7 @@ halls can show films at the same time.
   neither deactivated nor deleted (409 `last_active`).
 - **Where the hall shows.** On the billboard and the seat map, on the payment and purchase pages, in My tickets, the PDF
   and the emails, at the door, in the Screenings, Sell, Occupancy, Sales and Purchases tabs of the box office, in the
-  screening entries of its Activity tab and in the last column of the sales CSV.
+  screening entries of its Activity tab, in the seat map of its Overview tab and in the last column of the sales CSV.
 - **Activity.** Creating, editing, activating, deactivating and deleting a hall writes its entry, under the **Halls**
   kind of the Activity tab.
 - **Demo halls.** Hall 1 (200 seats) comes with the database. `Seed__DemoCatalog` adds Hall 2 (104) and Hall 3 (46),
