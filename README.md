@@ -77,7 +77,7 @@ sales and cancellations treat it like any other. See [Counter sales](#counter-sa
 
 **Draw your own halls.** The box office paints a hall's plan cell by cell (seats, accessible seats, aisles) with the
 mouse, a finger or the keyboard, and the seat map customers see comes straight from it. Rows and seats are named for
-you, an unsaved drawing survives a reload, and a hall that has sold seats keeps its plan. See
+you, an unsaved drawing survives a reload, and a hall that has had a screening keeps its plan. See
 [Halls and the plan editor](#halls-and-the-plan-editor).
 
 **Run the box office.** Films, screenings in any hall (overlaps are refused by the database), live occupancy per
@@ -342,6 +342,8 @@ names that screening and its hall).
   of one code produce exactly one `Valid`. No other code path marks a ticket used.
 - **Door opening time.** Tickets of a screening can be scanned from 45 minutes before it starts
   (`Screenings:DoorOpensMinutesBefore`); an earlier scan answers "too early" with the opening time and changes nothing.
+- **One door, one hall.** The page opens on the screening it most likely wants and moves on to the next one of the same
+  hall by itself, never to another hall; staff can choose any screening of the day.
 - **Used tickets are never refunded**, except when the box office cancels the screening. An order with a `Used` ticket
   is never cancelled or refunded by a customer cancel, a box office single-order cancel or "no email, no charge": the
   cancel only touches `Valid` tickets inside the order lock and rolls back if any ticket is `Used`, and the sweep skips
@@ -564,7 +566,8 @@ halls can show films at the same time.
   arrow keys move between cells, and Enter or Space paints.
 - **Names.** Rows with seats are lettered from the screen (A to T) and seats numbered from the left, skipping the
   aisles. The empty rows and columns around the drawing are cut off when it is saved. A hall has 1 to 400 seats, its
-  name is unique and at most 40 characters long, and a cinema has at most 20 halls.
+  name is unique (capitals do not make another one, and invisible characters are refused) and at most 40 characters
+  long, and a cinema has at most 20 halls.
 - **Unsaved drawings.** A draft is kept in the browser tab, so a reload or an ended session does not lose it, and
   leaving the editor with changes asks first, with the browser's back button too.
 - **What locks.** Tickets point at seats, so once a hall has had a screening its plan cannot change and it cannot be
@@ -572,12 +575,13 @@ halls can show films at the same time.
   upcoming screenings (409 `has_upcoming_screenings`), because it is on tickets already sent.
 - **Deactivating.** An inactive hall takes no new screenings; those already scheduled go on. The last active hall can be
   neither deactivated nor deleted (409 `last_active`).
-- **Where the hall shows.** On the billboard, the seat map, My tickets, the PDF and the emails, in every box office
-  list, at the door and in the last column of the sales CSV.
+- **Where the hall shows.** On the billboard and the seat map, on the payment and purchase pages, in My tickets, the PDF
+  and the emails, at the door, in the Screenings, Sell, Occupancy, Sales and Purchases tabs of the box office, in the
+  screening entries of its Activity tab and in the last column of the sales CSV.
 - **Activity.** Creating, editing, activating, deactivating and deleting a hall writes its entry, under the **Halls**
   kind of the Activity tab.
 - **Demo halls.** Hall 1 (200 seats) comes with the database. `Seed__DemoCatalog` adds Hall 2 (104) and Hall 3 (46),
-  with their screenings and sales, to a cinema that has only Hall 1. An existing database gets them on its next start,
+  with their screenings and sales, to a cinema with a single hall. An existing database gets them on its next start,
   and the seats and tickets of Hall 1 stay as they were.
 
 ## Activity log and emails

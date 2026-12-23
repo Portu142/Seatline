@@ -27,7 +27,7 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Cors__AllowedOrigins__1` | no | A second allowed origin (e.g. a custom domain next to the Vercel one) |
 | `Seed__DemoUsers` | no | `true` to create the three demo accounts (Lucía Ortega `customer@`, Daniel Ruiz `admin@`, Sara Núñez `validator@seatline.dev`) |
 | `Seed__DemoPassword` | if seeding | Password shown in the README for reviewers |
-| `Seed__DemoCatalog` | no | `true` to seed six fictional films with their posters, add Halls 2 and 3 to a cinema that has only Hall 1, keep screenings for the last 7 and next 7 days, and fill them with seeded sales (hidden audience accounts, plus a small history for `customer@`). Runs on every start and only fills days and screenings that have nothing yet; real sales are never mixed with seeded ones. Needs `Seed__DemoUsers` for the customer history |
+| `Seed__DemoCatalog` | no | `true` to seed six fictional films with their posters, add Halls 2 and 3 to a cinema with a single hall, keep screenings for the last 7 and next 7 days, and fill them with seeded sales (hidden audience accounts, plus a small history for `customer@`). Runs on every start and only fills days and screenings that have nothing yet; real sales are never mixed with seeded ones. Needs `Seed__DemoUsers` for the customer history |
 | `Demo__Public` | no | `false` by default. `true` runs a [public demo](#public-demo) that **erases its database** on every reset. New databases only |
 | `Demo__ResetHours` | no | Hours between two resets, 1 to 168 (default 24). Only read while `Demo__Public` is `true` |
 | `Demo__ResetKey` | no | Secret for a reset on demand, at least 32 characters (`openssl rand -base64 48`). Empty: there is no reset on demand |
@@ -243,6 +243,23 @@ more if you raised it).
 A host with several proxies can pass step 3 by chance, so repeat steps 2 and 3 a few times. If a step fails, no setting
 fixes it: the API has to be told how many proxies to trust (`ForwardedHeadersOptions` in `Program.cs`). Until then, a
 higher `RateLimiting__AuthRequestsPerMinute` keeps visitors who share an address from blocking each other.
+
+## Upgrading to several halls
+
+The version with several halls and the plan editor changes the tables of halls and seats. **Back up the database before
+you deploy it:** its migrations keep every seat, order and ticket, but there is no way back without that copy.
+
+- **Going back needs the backup.** An older API does not work on the new tables, and undoing the migrations loses the
+  aisles, the shapes of the halls and which ones are inactive. To go back, restore the backup and deploy the older
+  version; what was sold in between is not in it.
+- **Two halls whose names differ only by case stop the upgrade.** Names are now unique without case, so the
+  `AddHallNameIndex` migration fails, and with `Database__MigrateOnStartup` the API does not start. The app never let
+  anyone create a second hall before, so this only happens if one was added by hand. Look for them, rename one and start
+  the API again:
+
+```sql
+SELECT lower("Name"), count(*) FROM "Auditoriums" GROUP BY 1 HAVING count(*) > 1;
+```
 
 ## Checklist before going public
 
