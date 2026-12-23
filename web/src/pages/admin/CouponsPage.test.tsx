@@ -17,7 +17,16 @@ const fresh: AdminCoupon = {
   expiresOn: null,
   active: true,
 }
-const used: AdminCoupon = { ...fresh, id: 'c2', code: 'FIVER', kind: 'Amount', value: 5, maxUses: 20, uses: 3, expiresOn: '2027-01-31' }
+const used: AdminCoupon = {
+  ...fresh,
+  id: 'c2',
+  code: 'FIVER',
+  kind: 'Amount',
+  value: 5,
+  maxUses: 20,
+  uses: 3,
+  expiresOn: '2027-01-31',
+}
 const off: AdminCoupon = { ...fresh, id: 'c3', code: 'OLD', active: false }
 
 let kit: ReturnType<typeof mountAdmin>
@@ -101,7 +110,13 @@ describe('CouponForm', () => {
     setValue(field(kit.container, t.couponForm.value), '10')
     setValue(field(kit.container, t.couponForm.maxUses), '500')
     await click(button(kit.container, t.coupons.add))
-    expect(create).toHaveBeenCalledWith({ code: 'ESTRENO10', kind: 'Percent', value: 10, maxUses: 500, expiresOn: null })
+    expect(create).toHaveBeenCalledWith({
+      code: 'ESTRENO10',
+      kind: 'Percent',
+      value: 10,
+      maxUses: 500,
+      expiresOn: null,
+    })
   })
 
   test('the value rules follow the kind', async () => {
@@ -135,7 +150,9 @@ describe('CouponForm', () => {
     ['Coupon terms are locked.', t.errors.couponTermsLocked],
     ['Coupon not found.', t.errors.couponNotFound],
   ])('a 409/404 titled "%s" shows its translation', async (title, message) => {
-    vi.spyOn(couponsApi, 'update').mockRejectedValue(new ApiError(title === 'Coupon not found.' ? 404 : 409, title, { title }))
+    vi.spyOn(couponsApi, 'update').mockRejectedValue(
+      new ApiError(title === 'Coupon not found.' ? 404 : 409, title, { title }),
+    )
     kit.render(<CouponForm coupon={fresh} onDone={() => {}} />)
     await click(button(kit.container, t.couponForm.saveChanges))
     expect(kit.container.querySelector('[role="alert"]')?.textContent).toBe(message)

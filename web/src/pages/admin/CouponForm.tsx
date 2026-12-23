@@ -109,7 +109,13 @@ export function CouponForm({ coupon, onDone }: CouponFormProps) {
           </label>
           {locked ? (
             // A disabled control is not read by the form: the coupon's own kind is already its default value.
-            <select id={id('kind')} disabled defaultValue={coupon?.kind} className="field" aria-describedby={lockedHintId}>
+            <select
+              id={id('kind')}
+              disabled
+              defaultValue={coupon?.kind}
+              className="field"
+              aria-describedby={lockedHintId}
+            >
               {COUPON_KINDS.map((option) => (
                 <option key={option} value={option}>
                   {kindLabel(option)}

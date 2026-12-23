@@ -52,7 +52,12 @@ describe('movieSchema Spanish texts', () => {
 
 describe('movieTitle and movieSynopsis on an English page', () => {
   test('show the original texts', () => {
-    const movie = { title: 'Saffron and Static', titleEs: 'Azafrán y estática', synopsis: 'Radio.', synopsisEs: 'Radio en español.' }
+    const movie = {
+      title: 'Saffron and Static',
+      titleEs: 'Azafrán y estática',
+      synopsis: 'Radio.',
+      synopsisEs: 'Radio en español.',
+    }
     expect(movieTitle(movie)).toBe('Saffron and Static')
     expect(movieSynopsis(movie)).toBe('Radio.')
   })

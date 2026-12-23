@@ -23,7 +23,11 @@ export function MoviesPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.movies }),
     onError: (error) =>
       setDeleteError(
-        isClientError(error) ? (error.status === 409 ? t.movies.hasScreenings : clientErrorMessage(error)) : humanError(error),
+        isClientError(error)
+          ? error.status === 409
+            ? t.movies.hasScreenings
+            : clientErrorMessage(error)
+          : humanError(error),
       ),
   })
 

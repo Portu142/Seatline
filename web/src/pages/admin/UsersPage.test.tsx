@@ -29,7 +29,14 @@ const me: AdminUser = {
   locked: 'self',
 }
 const demo: AdminUser = { ...ana, id: 'u3', displayName: 'Sara Núñez', email: 'sara@seatline.dev', locked: 'demo' }
-const off: AdminUser = { ...ana, id: 'u4', displayName: 'Luis Gil', email: 'luis@cine.es', role: 'customer', active: false }
+const off: AdminUser = {
+  ...ana,
+  id: 'u4',
+  displayName: 'Luis Gil',
+  email: 'luis@cine.es',
+  role: 'customer',
+  active: false,
+}
 
 const page = (users: AdminUser[], total = users.length, number = 1): AdminUserPage => ({
   users,
@@ -389,15 +396,18 @@ describe('changing a role', () => {
       .map((id) => document.getElementById(id)?.textContent ?? '')
       .join(' ')
 
-  test.each(['admin', 'validator'])('giving a customer the %s role warns that emails are not verified', async (role) => {
-    await openRole({ ...ana, role: 'customer' })
-    expect(dialog()!.textContent).not.toContain(unverified)
-    setValue(select(), role)
-    expect(described()).toContain(unverified)
-    expect(described().includes(t.roleForm.adminWarning)).toBe(role === 'admin')
-    setValue(select(), 'customer')
-    expect(dialog()!.textContent).not.toContain(unverified)
-  })
+  test.each(['admin', 'validator'])(
+    'giving a customer the %s role warns that emails are not verified',
+    async (role) => {
+      await openRole({ ...ana, role: 'customer' })
+      expect(dialog()!.textContent).not.toContain(unverified)
+      setValue(select(), role)
+      expect(described()).toContain(unverified)
+      expect(described().includes(t.roleForm.adminWarning)).toBe(role === 'admin')
+      setValue(select(), 'customer')
+      expect(dialog()!.textContent).not.toContain(unverified)
+    },
+  )
 
   test.each([
     ['validator', 'admin'],

@@ -728,7 +728,8 @@ export const en = {
     refusals: {
       own_account: 'You cannot change your own account.',
       demo_account: 'The demo accounts cannot be changed.',
-      email_taken: 'An account with this email already exists. Emails are not verified: check with the person that it is theirs before you change its role.',
+      email_taken:
+        'An account with this email already exists. Emails are not verified: check with the person that it is theirs before you change its role.',
     },
   },
   staffForm: {

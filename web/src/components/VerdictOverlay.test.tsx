@@ -37,13 +37,17 @@ const valid = (ticketType: TicketVerdict['ticketType']): TicketVerdict => ({
 
 describe('VerdictOverlay', () => {
   test('a Valid verdict whose type requires proof asks for it, with the type name from the API', () => {
-    act(() => root.render(<VerdictOverlay verdict={valid({ name: 'Reduced', requiresProof: true })} onDone={() => {}} />))
+    act(() =>
+      root.render(<VerdictOverlay verdict={valid({ name: 'Reduced', requiresProof: true })} onDone={() => {}} />),
+    )
     expect(container.textContent).toContain(t.door.askProof('Reduced'))
     expect(t.door.askProof('Reduced')).toMatch(/^Reduced: ask for proof$/)
   })
 
   test('nothing extra for a type that does not require proof, or an older API', () => {
-    act(() => root.render(<VerdictOverlay verdict={valid({ name: 'General', requiresProof: false })} onDone={() => {}} />))
+    act(() =>
+      root.render(<VerdictOverlay verdict={valid({ name: 'General', requiresProof: false })} onDone={() => {}} />),
+    )
     expect(container.textContent).not.toContain('proof')
     expect(container.textContent).not.toContain('General')
     act(() => root.render(<VerdictOverlay verdict={valid(null)} onDone={() => {}} />))

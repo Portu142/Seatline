@@ -122,7 +122,7 @@ export function PriceBreakdown({
       <div>
         {accepted ? (
           <p className="flex items-center justify-between gap-3 text-sm">
-            <span>{t.pricing.couponApplied(couponCode ?? "")}</span>
+            <span>{t.pricing.couponApplied(couponCode ?? '')}</span>
             {removeButton}
           </p>
         ) : (

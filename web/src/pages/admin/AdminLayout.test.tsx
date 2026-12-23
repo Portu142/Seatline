@@ -102,4 +102,3 @@ test('only the nav scrolls: the page is left where it is', async () => {
   expect(pageScroll).not.toHaveBeenCalled()
   delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
 })
-

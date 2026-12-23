@@ -27,7 +27,14 @@ const reduced: AdminTicketType = {
   active: true,
   sortOrder: 1,
 }
-const retired: AdminTicketType = { ...reduced, id: 't3', name: 'Student', nameEs: 'Estudiante', active: false, sortOrder: 2 }
+const retired: AdminTicketType = {
+  ...reduced,
+  id: 't3',
+  name: 'Student',
+  nameEs: 'Estudiante',
+  active: false,
+  sortOrder: 2,
+}
 
 let kit: ReturnType<typeof mountAdmin>
 beforeEach(() => {

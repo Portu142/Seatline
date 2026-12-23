@@ -713,7 +713,8 @@ export const es: Messages = {
     refusals: {
       own_account: 'No puedes cambiar tu propia cuenta.',
       demo_account: 'Las cuentas de demo no se pueden cambiar.',
-      email_taken: 'Ya hay una cuenta con ese email. Los emails no se verifican: confirma con la persona que es suya antes de cambiarle el rol.',
+      email_taken:
+        'Ya hay una cuenta con ese email. Los emails no se verifican: confirma con la persona que es suya antes de cambiarle el rol.',
     },
   },
   staffForm: {

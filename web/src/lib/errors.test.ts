@@ -57,7 +57,9 @@ test('clientErrorMessage never shows the API sentence', () => {
     title: 'One or more validation errors occurred.',
     errors: { StartsAt: ['StartsAt must be in the future.'] },
   })
-  const conflict = new ApiError(409, 'An account with this email already exists.', { title: 'Email already registered' })
+  const conflict = new ApiError(409, 'An account with this email already exists.', {
+    title: 'Email already registered',
+  })
 
   expect(clientErrorMessage(validation)).toBe(t.errors.invalid)
   expect(clientErrorMessage(conflict)).toBe(t.errors.generic)
