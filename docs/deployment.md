@@ -28,6 +28,9 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Seed__DemoUsers` | no | `true` to create the three demo accounts (Lucía Ortega `customer@`, Daniel Ruiz `admin@`, Sara Núñez `validator@seatline.dev`) |
 | `Seed__DemoPassword` | if seeding | Password shown in the README for reviewers |
 | `Seed__DemoCatalog` | no | `true` to seed six fictional films with their posters, keep screenings for the last 7 and next 7 days, and fill them with seeded sales (hidden audience accounts, plus a small history for `customer@`). Runs on every start and only fills days and screenings that have nothing yet; real sales are never mixed with seeded ones. Needs `Seed__DemoUsers` for the customer history |
+| `Demo__Public` | no | `false` by default. `true` runs a [public demo](#public-demo) that **erases its database** on every reset. New databases only |
+| `Demo__ResetHours` | no | Hours between two resets, 1 to 168 (default 24). Only read while `Demo__Public` is `true` |
+| `Demo__ResetKey` | no | Secret for a reset on demand, at least 32 characters (`openssl rand -base64 48`). Empty: there is no reset on demand |
 | `Swagger__Enabled` | no | Defaults to `true` (Swagger is part of the demo) |
 | `Database__MigrateOnStartup` | no | Defaults to `true`: migrations run when the container starts |
 | `Screenings__DoorOpensMinutesBefore` | no | Minutes before the start that the door admits a screening (default 45); earlier scans are refused with the opening time |
@@ -51,25 +54,56 @@ The web needs one build-time variable: `VITE_API_URL` (the public API URL, no tr
 bundle, so changing it means rebuilding the web app. `web/vercel.json` sends every unknown path to `index.html` (client
 routes) and caches the hashed files under `/assets/` for a year, like the nginx config of the web container.
 
-## Demo accounts and real staff
+## Public demo
 
-> With `Seed__DemoUsers` on, the password of the demo box office account is public by design. Any visitor can sign in
-> with it, see every registered name and email, deactivate other accounts and create box office accounts that remain
-> after demo users are switched off.
+A deployment whose demo passwords are published should run with `Demo__Public=true`. The box office account is then
+anyone's, so the database is erased and seeded again every `Demo__ResetHours`, visitors' email addresses are hidden
+from the box office and only the site's own posters are accepted
+(details in the [README](../README.md#public-demo-mode)). The API refuses to start in this mode unless
+`Seed__DemoUsers` and `Seed__DemoCatalog` are `true`, `Email__Enabled` is `false` and `Stripe__SecretKey` is empty.
 
-To move to real staff:
+- **Start on a new database.** The mode only starts on a database with no users, films or orders (or one it marked
+  itself); otherwise the API refuses to start and leaves the data as it is.
+- **One database is for one mode and one API instance.** Do not share it between a demo and a real cinema, or between
+  two instances: only the instance doing a reset pauses its requests.
+- **Never restore real data into a database that has been a public demo.** The database keeps its demo mark while the
+  mode stays on, and the next reset would erase what you restored.
+- **With `Database__MigrateOnStartup=false`, apply the migrations before starting the API in either mode:** the start
+  reads the demo table.
 
-1. Create your own box office account: **Users → Add staff member** (role *Box office*).
-2. Set `Seed__DemoUsers=false` and restart the API. If you deploy with `render.yaml`, change it there too: the file
-   sets it to `"true"`. The demo accounts stay in the database, no longer locked.
-3. Sign in with your own account and deactivate the three demo accounts.
-4. In the **Users** tab, filter by *Box office* and then by *Door staff*, and deactivate every account you do not
-   recognise: visitors may have created or promoted accounts while demo users were on.
+### Reset on demand
+
+With `Demo__ResetKey` set, this resets the demo at once, for example after someone writes something unpleasant in a film
+title. Replace the two placeholders; keep the key out of scripts you commit.
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "https://<api-host>/api/demo/reset" -Headers @{ 'X-Demo-Reset-Key' = '<reset-key>' }
+```
+
+```bash
+curl -i -X POST "https://<api-host>/api/demo/reset" -H "X-Demo-Reset-Key: <reset-key>"
+```
+
+204 means done. 401 is a wrong key, 404 means the mode is off or no key is set, and 429 means too many requests: the
+reset shares the per-IP limit of sign-in (`RateLimiting__AuthRequestsPerMinute`). A reset that fails halfway is retried
+by the API within a minute.
+
+### A real cinema
+
+A real cinema starts on a **new** database with `Demo__Public` off and `Seed__DemoCatalog=false` (change both in
+`render.yaml` if you deploy with it). Do not reuse the demo's database. The demo accounts are the only way to create the
+first box office account, so before you share the URL:
+
+1. Start once with `Seed__DemoUsers=true` and a private `Seed__DemoPassword` (not the published one).
+2. Sign in as `admin@seatline.dev` and create your own account: **Users → Add staff member** (role *Box office*).
+3. Set `Seed__DemoUsers=false` and restart the API. The demo accounts stay in the database and can now be changed.
+4. Sign in with your own account and deactivate the three demo accounts.
 
 ## Payments (Stripe test mode)
 
 Without Stripe variables the API uses the simulated payment page: fine for a portfolio demo, no account needed.
-Seatline only ever uses Stripe **test mode**; to use it in a deployment:
+Seatline only ever uses Stripe **test mode**, and a [public demo](#public-demo) does not accept it. To use it in a
+deployment with `Demo__Public` off:
 
 1. In the Stripe dashboard (test mode) copy the secret key (`sk_test_...`) into `Stripe__SecretKey`.
 2. Developers → Webhooks → *Add endpoint*: URL `https://<api-host>/api/payments/stripe/webhook`, events
@@ -93,9 +127,10 @@ marks it `Paid`. What happens next depends on `Email__Enabled`:
   15 min; if the 6th attempt also fails the purchase is cancelled and refunded automatically ("no email, no charge",
   see [ADR 0004](adr/0004-ticket-email-outbox.md)). "Sent" means the SMTP server accepted the message.
 
-To turn sending on you need an SMTP provider and a verified sending domain (for example Resend's SMTP relay). Set
-`Email__Enabled=true`, `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password` and `Smtp__UseSsl`
-in the Render dashboard (`render.yaml` already lists them). Only purchases made after the switch are emailed.
+To turn sending on you need `Demo__Public` off, an SMTP provider and a verified sending domain (for example Resend's
+SMTP relay). Set `Email__Enabled=true`, `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`
+and `Smtp__UseSsl` in the Render dashboard (`render.yaml` already lists them). Only purchases made after the switch are
+emailed.
 Locally, docker-compose points the API at Mailpit (UI at http://localhost:8025); to use a real SMTP server there, set `EMAIL_ENABLED`, `EMAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `SMTP_USE_SSL` in `.env`.
 
 ## Door scanning needs https
@@ -109,7 +144,8 @@ extra CSP or CDN entry is needed.
 ## Option A (recommended): Render + Neon + Vercel
 
 1. **Neon**: create a project (region: Frankfurt) and copy the *pooled* connection string
-   (`postgresql://...?sslmode=require`).
+   (`postgresql://...?sslmode=require`). The database must be new and empty: the blueprint deploys a
+   [public demo](#public-demo).
 2. **Render**: *New → Blueprint*, select the GitHub repo. Render reads `render.yaml` and asks for the
    `sync: false` values:
    - `ConnectionStrings__Default` = the Neon URL
@@ -118,10 +154,11 @@ extra CSP or CDN entry is needed.
    - `Web__BaseUrl` = the same Vercel URL (Stripe and the simulated page return customers there)
    - `Email__From`, `Smtp__Host`, `Smtp__Username`, `Smtp__Password`: they can stay empty while `Email__Enabled` is `false` (nothing is sent, and none of them is validated)
 
-   `Jwt__SigningKey` and `Tickets__SigningKey` are generated by Render. The blueprint also turns on the demo accounts
-   and the demo catalogue with its seeded sales (`Seed__DemoUsers`, `Seed__DemoCatalog`), keeps the door window at 45
-   minutes and pins the cinema to `Europe/Madrid`. When the deploy is green, open `https://<service>.onrender.com/health`
-   and `/swagger`.
+   `Jwt__SigningKey`, `Tickets__SigningKey` and `Demo__ResetKey` are generated by Render; to reset on demand, copy the
+   last one from the service's environment variables. The blueprint also turns on the public demo mode
+   (`Demo__Public`), the demo accounts and the demo catalogue with its seeded sales (`Seed__DemoUsers`,
+   `Seed__DemoCatalog`), keeps the door window at 45 minutes and pins the cinema to `Europe/Madrid`. When the deploy is
+   green, open `https://<service>.onrender.com/health` and `/swagger`.
 3. **Vercel**: *Add New → Project*, import the repo, set **Root Directory = `web`** (framework preset: Vite) and add
    `VITE_API_URL=https://<service>.onrender.com`. Deploy.
 4. Back in Render, set `Cors__AllowedOrigins__0` to the Vercel URL if you haven't, and redeploy.
@@ -136,7 +173,7 @@ Railway runs the Dockerfile and provides Postgres in the same project (paid usag
 2. *New → Database → PostgreSQL*. In the API service variables, set
    `ConnectionStrings__Default=${{Postgres.DATABASE_URL}}` (the API understands URLs), plus `Jwt__SigningKey`,
    `Tickets__SigningKey`, `Cors__AllowedOrigins__0`, `Web__BaseUrl`, `Seed__DemoUsers`, `Seed__DemoPassword`,
-   `Seed__DemoCatalog`, and `PORT=8080`.
+   `Seed__DemoCatalog`, and `PORT=8080`. For a [public demo](#public-demo) add `Demo__Public=true`.
 3. *Settings → Networking → Generate domain*. Web on Vercel as in option A.
 
 ## Option C: Fly.io
@@ -152,7 +189,8 @@ fly secrets set ConnectionStrings__Default="postgresql://..." Jwt__SigningKey="$
 fly deploy
 ```
 
-Use Neon for the database (Fly's managed Postgres is paid).
+Use Neon for the database (Fly's managed Postgres is paid). For a [public demo](#public-demo) also set the secrets
+`Demo__Public=true` and, to reset on demand, `Demo__ResetKey`.
 
 ## Checklist before going public
 
@@ -164,4 +202,5 @@ Use Neon for the database (Fly's managed Postgres is paid).
 - [ ] `/health` returns `Healthy`
 - [ ] Demo accounts work and are listed in the README; `Seed__DemoCatalog=true` only where seeded sales are wanted
       (a real cinema starts with it off)
+- [ ] Published demo passwords: `Demo__Public=true` on a new database. Real cinema: `Demo__Public` off, another database
 - [ ] README badge and demo links point at the live URLs

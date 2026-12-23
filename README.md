@@ -396,6 +396,9 @@ Everything has a working default in `docker-compose.yml`; copy `.env.example` to
 | `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__UseSsl` | Sender and SMTP server; docker-compose uses `mailpit:1025` without auth |
 | `Cors__AllowedOrigins__0`, `Web__BaseUrl` | The web app's origin, and where payment pages send customers back |
 | `VITE_API_URL` | Build-time API URL for the web app |
+| `Demo__Public` | `true` runs a [public demo](#public-demo-mode) that erases itself (`false` by default) |
+| `Demo__ResetHours` | Hours between two resets of a public demo (1 to 168, default 24) |
+| `Demo__ResetKey` (`DEMO_RESET_KEY`, rehearsal only) | Secret for a reset on demand, at least 32 characters; empty: there is none |
 
 The full list, with production notes, is in [docs/deployment.md](docs/deployment.md#configuration-reference).
 
@@ -517,6 +520,7 @@ docker compose up -d --no-build
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
 | Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
 | Counter sales (admin) | `POST /api/admin/counter-sales` (sell a held selection, cash or card), `POST /api/admin/counter-sales/quote`, `GET /api/admin/orders/{id}/tickets.pdf` |
+| Public demo | `GET /api/demo` (public: whether this is a public demo and when it resets next), `POST /api/demo/reset` (header `X-Demo-Reset-Key`; 404 outside a public demo or without a key) |
 | Users (admin) | `GET /api/admin/users?search=&role=&page=` (accounts, 50 per page with the total), `POST /api/admin/users` (create box office or door staff), `PUT /api/admin/users/{id}/role`, `POST /api/admin/users/{id}/deactivate`, `POST /api/admin/users/{id}/activate` |
 | Admin | `POST/PUT/DELETE /api/admin/movies`, `GET/POST /api/admin/screenings`, `POST /api/admin/screenings/{id}/cancel` (with sales too, until it starts: buyers are refunded), `GET /api/admin/occupancy`, `GET /api/admin/screenings/{id}/occupancy-map`, `GET /api/admin/sales?date=`, `GET /api/admin/overview?from=&to=` (figures, previous period and per-day, per-film and per-slot aggregates for up to 366 days), `GET /api/admin/sales.csv?from=&to=` (the same range as a CSV, one row per screening), `GET /api/admin/orders?email=` or `?code=` (a customer's orders, or one purchase by its code), `POST /api/admin/orders/{id}/cancel` (box office cancel and refund of one order), `GET /api/admin/activity?from=&to=&actor=&category=&before=` (the activity log, 50 per page, newest first), `GET /api/admin/emails?before=`, `GET /api/admin/emails/count`, `GET /api/admin/emails/{id}` (the stored email) and `POST /api/admin/emails/{id}/retry` (failed and retrying emails, and the retry of a failed cancellation notice) |
 
@@ -634,13 +638,46 @@ an account that has never signed in shows "Never". Dates are in cinema time.
 - **Activity.** Every account created, role change, deactivation and reactivation writes its line, under the **Users**
   kind of the Activity tab.
 
+## Public demo mode
+
+`Demo__Public=true` lets strangers share one Seatline, box office included, and recover by itself from whatever they
+do. It is off by default, including in `docker compose up`.
+
+- **What resets.** Every 24 hours (`Demo__ResetHours`) everything visitors can change is erased and seeded again:
+  accounts and sessions, films, screenings, purchases and tickets, coupons, ticket types (back to the two defaults),
+  emails and the activity log. The hall, its seats and the roles stay. The API checks when it starts, before serving
+  requests, and every minute while it runs. During a reset requests answer 503 "Demo restarting" (about 2 seconds in a
+  local rehearsal) and everybody is signed out; the past weeks of sales come back in the background.
+- **What is hidden.** The box office sees other people's email addresses as `m•••@example.com`, and Users only finds
+  one when it is typed whole. The demo accounts and the made-up addresses of the seeded sales are shown in full.
+- **What is limited.** A film's poster must be one of the site's own (`/posters/<name>.svg`), wrong passwords never
+  lock the demo accounts, and the API refuses to start with email sending on, a Stripe key or the demo data off.
+- **What visitors see.** A strip on every page with the next reset, and a warning next to the fields that would take
+  a real email or password.
+- **Safety.** The mode only starts on a database with no users, films or orders, or one it marked itself, so turning
+  it on over data you already have erases nothing: the API refuses to start.
+
+Rehearse it on a throwaway stack (its own project name and database volume; it uses the same ports as the development
+one):
+
+```bash
+docker compose stop
+export DEMO_RESET_KEY="$(openssl rand -base64 48)"
+docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build --wait
+curl -i -X POST http://localhost:8080/api/demo/reset -H "X-Demo-Reset-Key: $DEMO_RESET_KEY"   # reset on demand
+docker compose -p seatline-demo down -v && docker compose start
+```
+
+Running it online: [docs/deployment.md](docs/deployment.md#public-demo).
+
 ## Deploy your own
 
 There is no public demo: Seatline runs on your machine with the command above, and payments stay simulated unless you
 add Stripe test keys. Everything needed to put it online is prepared but has not been deployed:
 
 - **API** on [Render](https://render.com) from [`render.yaml`](render.yaml) (Docker, free plan, `/health` check;
-  Render generates the JWT and ticket signing keys).
+  Render generates the JWT and ticket signing keys and the demo reset key). The blueprint deploys a
+  [public demo](#public-demo-mode).
 - **Database** on [Neon](https://neon.tech) (free PostgreSQL; the API accepts its `postgresql://` URL as is).
 - **Web** on [Vercel](https://vercel.com) with root directory `web` and `VITE_API_URL` set to the API;
   [`web/vercel.json`](web/vercel.json) handles client-side routes and asset caching.
@@ -659,6 +696,7 @@ docs/deployment.md   How to deploy (Render + Neon + Vercel, Railway, Fly.io)
 docs/media/          README screenshots and GIF (generated by e2e/scripts/media.mjs)
 docker-compose.yml   Local stack: API + PostgreSQL + web + Mailpit (+ Stripe CLI with `--profile stripe`)
 docker-compose.e2e.yml  Override for the end-to-end run: own project and volume, no demo catalogue
+docker-compose.demo.yml  Override to rehearse the public demo mode: own project and volume
 ```
 
 ## Decisions
