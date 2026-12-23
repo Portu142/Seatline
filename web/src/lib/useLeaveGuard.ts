@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
+import { onPopStateFirst } from './popState'
 
 /** React Router numbers its history entries here; an entry it did not make, such as one of a `#main` link, has none. */
 const entryIndex = (): number | null => (window.history.state as { idx?: number } | null)?.idx ?? null
@@ -112,12 +113,12 @@ export function useLeaveGuard(active: boolean, question: string, onLeave: () => 
     }
 
     document.addEventListener('click', onClick, true)
-    window.addEventListener('popstate', onPopState, true)
+    const stopListening = onPopStateFirst(onPopState)
     return () => {
       stopRestoring()
       afterRestoring.current = null
       document.removeEventListener('click', onClick, true)
-      window.removeEventListener('popstate', onPopState, true)
+      stopListening()
     }
   }, [])
 

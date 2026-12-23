@@ -6,6 +6,7 @@ import { App } from './App'
 import { AuthProvider } from './auth/AuthContext'
 import { language, t } from './i18n'
 import './index.css'
+import './lib/popState'
 
 document.documentElement.lang = language
 document.title = t.meta.title
