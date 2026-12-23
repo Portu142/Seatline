@@ -198,6 +198,56 @@ describe('deactivating and activating', () => {
   })
 })
 
+describe('the focus', () => {
+  // A browser takes the focus off a button that is disabled or removed; jsdom does it only for a removed one.
+  const press = async (name: string) => {
+    button(kit.container, name).focus()
+    await click(button(kit.container, name))
+    await settle()
+  }
+
+  test('goes to the heading after deleting a hall', async () => {
+    const list = await renderPage(used, fresh)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(hallsApi, 'remove').mockResolvedValue(undefined)
+    list.mockResolvedValue([used])
+    await press('Delete Dorada')
+    expect(document.activeElement?.id).toBe('halls-heading')
+  })
+
+  test('comes back to the button of the hall after closing or opening it', async () => {
+    const list = await renderPage(used, closed)
+    vi.spyOn(hallsApi, 'activate').mockImplementation(async () => {
+      ;(document.activeElement as HTMLElement).blur()
+      return { ...closed, active: true }
+    })
+    list.mockResolvedValue([used, { ...closed, active: true }])
+    await press('Activate Hall 4')
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Deactivate Hall 4')
+  })
+
+  test('stays in the card when a refusal takes the button away', async () => {
+    const list = await renderPage(used, fresh)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(hallsApi, 'remove').mockRejectedValue(new ApiError(409, 'English', { reason: 'has_screenings' }))
+    list.mockResolvedValue([used, { ...fresh, planLocked: true }])
+    await press('Delete Dorada')
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Deactivate Dorada')
+  })
+
+  test('is not taken from somebody who moved on meanwhile', async () => {
+    const list = await renderPage(used, closed)
+    const edit = link('Edit Hall 2')!
+    vi.spyOn(hallsApi, 'activate').mockImplementation(async () => {
+      edit.focus()
+      return { ...closed, active: true }
+    })
+    list.mockResolvedValue([used, { ...closed, active: true }])
+    await press('Activate Hall 4')
+    expect(document.activeElement).toBe(edit)
+  })
+})
+
 describe('refusals', () => {
   test('a refusal shows its text and reads the list again', async () => {
     const list = await renderPage(used, fresh)
@@ -208,9 +258,44 @@ describe('refusals', () => {
     await click(button(kit.container, 'Delete Dorada'))
     await settle()
     expect(alertText()).toBe(
-      'This hall has or had screenings, so its plan cannot change and it cannot be deleted. You can deactivate it.',
+      'Dorada: This hall has or had screenings, so its plan cannot change and it cannot be deleted. You can deactivate it.',
     )
     expect(hasButton('Delete Dorada')).toBe(false)
+  })
+
+  test('the text is in the card of its hall, or above the list when that hall is gone', async () => {
+    const list = await renderPage(used, fresh)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const remove = vi.spyOn(hallsApi, 'remove')
+    remove.mockRejectedValue(new ApiError(409, 'English', { reason: 'last_active' }))
+    await click(button(kit.container, 'Delete Dorada'))
+    await settle()
+    expect(items()[0].querySelector('[role="alert"]')).toBeNull()
+    expect(items()[1].querySelector('[role="alert"]')?.textContent).toBe(
+      'Dorada: The cinema needs at least one active hall.',
+    )
+
+    remove.mockRejectedValue(new ApiError(404, 'Hall not found.'))
+    list.mockResolvedValue([used])
+    await click(button(kit.container, 'Delete Dorada'))
+    await settle()
+    expect(items()).toHaveLength(1)
+    expect(alertText()).toBe('Dorada: This hall no longer exists.')
+  })
+
+  test('the buttons stay blocked until the list has been read again', async () => {
+    const list = await renderPage(used, fresh)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.spyOn(hallsApi, 'remove').mockRejectedValue(new ApiError(409, 'English', { reason: 'has_screenings' }))
+    let answer!: (halls: AdminHall[]) => void
+    list.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+
+    await click(button(kit.container, 'Delete Dorada'))
+    await settle()
+    expect(button(kit.container, 'Deactivate Hall 2').disabled).toBe(true)
+    await act(async () => answer([used, fresh]))
+    await settle()
+    expect(button(kit.container, 'Deactivate Hall 2').disabled).toBe(false)
   })
 
   test('the text goes away with the next change', async () => {
@@ -220,7 +305,7 @@ describe('refusals', () => {
     vi.spyOn(hallsApi, 'activate').mockResolvedValue({ ...closed, active: true })
     await click(button(kit.container, 'Deactivate Hall 2'))
     await settle()
-    expect(alertText()).toBe('The cinema needs at least one active hall.')
+    expect(alertText()).toBe('Hall 2: The cinema needs at least one active hall.')
     await click(button(kit.container, 'Activate Hall 4'))
     await settle()
     expect(alertText()).toBeUndefined()

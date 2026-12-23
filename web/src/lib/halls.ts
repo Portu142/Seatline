@@ -51,7 +51,7 @@ export const hallQueryKeys = {
 /** After a change to a hall: both lists of halls, the screenings (their hall and capacity) and the activity log. */
 export function invalidateHalls(queryClient: QueryClient) {
   return Promise.all(
-    [hallQueryKeys.all, queryKeys.auditoriums, ['admin-screenings'], activityKeys.all].map((queryKey) =>
+    [hallQueryKeys.all, queryKeys.auditoriums, queryKeys.allAdminScreenings, activityKeys.all].map((queryKey) =>
       queryClient.invalidateQueries({ queryKey }),
     ),
   )

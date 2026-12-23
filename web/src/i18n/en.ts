@@ -970,6 +970,7 @@ export const en = {
       `Deactivate "${name}"? It will no longer be offered for new screenings. Those already scheduled go on as normal.`,
     confirmDelete: (name: string) => `Delete "${name}"? This cannot be undone.`,
     gone: 'This hall no longer exists.',
+    refused: (name: string, reason: string) => `${name}: ${reason}`,
     refusals: {
       name_taken: 'Another hall already has this name.',
       has_screenings:

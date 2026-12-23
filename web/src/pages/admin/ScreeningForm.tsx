@@ -160,7 +160,7 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
       }
       if (error instanceof ApiError && error.status === 409) {
         // The row behind the form is stale (it started, was cancelled, sold): show what the server sees now.
-        await queryClient.invalidateQueries({ queryKey: ['admin-screenings'] })
+        await queryClient.invalidateQueries({ queryKey: queryKeys.allAdminScreenings })
       }
       setServerError(
         screening

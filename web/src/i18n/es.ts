@@ -949,6 +949,7 @@ export const es: Messages = {
       `¿Desactivar «${name}»? Dejará de ofrecerse para sesiones nuevas. Las ya programadas siguen con normalidad.`,
     confirmDelete: (name: string) => `¿Borrar «${name}»? No se puede deshacer.`,
     gone: 'Esta sala ya no existe.',
+    refused: (name: string, reason: string) => `${name}: ${reason}`,
     refusals: {
       name_taken: 'Ya hay otra sala con ese nombre.',
       has_screenings:

@@ -164,6 +164,8 @@ export type MovieFormValues = z.infer<typeof movieSchema>
 
 export const queryKeys = {
   movies: ['movies'] as const,
+  /** The screenings of every day in the box office. */
+  allAdminScreenings: ['admin-screenings'] as const,
   adminScreenings: (date: string) => ['admin-screenings', date] as const,
   auditoriums: ['auditoriums'] as const,
   screenings: ['screenings'] as const,

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { HallPreview } from '../../components/HallPreview'
 import { LoadError } from '../../components/LoadError'
@@ -11,7 +11,10 @@ type Change = 'activate' | 'deactivate' | 'remove'
 
 export function HallsPage() {
   const queryClient = useQueryClient()
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [refusal, setRefusal] = useState<{ hallId: string; text: string } | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const lastChange = useRef<{ hallId: string; kind: Change } | null>(null)
 
   const halls = useQuery({ queryKey: hallQueryKeys.list, queryFn: hallsApi.list })
 
@@ -20,16 +23,30 @@ export function HallsPage() {
       await hallsApi[kind](hall.id)
     },
     onSuccess: () => invalidateHalls(queryClient),
-    onError: (error) => {
-      setActionError(hallRefusal(error))
+    onError: (error, { hall }) => {
+      setRefusal({ hallId: hall.id, text: t.halls.refused(hallName(hall.name), hallRefusal(error)) })
       // What was on screen is out of date: show the halls as they are now.
-      void invalidateHalls(queryClient)
+      return invalidateHalls(queryClient)
     },
   })
 
+  // The browser drops the focus from a button that is disabled during a change or goes away with it.
+  useEffect(() => {
+    if (change.isPending || !lastChange.current) return
+    const { hallId, kind } = lastChange.current
+    lastChange.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const card = [...(list.current?.children ?? [])].find((item) => item.getAttribute('data-hall') === hallId)
+    const button =
+      card?.querySelector<HTMLElement>(`[data-change="${kind === 'remove' ? 'remove' : 'active'}"]`) ??
+      card?.querySelector<HTMLElement>('[data-change="active"]')
+    ;(button ?? heading.current)?.focus()
+  }, [change.isPending])
+
   const run = (hall: AdminHall, kind: Change, question?: string) => {
     if (question && !window.confirm(question)) return
-    setActionError(null)
+    setRefusal(null)
+    lastChange.current = { hallId: hall.id, kind }
     change.mutate({ hall, kind })
   }
 
@@ -48,6 +65,7 @@ export function HallsPage() {
       </Link>
       <button
         type="button"
+        data-change="active"
         onClick={() => (hall.active ? run(hall, 'deactivate', t.halls.confirmDeactivate(name)) : run(hall, 'activate'))}
         disabled={change.isPending}
         aria-label={hall.active ? t.halls.deactivateLabel(name) : t.halls.activateLabel(name)}
@@ -58,6 +76,7 @@ export function HallsPage() {
       {!hall.planLocked && (
         <button
           type="button"
+          data-change="remove"
           onClick={() => run(hall, 'remove', t.halls.confirmDelete(name))}
           disabled={change.isPending}
           aria-label={t.halls.deleteLabel(name)}
@@ -69,10 +88,17 @@ export function HallsPage() {
     </>
   )
 
+  const refusalText = refusal && (
+    <p role="alert" className="alert w-full">
+      {refusal.text}
+    </p>
+  )
+  const refusedCard = halls.data?.some((hall) => hall.id === refusal?.hallId)
+
   return (
     <section aria-labelledby="halls-heading">
       <div className="flex items-center justify-between">
-        <h2 id="halls-heading" className="font-display text-4xl">
+        <h2 ref={heading} id="halls-heading" tabIndex={-1} className="font-display text-4xl">
           {t.admin.halls}
         </h2>
         <Link to="/admin/halls/new" className="btn-primary">
@@ -80,11 +106,7 @@ export function HallsPage() {
         </Link>
       </div>
 
-      {actionError && (
-        <p role="alert" className="mt-4 alert">
-          {actionError}
-        </p>
-      )}
+      {refusalText && !refusedCard && <div className="mt-4">{refusalText}</div>}
 
       {halls.isPending && (
         <p role="status" className="mt-6 text-ink-soft">
@@ -95,11 +117,11 @@ export function HallsPage() {
         <LoadError className="mt-6 text-alert" error={halls.error} onRetry={() => void halls.refetch()} />
       )}
       {halls.data && halls.data.length > 0 && (
-        <ul className="mt-4 divide-y divide-rule border-y border-rule" aria-label={t.halls.caption}>
+        <ul ref={list} className="mt-4 divide-y divide-rule border-y border-rule" aria-label={t.halls.caption}>
           {halls.data.map((hall) => {
             const name = hallName(hall.name)
             return (
-              <li key={hall.id} className="flex flex-wrap items-center gap-x-5 gap-y-2 py-4">
+              <li key={hall.id} data-hall={hall.id} className="flex flex-wrap items-center gap-x-5 gap-y-2 py-4">
                 <HallPreview plan={hall.plan} label={t.halls.planLabel(name)} />
                 <div className="min-w-0 flex-1">
                   <p className="font-medium text-ink [overflow-wrap:anywhere]">{name}</p>
@@ -111,6 +133,7 @@ export function HallsPage() {
                   <p className="text-sm text-ink-soft">{t.halls.upcoming(hall.upcomingScreenings)}</p>
                 </div>
                 <div className="-ml-2 flex w-full flex-wrap md:ml-0 md:w-auto">{actions(hall, name)}</div>
+                {refusal?.hallId === hall.id && refusalText}
               </li>
             )
           })}
