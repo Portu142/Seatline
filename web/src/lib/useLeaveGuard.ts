@@ -1,7 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
 /** React Router numbers its history entries here; an entry it did not make, such as one of a `#main` link, has none. */
 const entryIndex = (): number | null => (window.history.state as { idx?: number } | null)?.idx ?? null
+
+/** Going back in the history takes no longer; past it, there was no entry to go to. */
+const RESTORE_WITHIN_MS = 200
 
 const pageOf = ({ origin, pathname, search }: URL | Location) => origin + pathname + search
 
@@ -11,16 +14,23 @@ export const KEEPS_CHANGES = { 'data-keeps-changes': '' }
 /**
  * While `active`, asks before leaving the page by a link, the browser's back and forward buttons, or closing or
  * reloading the tab. A `navigate()` from code is never stopped. React Router's own `useBlocker` needs a data router,
- * which this app does not have, so this listens before the router does.
+ * which this app does not have, so this listens before the router does. `onLeave` runs when the person confirms, except
+ * for closing or reloading, where the browser does not tell.
  */
-export function useLeaveGuard(active: boolean, question: string) {
+export function useLeaveGuard(active: boolean, question: string, onLeave: () => void) {
+  const leave = useRef(onLeave)
+  useEffect(() => {
+    leave.current = onLeave
+  })
+
   useEffect(() => {
     if (!active) return
     const page = pageOf(window.location)
     const { href } = window.location
     let state: unknown = window.history.state
     let index = entryIndex()
-    let restoring = false
+    let restoring: ReturnType<typeof setTimeout> | null = null
+    const putBack = () => window.history.pushState(state, '', href)
 
     const onClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0) return
@@ -32,14 +42,18 @@ export function useLeaveGuard(active: boolean, question: string) {
       // Another site unloads the page, which asks by itself.
       if (to.origin !== window.location.origin || pageOf(to) === page) return
       // The router's links do nothing once the click is prevented.
-      if (!window.confirm(question)) event.preventDefault()
+      if (window.confirm(question)) leave.current()
+      else event.preventDefault()
     }
 
     // The address has already changed when this event arrives. Staying means hiding it from the router and going back.
     const onPopState = (event: PopStateEvent) => {
-      if (restoring) {
-        restoring = false
+      if (restoring !== null) {
+        clearTimeout(restoring)
+        restoring = null
         event.stopImmediatePropagation()
+        // The numbers of the entries start again after one that is not the router's, so the jump can fall short.
+        if (pageOf(window.location) !== page) putBack()
         return
       }
       const next = entryIndex()
@@ -48,13 +62,19 @@ export function useLeaveGuard(active: boolean, question: string) {
         state = window.history.state
         return
       }
-      if (window.confirm(question)) return
+      if (window.confirm(question)) {
+        leave.current()
+        return
+      }
       event.stopImmediatePropagation()
       if (index !== null && next !== null && next !== index) {
-        restoring = true
+        restoring = setTimeout(() => {
+          restoring = null
+          putBack()
+        }, RESTORE_WITHIN_MS)
         window.history.go(index - next)
       } else {
-        window.history.pushState(state, '', href)
+        putBack()
       }
     }
 

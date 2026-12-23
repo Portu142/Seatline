@@ -1,13 +1,15 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { z } from 'zod'
+import { useAuth } from '../../auth/useAuth'
 import { LoadError } from '../../components/LoadError'
 import { PlanEditor } from '../../components/PlanEditor'
 import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
+import { clearDraft, draftKey, readDraft, writeDraft, type HallDraft } from '../../lib/hallDraft'
 import { hallName } from '../../lib/hallNames'
 import {
   freeHallName,
@@ -38,38 +40,159 @@ export function HallEditorPage() {
   const { id } = useParams()
   const [search] = useSearchParams()
   const from = search.get('from')
-  if (id) return <EditHall key={id} id={id} />
-  return from ? <CopyHall key={from} from={from} /> : <HallEditor key="new" startPlan={START_PLAN} />
+  const { pathname, search: query } = useLocation()
+  const key = useDraftKey()(pathname + query)
+  if (id) return <EditHall key={key} id={id} storageKey={key} />
+  return from ? <CopyHall key={key} from={from} storageKey={key} /> : <NewHall key={key} storageKey={key} />
+}
+
+/** Where the signed-in person's draft for an address is kept. */
+function useDraftKey() {
+  const { user } = useAuth()
+  return (address: string) => draftKey(user?.id ?? '', address)
+}
+
+/** The draft left in this tab when the page opens. `round` changes when it is discarded, to start the editor again. */
+function useStoredDraft(storageKey: string) {
+  const [draft, setDraft] = useState(() => readDraft(storageKey))
+  const [round, setRound] = useState(0)
+  const discard = () => {
+    clearDraft(storageKey)
+    setDraft(null)
+    setRound(round + 1)
+  }
+  return { draft, round, discard }
 }
 
 const START_PLAN = newPlan()
 
-function EditHall({ id }: { id: string }) {
-  const hall = useQuery(hallQuery(id))
-  // Only without data: a hall that cannot be read again must not take away what has been drawn.
-  if (!hall.data) return <NotReady failed={hall.isError ? [hall] : []} />
-  return <HallEditor hall={hall.data} startPlan={hall.data.plan} />
+function NewHall({ storageKey }: { storageKey: string }) {
+  const { draft, round, discard } = useStoredDraft(storageKey)
+  return (
+    <HallEditor
+      key={round}
+      startPlan={START_PLAN}
+      storageKey={storageKey}
+      draft={draft}
+      onDiscard={discard}
+      focusHeading={round > 0}
+    />
+  )
 }
 
-function CopyHall({ from }: { from: string }) {
+function EditHall({ id, storageKey }: { id: string; storageKey: string }) {
+  const { draft, round, discard } = useStoredDraft(storageKey)
+  const hall = useQuery(hallQuery(id))
+  // Only without data: a hall that cannot be read again must not take away what has been drawn.
+  if (!hall.data) {
+    return (
+      <NotReady failed={hall.isError ? [hall] : []}>
+        {draft?.plan && <DuplicateLink hallId={id} plan={draft.plan} storageKey={storageKey} />}
+      </NotReady>
+    )
+  }
+  return (
+    <HallEditor
+      key={round}
+      hall={hall.data}
+      deleted={isGone(hall.error)}
+      startPlan={hall.data.plan}
+      storageKey={storageKey}
+      draft={draft}
+      onDiscard={discard}
+      focusHeading={round > 0}
+    />
+  )
+}
+
+function CopyHall({ from, storageKey }: { from: string; storageKey: string }) {
   const location = useLocation()
+  const navigate = useNavigate()
+  const { draft, round, discard } = useStoredDraft(storageKey)
   // The drawing somebody could not save in its own hall.
-  const [drawing] = useState(() => {
+  const [carried, setCarried] = useState(() => {
     const plan = (location.state as { plan?: unknown } | null)?.plan
     return isPlan(plan) ? plan : null
   })
+  // The draft starts as what was carried and has what was drawn since.
+  const drawing = draft?.plan ?? carried
+  const justCarried = !!carried && !!draft?.plan && draft.name === undefined && samePlan(draft.plan, carried)
   const source = useQuery({ ...hallQuery(from), enabled: !drawing })
   // Read again even when it is cached: the name proposed has to be free now.
   const halls = useQuery({ queryKey: hallQueryKeys.list, queryFn: hallsApi.list, refetchOnMount: 'always' })
   const startPlan = drawing ?? source.data?.plan
-  if (!startPlan || !halls.data || !halls.isFetchedAfterMount) {
+  const ready = !!startPlan && !!halls.data && halls.isFetchedAfterMount
+  // Until the editor is there to ask.
+  useLeaveGuard(!ready && !!(drawing || draft), text.confirmLeave, () => clearDraft(storageKey))
+  if (!ready) {
     const missing = [...(startPlan ? [] : [source]), ...(halls.data ? [] : [halls])]
     return <NotReady failed={missing.filter((query) => query.isError)} />
   }
-  return <HallEditor startPlan={startPlan} startName={hallName(freeHallName(halls.data))} unsaved={!!drawing} />
+  return (
+    <HallEditor
+      key={round}
+      startPlan={startPlan}
+      startName={hallName(freeHallName(halls.data))}
+      unsaved={!!drawing}
+      storageKey={storageKey}
+      draft={justCarried ? null : draft}
+      onDiscard={() => {
+        discard()
+        setCarried(null)
+        // Otherwise a reload would find the drawing in the history.
+        void navigate(location, { replace: true, state: null })
+      }}
+      focusHeading={round > 0}
+    />
+  )
 }
 
-function NotReady({ failed }: { failed: { error: unknown; refetch: () => unknown }[] }) {
+interface DuplicateLinkProps {
+  hallId: string
+  /** The hall's name as shown, when it is known. */
+  name?: string
+  /** The unsaved drawing to take along; without it the copy starts from the saved plan. */
+  plan?: string[]
+  /** Where the draft of the page with the link is kept. */
+  storageKey: string
+  describedBy?: string
+  /** The draft now belongs to the copy. */
+  onMoved?: () => void
+  ref?: Ref<HTMLAnchorElement>
+}
+
+function DuplicateLink({ hallId, name, plan, storageKey, describedBy, onMoved, ref }: DuplicateLinkProps) {
+  const keyOf = useDraftKey()
+  const to = `/admin/halls/new?from=${hallId}`
+  return (
+    <Link
+      ref={ref}
+      to={to}
+      state={plan ? { plan } : undefined}
+      onClick={(event) => {
+        // In another tab the copy starts from the saved plan, and the drawing stays here.
+        if (!plan || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+        if (!writeDraft(keyOf(to), { plan })) return
+        clearDraft(storageKey)
+        onMoved?.()
+      }}
+      aria-label={name && t.halls.duplicateLabel(name)}
+      aria-describedby={describedBy}
+      className="btn-secondary"
+      {...(plan ? KEEPS_CHANGES : {})}
+    >
+      {t.halls.duplicateAction}
+    </Link>
+  )
+}
+
+interface NotReadyProps {
+  failed: { error: unknown; refetch: () => unknown }[]
+  /** Another way on when the hall is gone. */
+  children?: ReactNode
+}
+
+function NotReady({ failed, children }: NotReadyProps) {
   if (failed.length === 0) {
     return (
       <p role="status" className="text-ink-soft">
@@ -83,9 +206,13 @@ function NotReady({ failed }: { failed: { error: unknown; refetch: () => unknown
         <p role="alert" className="text-alert">
           {t.halls.gone}
         </p>
-        <Link to={LIST} className="btn-secondary mt-4 inline-block">
-          {text.back}
-        </Link>
+        {children && <p className="mt-2 text-sm text-ink-soft">{text.hallGone}</p>}
+        <div className="mt-4 flex flex-wrap gap-3">
+          <Link to={LIST} className="btn-secondary">
+            {text.back}
+          </Link>
+          {children}
+        </div>
       </div>
     )
   }
@@ -99,11 +226,13 @@ function NotReady({ failed }: { failed: { error: unknown; refetch: () => unknown
 }
 
 const NAME_MAX = 40
+/** As the server counts them: without the spaces around, and each run of spaces inside as one. */
+const nameLength = (name: string) => name.trim().replace(/\s+/g, ' ').length
 const nameSchema = z.object({
   name: z
     .string()
-    .refine((name) => name.trim().length > 0, text.errors.nameMissing)
-    .refine((name) => name.trim().length <= NAME_MAX, text.errors.nameTooLong),
+    .refine((name) => nameLength(name) > 0, text.errors.nameMissing)
+    .refine((name) => nameLength(name) <= NAME_MAX, text.errors.nameTooLong),
 })
 
 interface HallEditorProps {
@@ -115,19 +244,39 @@ interface HallEditorProps {
   startName?: string
   /** `startPlan` is already work that would be lost. */
   unsaved?: boolean
+  /** Somebody else deleted the hall while it was open. */
+  deleted?: boolean
+  /** Where the unsaved changes are kept in case the session ends. */
+  storageKey: string
+  /** The changes recovered from there. */
+  draft: HallDraft | null
+  onDiscard: () => void
+  /** The editor starts again after a button in it was pressed, which took the focus away. */
+  focusHeading: boolean
 }
 
-function HallEditor({ hall, startPlan, startName = '', unsaved = false }: HallEditorProps) {
+function HallEditor({
+  hall,
+  startPlan,
+  startName = '',
+  unsaved = false,
+  deleted = false,
+  storageKey,
+  draft,
+  onDiscard,
+  focusHeading,
+}: HallEditorProps) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const uid = useId()
   const id = (name: string) => `${uid}-${name}`
+  const heading = useRef<HTMLHeadingElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
   const duplicateLink = useRef<HTMLAnchorElement>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   /** What has been drawn here. Until then the plan follows the server's; after it, no answer replaces it. */
-  const [drawn, setDrawn] = useState<string[] | null>(null)
+  const [drawn, setDrawn] = useState<string[] | null>(draft?.plan ?? null)
   const plan = drawn ?? startPlan
   const planChanged = unsaved || (drawn !== null && !samePlan(drawn, startPlan))
 
@@ -138,6 +287,7 @@ function HallEditor({ hall, startPlan, startName = '', unsaved = false }: HallEd
     handleSubmit,
     control,
     setError,
+    setValue,
     formState: { errors },
   } = useForm<{ name: string }>({
     resolver: zodResolver(nameSchema),
@@ -145,7 +295,13 @@ function HallEditor({ hall, startPlan, startName = '', unsaved = false }: HallEd
     values: { name: shownName },
     resetOptions: { keepDirtyValues: true, keepErrors: true },
   })
-  const nameChanged = useWatch({ control, name: 'name' }) !== shownName
+  // Set as if typed, so the hall's own name does not replace it when the hall is read again.
+  const [recoveredName] = useState(draft?.name)
+  useEffect(() => {
+    if (recoveredName !== undefined) setValue('name', recoveredName, { shouldDirty: true })
+  }, [recoveredName, setValue])
+  const name = useWatch({ control, name: 'name' })
+  const nameChanged = name !== shownName
 
   const planLocked = !!hall?.planLocked
   // Somebody who is already typing keeps the field: the server refuses, and nothing typed disappears.
@@ -153,15 +309,39 @@ function HallEditor({ hall, startPlan, startName = '', unsaved = false }: HallEd
   const problem = planProblem(plan)
   /** The hall got its first screening after this was drawn. */
   const drawingLocked = planLocked && planChanged
-  const canSave = !(planLocked && nameLocked) || drawingLocked
 
-  useLeaveGuard(nameChanged || planChanged, text.confirmLeave)
+  /** The changes were saved, given up or moved to a copy: from then on none is kept here. */
+  const settled = useRef(false)
+  const forgetDraft = () => {
+    settled.current = true
+    clearDraft(storageKey)
+  }
+  useEffect(() => {
+    if (settled.current) return
+    if (!nameChanged && !planChanged) clearDraft(storageKey)
+    else writeDraft(storageKey, { ...(nameChanged ? { name } : {}), ...(planChanged ? { plan } : {}) })
+  }, [storageKey, nameChanged, planChanged, name, plan])
+
+  useLeaveGuard(nameChanged || planChanged, text.confirmLeave, forgetDraft)
+
+  useEffect(() => {
+    if (focusHeading) heading.current?.focus()
+  }, [focusHeading])
+
+  // Set at once, before the button is drawn disabled.
+  const submitted = useRef(false)
 
   const save = useMutation({
     mutationFn: (input: HallInput) => (hall ? hallsApi.update(hall.id, input) : hallsApi.create(input)),
     // Without a connection the request fails at once and says so, instead of waiting for one.
     networkMode: 'always',
-    onSuccess: () => void invalidateHalls(queryClient),
+    onSuccess: () => {
+      forgetDraft()
+      void invalidateHalls(queryClient)
+    },
+    onSettled: () => {
+      submitted.current = false
+    },
     onError: (error) => {
       const refused = error instanceof ApiError && error.status === 400 ? error.body?.errors : null
       const fields = typeof refused === 'object' && refused !== null ? refused : {}
@@ -177,16 +357,15 @@ function HallEditor({ hall, startPlan, startName = '', unsaved = false }: HallEd
     },
   })
   const saving = save.isPending
+  const gone = !!hall && (deleted || isGone(save.error))
+  const canSave = !gone && (!(planLocked && nameLocked) || drawingLocked)
 
   // The browser drops the focus from the button while it is disabled.
-  const wasSaving = useRef(false)
   useEffect(() => {
-    if (wasSaving.current && !saving && (!document.activeElement || document.activeElement === document.body)) {
-      if (saveButton.current && !saveButton.current.disabled) saveButton.current.focus()
-      else duplicateLink.current?.focus()
-    }
-    wasSaving.current = saving
-  }, [saving])
+    if (!save.error || (document.activeElement && document.activeElement !== document.body)) return
+    if (saveButton.current && !saveButton.current.disabled) saveButton.current.focus()
+    else duplicateLink.current?.focus()
+  }, [save.error])
 
   const draw = useCallback(
     (edit: (plan: string[]) => string[]) => {
@@ -201,7 +380,8 @@ function HallEditor({ hall, startPlan, startName = '', unsaved = false }: HallEd
   )
 
   const onSubmit = ({ name }: { name: string }) => {
-    if (problem || drawingLocked || saving) return
+    if (problem || drawingLocked || gone || submitted.current) return
+    submitted.current = true
     setSaveError(null)
     save.mutate(
       // What nobody touched goes as the server has it, so it never counts as a change.
@@ -213,11 +393,16 @@ function HallEditor({ hall, startPlan, startName = '', unsaved = false }: HallEd
 
   return (
     <section aria-labelledby={id('heading')}>
-      <h2 id={id('heading')} className="font-display text-4xl [overflow-wrap:anywhere]">
+      <h2 ref={heading} id={id('heading')} tabIndex={-1} className="font-display text-4xl [overflow-wrap:anywhere]">
         {hall ? t.halls.editLabel(shownName) : text.newTitle}
       </h2>
 
-      <form id={id('form')} onSubmit={handleSubmit(onSubmit)} noValidate className="mt-6 max-w-md">
+      <form
+        id={id('form')}
+        onSubmit={(event) => void handleSubmit(onSubmit)(event)}
+        noValidate
+        className="mt-6 max-w-md"
+      >
         {nameLocked ? (
           <dl>
             <dt className="text-sm font-medium">{text.name}</dt>
@@ -249,9 +434,17 @@ function HallEditor({ hall, startPlan, startName = '', unsaved = false }: HallEd
       </form>
 
       <div className="mt-6">
-        {planLocked && (
+        {draft && (nameChanged || planChanged) && (
+          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p className="text-sm">{draft.plan ? text.planRecovered : text.nameRecovered}</p>
+            <button type="button" onClick={onDiscard} disabled={saving} className="btn-secondary">
+              {text.discard}
+            </button>
+          </div>
+        )}
+        {(planLocked || gone) && (
           <p id={id('locked')} className="mb-4 max-w-prose text-sm text-ink-soft">
-            {drawingLocked ? text.drawingLocked : text.planLocked}
+            {gone ? `${t.halls.gone} ${text.hallGone}` : drawingLocked ? text.drawingLocked : text.planLocked}
           </p>
         )}
         <PlanEditor plan={plan} onChange={draw} readOnly={planLocked} />
@@ -271,18 +464,18 @@ function HallEditor({ hall, startPlan, startName = '', unsaved = false }: HallEd
         <Link to={LIST} className="btn-secondary">
           {canSave ? t.admin.cancel : text.back}
         </Link>
-        {hall && planLocked && (
-          <Link
+        {hall && (planLocked || gone) && (
+          <DuplicateLink
             ref={duplicateLink}
-            to={`/admin/halls/new?from=${hall.id}`}
-            state={drawingLocked ? { plan } : undefined}
-            aria-label={t.halls.duplicateLabel(shownName)}
-            aria-describedby={id('locked')}
-            className="btn-secondary"
-            {...(drawingLocked ? KEEPS_CHANGES : {})}
-          >
-            {t.halls.duplicateAction}
-          </Link>
+            hallId={hall.id}
+            name={shownName}
+            plan={drawingLocked || gone ? plan : undefined}
+            storageKey={storageKey}
+            describedBy={id('locked')}
+            onMoved={() => {
+              settled.current = true
+            }}
+          />
         )}
         {canSave && (
           <button

@@ -86,7 +86,9 @@ export function PlanEditor({ plan, onChange, readOnly = false }: PlanEditorProps
   const uid = useId()
   const grid = useRef<SVGGElement>(null)
   const [tool, setTool] = useState<PlanCell>('S')
-  const [dragging, setDragging] = useState(false)
+  /** The pointer that is painting; the others do nothing until it ends. */
+  const [dragPointer, setDragPointer] = useState<number | null>(null)
+  const dragging = dragPointer !== null
   const lastCell = useRef<Place | null>(null)
   const [focus, setFocus] = useState<Place>({ line: 0, column: 0 })
   /** The plan before a size field was touched: typing "12" goes through "1", which must lose nothing. */
@@ -126,6 +128,7 @@ export function PlanEditor({ plan, onChange, readOnly = false }: PlanEditorProps
   const onPointerDown = (event: ReactPointerEvent) => {
     // A finger scrolls when it drags and paints when it taps, which arrives as a click.
     if (readOnly || event.pointerType === 'touch' || event.button !== 0 || !event.isPrimary) return
+    if (dragging && event.pointerId !== dragPointer) return
     const place = placeOf(event.target)
     if (!place || !isCell(place)) return
     // A pen stays captured by the first cell, which would hide the ones it crosses.
@@ -133,12 +136,13 @@ export function PlanEditor({ plan, onChange, readOnly = false }: PlanEditorProps
     if (target.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId)
     lastCell.current = place
     paintCells([place])
-    setDragging(true)
+    setDragPointer(event.pointerId)
   }
 
   const onDragMove = (event: PointerEvent) => {
-    if (event.buttons === 0) {
-      setDragging(false)
+    // Another button can still be held when the main one is released, and then no pointerup comes.
+    if ((event.buttons & 1) === 0) {
+      setDragPointer(null)
       return
     }
     const place = grid.current?.contains(event.target as Node) ? placeOf(event.target) : null
@@ -154,9 +158,13 @@ export function PlanEditor({ plan, onChange, readOnly = false }: PlanEditorProps
   })
 
   useEffect(() => {
-    if (!dragging || readOnly) return
-    const move = (event: PointerEvent) => dragMove.current(event)
-    const end = () => setDragging(false)
+    if (dragPointer === null || readOnly) return
+    const move = (event: PointerEvent) => {
+      if (event.pointerId === dragPointer) dragMove.current(event)
+    }
+    const end = (event: PointerEvent) => {
+      if (event.pointerId === dragPointer) setDragPointer(null)
+    }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', end)
     window.addEventListener('pointercancel', end)
@@ -165,7 +173,7 @@ export function PlanEditor({ plan, onChange, readOnly = false }: PlanEditorProps
       window.removeEventListener('pointerup', end)
       window.removeEventListener('pointercancel', end)
     }
-  }, [dragging, readOnly])
+  }, [dragPointer, readOnly])
 
   const onClick = (event: MouseEvent) => {
     const place = placeOf(event.target)

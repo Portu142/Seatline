@@ -160,6 +160,26 @@ describe('dragging', () => {
     expect(plan).toEqual(['S_SS'])
   })
 
+  test('ends when the main button is released with another one held', async () => {
+    draw(['SSSS'])
+    await choose('Empty')
+    pointer(cellAt(0, 0), 'pointerdown')
+    pointer(cellAt(0, 1), 'pointermove', { buttons: 2 })
+    pointer(cellAt(0, 2), 'pointermove', { buttons: 3 })
+    expect(plan).toEqual(['_SSS'])
+  })
+
+  test('follows only the pointer that started it', async () => {
+    draw(['SSSSS'])
+    await choose('Empty')
+    pointer(cellAt(0, 0), 'pointerdown', { pointerId: 1 })
+    pointer(cellAt(0, 4), 'pointerdown', { pointerId: 2, pointerType: 'pen' })
+    pointer(cellAt(0, 3), 'pointermove', { pointerId: 2, pointerType: 'pen' })
+    pointer(cellAt(0, 3), 'pointerup', { pointerId: 2, pointerType: 'pen' })
+    pointer(cellAt(0, 1), 'pointermove', { pointerId: 1 })
+    expect(plan).toEqual(['__SSS'])
+  })
+
   test('selects no text', () => {
     draw(['S'])
     expect(cellAt(0, 0).closest('.select-none')).not.toBeNull()

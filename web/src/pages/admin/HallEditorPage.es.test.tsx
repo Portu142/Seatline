@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { AuthContextValue } from '../../auth/context'
 import type { AdminHall } from '../../lib/halls'
 
 vi.mock('../../i18n', async (importOriginal) => {
@@ -9,6 +10,7 @@ vi.mock('../../i18n', async (importOriginal) => {
   return { ...(await importOriginal<typeof import('../../i18n')>()), language: 'es', locale: 'es-ES', t: es }
 })
 
+const { AuthContext } = await import('../../auth/context')
 const { ApiError } = await import('../../lib/api')
 const { hallsApi } = await import('../../lib/halls')
 const { button, click, field, mountAdmin, setValue } = await import('./adminTestKit')
@@ -24,8 +26,17 @@ const hall: AdminHall = {
   planLocked: false,
 }
 
+const auth: AuthContextValue = {
+  status: 'authenticated',
+  user: { id: 'ana', email: 'ana@seatline.dev', displayName: 'Ana', roles: ['admin'] },
+  login: () => Promise.reject(new Error('not here')),
+  logout: () => Promise.resolve(),
+  hasRole: () => true,
+}
+
 let kit: ReturnType<typeof mountAdmin>
 beforeEach(() => {
+  sessionStorage.clear()
   kit = mountAdmin()
   vi.spyOn(hallsApi, 'list').mockResolvedValue([{ ...hall, name: 'Hall 1' }])
 })
@@ -38,11 +49,13 @@ async function open(address: string, now: AdminHall = hall) {
   vi.spyOn(hallsApi, 'get').mockResolvedValue(now)
   kit.render(
     <MemoryRouter initialEntries={[address]}>
-      <Routes>
-        <Route path="/admin/halls" element={<p>La lista</p>} />
-        <Route path="/admin/halls/new" element={<HallEditorPage />} />
-        <Route path="/admin/halls/:id" element={<HallEditorPage />} />
-      </Routes>
+      <AuthContext value={auth}>
+        <Routes>
+          <Route path="/admin/halls" element={<p>La lista</p>} />
+          <Route path="/admin/halls/new" element={<HallEditorPage />} />
+          <Route path="/admin/halls/:id" element={<HallEditorPage />} />
+        </Routes>
+      </AuthContext>
     </MemoryRouter>,
   )
   await settle()
@@ -105,4 +118,13 @@ test('what is locked says why, and so does a refusal', async () => {
   await settle()
   expect(kit.container.querySelector('[role="alert"]')?.textContent).toBe('Ya hay otra sala con ese nombre.')
   expect(field(kit.container, 'Nombre').value).toBe('Sala 1')
+})
+
+test('what was recovered says so in Spanish', async () => {
+  sessionStorage.setItem('seatline.hallDraft.ana:/admin/halls/h4', '{"plan":["A_"]}')
+  await open('/admin/halls/h4')
+  expect(text()).toContain('Hemos recuperado tu dibujo sin guardar.')
+  await click(button(kit.container, 'Descartarlo'))
+  await settle()
+  expect(text()).not.toContain('Hemos recuperado')
 })

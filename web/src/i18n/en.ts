@@ -1008,6 +1008,10 @@ export const en = {
         'This hall has or had screenings, so its plan cannot change. Duplicate it to draw a new hall from this plan.',
       drawingLocked:
         'This hall has a screening now, so its plan cannot change. Duplicate it to keep your drawing in a new hall.',
+      hallGone: 'Duplicate it to keep your drawing in a new hall.',
+      planRecovered: 'Your unsaved drawing was recovered.',
+      nameRecovered: 'Your unsaved name was recovered.',
+      discard: 'Discard it',
       confirmLeave: 'Leave without saving? Your changes to this hall will be lost.',
       save: 'Save changes',
       errors: {

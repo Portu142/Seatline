@@ -988,6 +988,10 @@ export const es: Messages = {
         'Esta sala tiene o ha tenido sesiones, así que su plano no se puede cambiar. Duplícala para dibujar una sala nueva a partir de este plano.',
       drawingLocked:
         'Esta sala ya tiene una sesión, así que su plano no se puede cambiar. Duplícala para conservar tu dibujo en una sala nueva.',
+      hallGone: 'Duplícala para conservar tu dibujo en una sala nueva.',
+      planRecovered: 'Hemos recuperado tu dibujo sin guardar.',
+      nameRecovered: 'Hemos recuperado tu nombre sin guardar.',
+      discard: 'Descartarlo',
       confirmLeave: '¿Salir sin guardar? Perderás los cambios de esta sala.',
       save: 'Guardar cambios',
       errors: {

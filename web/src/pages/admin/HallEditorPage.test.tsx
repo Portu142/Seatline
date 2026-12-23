@@ -2,7 +2,9 @@
 import { act } from 'react'
 import { BrowserRouter, Link, MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { AuthContext, type AuthContextValue } from '../../auth/context'
 import { ApiError } from '../../lib/api'
+import { draftKey } from '../../lib/hallDraft'
 import { hallQueryKeys, hallsApi, type AdminHall } from '../../lib/halls'
 import { button, click, field, mountAdmin, setValue } from './adminTestKit'
 import { HallEditorPage } from './HallEditorPage'
@@ -18,10 +20,18 @@ const fresh: AdminHall = {
 }
 const locked: AdminHall = { ...fresh, planLocked: true }
 const OFFLINE = 'Couldn’t reach Seatline. Check your connection and try again.'
+const auth: AuthContextValue = {
+  status: 'authenticated',
+  user: { id: 'ana', email: 'ana@seatline.dev', displayName: 'Ana', roles: ['admin'] },
+  login: () => Promise.reject(new Error('not here')),
+  logout: () => Promise.resolve(),
+  hasRole: () => true,
+}
 const LEAVE = 'Leave without saving? Your changes to this hall will be lost.'
 
 let kit: ReturnType<typeof mountAdmin>
 beforeEach(() => {
+  sessionStorage.clear()
   kit = mountAdmin()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(hallsApi, 'list').mockResolvedValue([fresh, { ...fresh, id: 'h1', name: 'Hall 1' }])
@@ -38,16 +48,17 @@ async function settle() {
 
 function Pages() {
   return (
-    <>
+    <AuthContext value={auth}>
       <a href="#main">Skip</a>
       <Link to="/tickets">Tickets</Link>
+      <Link to="/account">Account</Link>
       <Routes>
         <Route path="/admin/halls" element={<p>The list</p>} />
         <Route path="/admin/halls/new" element={<HallEditorPage />} />
         <Route path="/admin/halls/:id" element={<HallEditorPage />} />
         <Route path="*" element={<p>Elsewhere</p>} />
       </Routes>
-    </>
+    </AuthContext>
   )
 }
 
@@ -228,7 +239,6 @@ describe('a save that fails', () => {
     for (const [error, reason] of [
       [conflict('name_taken'), 'Another hall already has this name.'],
       [new TypeError('Failed to fetch'), OFFLINE],
-      [new ApiError(404, 'Hall not found.'), 'This hall no longer exists.'],
     ] as const) {
       update.mockRejectedValue(error)
       await press('Save changes')
@@ -236,6 +246,23 @@ describe('a save that fails', () => {
       expect(field(kit.container, 'Name').value).toBe('Hall 1')
       expect(drawing()).toEqual(['SSS', 'S_S'])
     }
+  })
+
+  test('because somebody deleted the hall: Duplicate takes the drawing, and there is no Save', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await open('/admin/halls/h4')
+    await paint(1, 1)
+    vi.spyOn(hallsApi, 'update').mockRejectedValue(new ApiError(404, 'Hall not found.'))
+    vi.mocked(hallsApi.get).mockRejectedValue(new ApiError(404, 'Hall not found.'))
+    await press('Save changes')
+    expect(alertText()).toBe('This hall no longer exists.')
+    expect(hasButton('Save changes')).toBe(false)
+    expect(document.activeElement).toBe(link('Duplicate Hall 4'))
+    await click(link('Duplicate Hall 4')!)
+    await settle()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(text()).toContain('New hall')
+    expect(drawing()).toEqual(['SSS', 'S_S'])
   })
 
   test('says so at once when the browser knows it has no connection', async () => {
@@ -313,6 +340,125 @@ test('while it is being saved the drawing does not change', async () => {
   await paint(0, 0)
   expect(drawing()).toEqual(fresh.plan)
   expect(button(kit.container, 'Saving…').disabled).toBe(true)
+})
+
+test('two submits at once send one request', async () => {
+  const create = vi.spyOn(hallsApi, 'create').mockResolvedValue(fresh)
+  await open('/admin/halls/new?from=h4')
+  const form = kit.container.querySelector('form')!
+  await act(async () => {
+    for (let i = 0; i < 2; i++) form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await settle()
+  expect(create).toHaveBeenCalledTimes(1)
+})
+
+test('the spaces inside a name count once, as in the server', async () => {
+  const create = vi.spyOn(hallsApi, 'create').mockResolvedValue(fresh)
+  await open('/admin/halls/new')
+  const name = `${'x'.repeat(20)}     ${'y'.repeat(19)}`
+  setValue(field(kit.container, 'Name'), name)
+  await press('Add hall')
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ name }))
+})
+
+describe('a draft kept in the tab', () => {
+  const KEY = draftKey('ana', '/admin/halls/h4')
+  const keep = (draft: unknown, key = KEY) => sessionStorage.setItem(key, JSON.stringify(draft))
+
+  test('comes back, and discarding it goes back to the saved hall', async () => {
+    keep({ name: 'Dorada', plan: ['A_'] })
+    await open('/admin/halls/h4')
+    expect(drawing()).toEqual(['A_'])
+    expect(text()).toContain('Your unsaved drawing was recovered.')
+    await press('Discard it')
+    expect(drawing()).toEqual(fresh.plan)
+    expect(field(kit.container, 'Name').value).toBe('Hall 4')
+    expect(text()).not.toContain('recovered')
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+    expect(document.activeElement?.tagName).toBe('H2')
+  })
+
+  test('a new hall goes back to the first plan', async () => {
+    keep({ plan: ['A_'] }, draftKey('ana', '/admin/halls/new'))
+    await open('/admin/halls/new')
+    expect(drawing()).toEqual(['A_'])
+    await press('Discard it')
+    expect(drawing()).toHaveLength(8)
+  })
+
+  test('with only a name says so, and a hall read again does not replace it', async () => {
+    keep({ name: 'Dorada' })
+    await open('/admin/halls/h4')
+    expect(text()).toContain('Your unsaved name was recovered.')
+    await act(async () => kit.client.setQueryData(hallQueryKeys.detail('h4'), { ...fresh, name: 'Hall 7' }))
+    await settle()
+    expect(field(kit.container, 'Name').value).toBe('Dorada')
+  })
+
+  test('is forgotten when somebody confirms that they leave, and not when they stay', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await open('/admin/halls/h4')
+    await paint(0, 0)
+    await click(link('Tickets')!)
+    expect(sessionStorage.getItem(KEY)).toBe('{"plan":["_SS","SSS"]}')
+    confirm.mockReturnValue(true)
+    await click(link('Tickets')!)
+    await settle()
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  test('that is not a plan is ignored', async () => {
+    keep({ plan: ['<b>'] })
+    await open('/admin/halls/h4')
+    expect(drawing()).toEqual(fresh.plan)
+    expect(text()).not.toContain('recovered')
+  })
+
+  test('of a hall that was deleted meanwhile can still be duplicated', async () => {
+    keep({ plan: ['A_'] })
+    vi.mocked(hallsApi.get).mockRejectedValue(new ApiError(404, 'Hall not found.'))
+    await open('/admin/halls/h4')
+    expect(alertText()).toBe('This hall no longer exists.')
+    await click(link('Duplicate')!)
+    await settle()
+    expect(drawing()).toEqual(['A_'])
+  })
+
+  test('without storage the editor works the same', async () => {
+    vi.stubGlobal('sessionStorage', undefined)
+    try {
+      await open('/admin/halls/h4')
+      await paint(0, 0)
+      expect(drawing()).toEqual(['_SS', 'SSS'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+test('a drawing on its way to a copy is safe while the halls load or fail', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  vi.mocked(hallsApi.get).mockResolvedValue(locked)
+  sessionStorage.setItem(draftKey('ana', '/admin/halls/h4'), JSON.stringify({ plan: ['A_'] }))
+  await open('/admin/halls/h4')
+  let fail!: (error: Error) => void
+  vi.mocked(hallsApi.list).mockReturnValue(new Promise((_, reject) => (fail = reject)))
+  await click(link('Duplicate Hall 4')!)
+  await settle()
+  const COPY = draftKey('ana', '/admin/halls/new?from=h4')
+  await click(link('Tickets')!)
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(sessionStorage.getItem(COPY)).toBe('{"plan":["A_"]}')
+
+  await act(async () => fail(new TypeError('offline')))
+  await settle()
+  expect(alertText()).toContain(OFFLINE)
+  await click(link('Tickets')!)
+  expect(confirm).toHaveBeenCalledTimes(2)
+  vi.mocked(hallsApi.list).mockResolvedValue([])
+  await press('Try again')
+  expect(drawing()).toEqual(['A_'])
 })
 
 describe('leaving', () => {
@@ -400,6 +546,39 @@ describe('leaving', () => {
     expect(confirm).toHaveBeenCalledTimes(3)
     expect(window.location.pathname).toBe('/admin/halls')
     expect(text()).toContain('The list')
+  })
+
+  test('staying after a jump over entries numbered twice keeps the address', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await openInBrowser()
+    // The router starts counting again after an entry that is not its own.
+    for (const name of ['Skip', 'Tickets', 'Account', 'Open']) {
+      await click(link(name)!)
+      await settle()
+    }
+    await paint(0, 0)
+    await act(async () => {
+      window.history.go(-5)
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    })
+    expect(window.location.pathname).toBe('/admin/halls/h4')
+    expect(drawing()).toEqual(['_SS', 'SSS'])
+  })
+
+  test('staying after a jump that cannot be undone keeps the address, and asks the next time', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await openInBrowser()
+    // As after a jump: the entry says it is further on than it is.
+    window.history.replaceState({ ...window.history.state, idx: 50 }, '')
+    await paint(0, 0)
+    for (let times = 1; times <= 2; times++) {
+      await act(async () => {
+        window.history.back()
+        await new Promise((resolve) => setTimeout(resolve, 400))
+      })
+      expect(confirm).toHaveBeenCalledTimes(times)
+      expect(window.location.pathname).toBe('/admin/halls/h4')
+    }
   })
 
   test('the skip link stays on the page and keeps the drawing', async () => {
