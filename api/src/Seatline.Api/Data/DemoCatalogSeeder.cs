@@ -8,8 +8,9 @@ namespace Seatline.Api.Data;
 public readonly record struct DemoCatalogResult(int MoviesCreated, int ScreeningsCreated);
 
 /// <summary>
-/// Seeds fictional movies (only into an empty catalog) and keeps a rolling fortnight of screenings (a week back, a week ahead) topped up,
-/// so a freshly deployed demo always has upcoming screenings. Safe to run on every start: slots that would overlap
+/// Seeds fictional movies (into an empty catalog, or in a public demo whose seeding is pending, whichever of them are
+/// missing) and keeps a rolling fortnight of screenings (a week back, a week ahead) topped up, so a freshly deployed
+/// demo always has upcoming screenings. Safe to run on every start: slots that would overlap
 /// an existing Scheduled screening are skipped (and <see cref="DatabaseInitializer"/> never lets a failure here
 /// block startup).
 /// </summary>
@@ -26,7 +27,10 @@ public static class DemoCatalogSeeder
     public const decimal Price = 8.50m;
     public const decimal WednesdayPrice = 6.00m;
 
-    /// <summary>The demo coupon: 10 % off, 500 uses, no expiry. Created only when the database has no coupon.</summary>
+    /// <summary>
+    /// The demo coupon: 10 % off, 500 uses, no expiry. Created when the database has no coupon or, in a public demo whose
+    /// seeding is pending, when this one is missing.
+    /// </summary>
     public const string DemoCouponCode = "ESTRENO10";
 
     /// <summary>Local wall-clock start times, in <see cref="ScreeningOptions.TimeZone"/>.</summary>
