@@ -408,7 +408,7 @@ const Header = memo(function Header({ line, column, shown, label, tabbable }: He
         height={SIZE}
         rx="3"
         fill="var(--paper-2)"
-        stroke="var(--rule)"
+        stroke="var(--ink-soft)"
         className="group-hover:stroke-ink"
       />
       <FocusRing x={x} y={y} />
@@ -470,7 +470,9 @@ const Cell = memo(function Cell({ line, column, cell, row, number, tabbable, rea
           height={SIZE - 2}
           rx="3"
           fill="none"
-          stroke="var(--rule)"
+          // Dashed, as in the key of the tools, so it can be seen and is not taken for a seat.
+          stroke={readOnly ? 'var(--rule)' : 'var(--ink-soft)'}
+          strokeDasharray={readOnly ? undefined : '2.5 2'}
           className={hover}
         />
       )}

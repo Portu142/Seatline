@@ -317,6 +317,22 @@ test('painting one cell draws again only its line', async () => {
   expect(label.mock.calls.length).toBeLessThanOrEqual(30)
 })
 
+test('an empty cell and a header can be seen, and neither looks like a seat', () => {
+  draw(['S_'])
+  const outline = (target: Element) => target.querySelector('rect[stroke]:not([stroke="var(--ink)"])')!
+  const empty = outline(cellAt(0, 1))
+  expect(empty.getAttribute('stroke')).toBe('var(--ink-soft)')
+  expect(empty.getAttribute('stroke-dasharray')).not.toBeNull()
+  expect(outline(named('Column 1: make it an aisle')).getAttribute('stroke')).toBe('var(--ink-soft)')
+  expect(cellAt(0, 0).querySelector('[stroke-dasharray]')).toBeNull()
+})
+
+test('an empty cell stays in the background of a read-only plan', () => {
+  draw(['S_'], true)
+  const empty = cellAt(0, 1).querySelector('rect[stroke="var(--rule)"]')!
+  expect(empty.getAttribute('stroke-dasharray')).toBeNull()
+})
+
 test('read-only: no tools, no headers to press and no painting, but the cells can be explored', () => {
   draw(['SA_'], true)
   expect(kit.container.querySelectorAll('input')).toHaveLength(0)
