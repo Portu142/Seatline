@@ -5,6 +5,7 @@ using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Demo;
 using Seatline.Api.Emails;
+using Seatline.Api.Reservations;
 using Seatline.Api.Tickets;
 
 namespace Seatline.Api.Data;
@@ -106,8 +107,10 @@ public static partial class DatabaseInitializer
             return;
         }
 
-        // Checked and marked under locks that stop writers, so nothing can be added between the two.
+        // Checked and marked under locks that stop writers, so nothing can be added between the two. The lock of the hall
+        // changes goes first: one under way could hold one of these tables and wait for another.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HallChanges(), ct);
         await db.Database.ExecuteSqlRawAsync(
             """LOCK TABLE "AspNetUsers", "Movies", "Orders", "Auditoriums", "Seats" IN SHARE ROW EXCLUSIVE MODE""", ct);
         if (await db.DemoStates.AnyAsync(ct))

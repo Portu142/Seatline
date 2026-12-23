@@ -15,6 +15,7 @@ using Seatline.Api.Data;
 using Seatline.Api.Demo;
 using Seatline.Api.Payments;
 using Seatline.Api.Pricing;
+using Seatline.Api.Reservations;
 using Seatline.Api.Tests.Infrastructure;
 
 namespace Seatline.Api.Tests;
@@ -295,6 +296,26 @@ public sealed class PublicDemoTests(SeatlineApiFactory factory) : IAsyncLifetime
         Assert.Empty(await MarksAsync());
         Assert.Equal(table == "Movies" ? 1 : 0, await CountAsync("Movies"));
         Assert.Equal(0, await CountAsync("AspNetUsers"));
+    }
+
+    [Fact]
+    public async Task A_hall_change_under_way_ends_before_the_database_is_checked()
+    {
+        await MigrateAsync();
+        await using var db = new AppDbContext(
+            new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(_connectionString).Options);
+        await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HallChanges(), Ct);
+
+        var start = Task.Run(() => StartAsync(PublicHost()), Ct);
+        await DatabaseLocks.WaitForAdvisoryWaitersAsync(db, AdvisoryLocks.HallChanges(), 1, start);
+        await db.Database.ExecuteSqlRawAsync(RepaintSeat, Ct); // the seats first: the check locks them last
+        await db.Database.ExecuteSqlRawAsync(InsertHall, Ct);
+        await transaction.CommitAsync(Ct);
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => start);
+        Assert.Contains("Demo:Public", refused.ToString());
+        Assert.Empty(await MarksAsync());
     }
 
     [Fact]

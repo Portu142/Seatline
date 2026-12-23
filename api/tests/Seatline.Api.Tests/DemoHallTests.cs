@@ -265,6 +265,24 @@ public sealed class DemoHallTests(SeatlineApiFactory factory) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_hall_being_created_meanwhile_counts()
+    {
+        await using var scope = _host.Services.CreateAsyncScope();
+        var other = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await other.Database.BeginTransactionAsync(Ct);
+        await AdvisoryLocks.AcquireAsync(other, AdvisoryLocks.HallChanges(), Ct);
+
+        var adding = DemoHalls.EnsureAsync(_db, Now, Ct);
+        await DatabaseLocks.WaitForAdvisoryWaitersAsync(other, AdvisoryLocks.HallChanges(), 1, adding);
+        other.Auditoriums.Add(TestHalls.New("Sala Azul"));
+        await other.SaveChangesAsync(Ct);
+        await transaction.CommitAsync(Ct);
+
+        Assert.Equal(0, await adding);
+        Assert.Equal(["Hall 1", "Sala Azul"], (await HallsAsync()).Select(h => h.Name));
+    }
+
+    [Fact]
     public async Task A_demo_hall_whose_name_is_taken_is_not_added()
     {
         await _db.Auditoriums.ExecuteUpdateAsync(s => s.SetProperty(a => a.Name, "hall 2"), Ct);

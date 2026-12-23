@@ -229,6 +229,9 @@ public sealed partial class DemoReset(
         await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '10s'", ct);
         await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.DemoReset(), ct);
 
+        // A change to a hall that is under way ends first, instead of colliding with the erase.
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HallChanges(), ct);
+
         // The mark decides here, inside the transaction that erases; what was read before may be out of date.
         var mark = (await db.DemoStates.FromSql($"""SELECT * FROM "DemoState" FOR UPDATE""").ToListAsync(ct))
             .SingleOrDefault()

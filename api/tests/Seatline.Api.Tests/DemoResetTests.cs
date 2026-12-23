@@ -1003,6 +1003,29 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
     }
 
     [Fact]
+    public async Task A_hall_change_under_way_ends_before_the_reset_locks_anything()
+    {
+        int Collisions() => demo.Factory.Logs.Entries.Count(e => e.Message.Contains("collided with a running request"));
+        var collisions = Collisions();
+        await using var scope = demo.Host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HallChanges(), Ct);
+
+        var reset = Reset.RunNowAsync(Ct);
+        await DatabaseLocks.WaitForAdvisoryWaitersAsync(db, AdvisoryLocks.HallChanges(), 1, reset);
+        db.Auditoriums.Add(TestHalls.New("A visitor's hall"));
+        await db.SaveChangesAsync(Ct);
+        ActivityLog.Add(db, ActivityActor.System, ActivityActions.HallCreated, null, "A visitor's hall", null, demo.Now);
+        await db.SaveChangesAsync(Ct);
+        await transaction.CommitAsync(Ct);
+        await reset.WaitAsync(Patience, Ct);
+
+        Assert.Equal(collisions, Collisions());
+        await AssertCleanDemoAsync();
+    }
+
+    [Fact]
     public async Task Requests_wait_outside_while_it_resets()
     {
         using var client = demo.Host.CreateClient();

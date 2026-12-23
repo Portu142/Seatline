@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
+using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Data;
 
@@ -65,7 +66,8 @@ public static class DemoHalls
 
     /// <summary>
     /// Adds halls 2 and 3 to a database with a single hall, so one that was deleted from a cinema with more does not
-    /// come back. A hall whose name another one has taken is left out. Returns how many it added.
+    /// come back. A hall whose name another one has taken is left out. It counts under
+    /// <see cref="AdvisoryLocks.HallChanges"/>, so a hall being created meanwhile is seen. Returns how many it added.
     /// </summary>
     /// <remarks>
     /// Their creation is logged here only when the activity log is already in use. While it is empty
@@ -73,6 +75,8 @@ public static class DemoHalls
     /// </remarks>
     public static async Task<int> EnsureAsync(AppDbContext db, DateTimeOffset now, CancellationToken ct)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await AdvisoryLocks.AcquireAsync(db, AdvisoryLocks.HallChanges(), ct);
         var present = await db.Auditoriums.AsNoTracking().Select(a => new { a.Id, a.Name }).ToListAsync(ct);
         if (present.Count != 1)
         {
@@ -93,6 +97,7 @@ public static class DemoHalls
         }
 
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return added.Count;
     }
 

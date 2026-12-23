@@ -8,6 +8,8 @@ namespace Seatline.Api.Catalog;
 /// </summary>
 public static partial class HallNames
 {
+    public const int MaxLength = 40;
+
     /// <summary>"Hall 2" before "Hall 10": runs of digits compare as numbers, the rest without regard to case.</summary>
     public static IComparer<string> NaturalOrder { get; } = Comparer<string>.Create(CompareNatural);
 
@@ -26,6 +28,15 @@ public static partial class HallNames
         var number = numbered.Groups[1].Value.TrimStart('0');
         return $"Hall {(number.Length == 0 ? "0" : number)}";
     }
+
+    /// <summary>What is wrong with a normalized name, or null when it can be stored.</summary>
+    public static string? Check(string name) => name switch
+    {
+        "" => "Name is required.",
+        { Length: > MaxLength } => $"Name can have at most {MaxLength} characters.",
+        _ when name.Any(char.IsControl) => "Name cannot contain control characters.",
+        _ => null,
+    };
 
     /// <summary>A stored name as a reader of that language sees it.</summary>
     public static string Show(string name, bool spanish) =>
