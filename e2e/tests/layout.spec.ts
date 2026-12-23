@@ -130,3 +130,53 @@ test('no page overflows at 375 px', async ({ page, request }) => {
   await expect(page.getByText(longTitle).first()).toBeVisible()
   await expectNoHorizontalOverflow(page, 'admin movies with the long title')
 })
+
+/** How far each text that is exactly `text` reaches past the padding edge of its column, in px. */
+function overhang(page: Page, text: string) {
+  return page.locator('main').evaluate((main, text) => {
+    const past: number[] = []
+    for (const element of main.querySelectorAll('*')) {
+      if (element.children.length > 0 || element.textContent !== text || !element.getClientRects().length) continue
+      let column = element.parentElement!
+      while (getComputedStyle(column).display === 'inline') column = column.parentElement!
+      const words = document.createRange()
+      words.selectNodeContents(element)
+      past.push(Math.round(words.getBoundingClientRect().right - column.getBoundingClientRect().right))
+    }
+    return past
+  }, text)
+}
+
+test('a hall name of 40 characters without spaces stays in its column', async ({ page, request }) => {
+  const longHall = 'Auditorioprincipaldelteatromunicipal2026'
+  expect(longHall).toHaveLength(40)
+  const adminToken = await apiLogin(request, accounts.admin)
+  const movieId = await createMovie(request, adminToken, 'The Long Hall')
+  // Twenty hours out: clear of the other specs' screenings in Hall 1.
+  const startsInMinutes = 1200
+  const screeningId = await createScreening(request, adminToken, movieId, startsInMinutes)
+  const day = madridDay(new Date(Date.now() + startsInMinutes * 60_000))
+
+  // The real answers of the screening's day, with the long name in place of Hall 1's: no hall is left behind.
+  await page.route(/\/api\/(admin\/(screenings|occupancy|sales)\?|screenings\/)/, async (route) => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.has('date')) url.searchParams.set('date', day)
+    const response = await route.fetch({ url: url.href })
+    await route.fulfill({ response, body: (await response.text()).replaceAll('"Hall 1"', JSON.stringify(longHall)) })
+  })
+
+  await signIn(page, accounts.admin)
+  for (const path of ['/admin/screenings', '/admin/occupancy', '/admin/sales', `/screenings/${screeningId}`]) {
+    for (const width of [WIDTH, 768]) {
+      await page.setViewportSize({ width, height: 812 })
+      await page.goto(path)
+      await expect(page.getByText(longHall, { exact: true }).filter({ visible: true }).first()).toBeVisible()
+      await settled(page)
+      const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+      expect.soft(pageWidth, `${path} is wider than ${width} px`).toBeLessThanOrEqual(width)
+      for (const past of await overhang(page, longHall)) {
+        expect.soft(past, `the hall name on ${path} at ${width} px`).toBeLessThanOrEqual(0)
+      }
+    }
+  }
+})

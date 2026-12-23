@@ -186,7 +186,7 @@ export function ScreeningsPage() {
                       </span>
                     </p>
                     <p className={`font-medium ${struck}`}>{s.movieTitle}</p>
-                    <p className="text-sm text-ink-soft tabular-nums">
+                    <p className="text-sm text-ink-soft tabular-nums [overflow-wrap:anywhere]">
                       <span className={struck}>{hallName(s.hallName)}</span>
                       {' · '}
                       <span className={struck}>{euro.format(s.price)}</span>
@@ -235,7 +235,9 @@ export function ScreeningsPage() {
                         {t.screenings.until(formatCinemaTime(s.endsAt))}
                       </span>
                     </td>
-                    <td className={`py-3.5 pr-4 text-sm ${struck}`}>{hallName(s.hallName)}</td>
+                    <td className={`py-3.5 pr-4 text-sm ${struck}`}>
+                      <span className="block min-w-20 [overflow-wrap:anywhere]">{hallName(s.hallName)}</span>
+                    </td>
                     <td className={`py-3.5 pr-4 font-medium ${struck}`}>{s.movieTitle}</td>
                     <td className={`hidden py-3.5 pr-4 sm:table-cell ${struck}`}>{euro.format(s.price)}</td>
                     <td className="py-3.5 pr-4 text-sm text-ink-soft">

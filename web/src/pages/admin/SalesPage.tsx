@@ -41,7 +41,7 @@ function ScreeningRow({ s }: { s: ScreeningSales }) {
   const ratio = averageOccupancy(s)
   return (
     <li className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3.5">
-      <div className="w-full shrink-0 sm:w-48">
+      <div className="w-full shrink-0 [overflow-wrap:anywhere] sm:w-48">
         <span className="font-display text-2xl">{formatTime(s.startsAt)}</span>{' '}
         <span className="ml-1 text-sm text-ink-soft">{hallName(s.hallName)}</span>{' '}
         <span className="ml-1 font-medium">{s.movieTitle}</span>

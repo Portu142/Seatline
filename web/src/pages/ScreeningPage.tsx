@@ -234,7 +234,7 @@ function Screening({ id }: { id: string }) {
             <span className="font-medium text-ink">
               {formatDay(localDate(show.startsAt))}, {formatTime(show.startsAt)}
             </span>
-            <span>{hallName(show.hallName)}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{hallName(show.hallName)}</span>
             <span>{t.screening.perSeat(euro.format(show.price))}</span>
             {show.isSpectatorDay && <span className="font-medium text-ink">{t.pricing.spectatorDay}</span>}
             <span>{t.billboard.minutes(show.durationMinutes)}</span>
