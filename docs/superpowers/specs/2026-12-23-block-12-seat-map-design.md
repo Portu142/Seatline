@@ -1,6 +1,6 @@
 # Block 12: best-selling seats map
 
-Status: waiting for Portu's approval. Date: 2026-12-23. Size: small, one plan of about three tasks.
+Status: approved by Portu. Date: 2026-12-23. Size: small, one plan of about three tasks.
 
 ## Why
 
