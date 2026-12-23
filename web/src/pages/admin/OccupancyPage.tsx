@@ -116,7 +116,7 @@ export function OccupancyPage() {
                     <button
                       type="button"
                       onClick={() => setOpenId(o.screeningId)}
-                      aria-label={t.occupancy.openMap(o.movieTitle, formatTime(o.startsAt))}
+                      aria-label={t.occupancy.openMap(o.movieTitle, formatTime(o.startsAt), hallName(o.hallName))}
                       className="btn-secondary py-1.5"
                     >
                       {t.occupancy.map}

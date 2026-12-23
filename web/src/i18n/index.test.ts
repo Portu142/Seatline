@@ -10,20 +10,20 @@ test('detectLanguage picks the first supported language', () => {
 })
 
 test('confirmCancelWithSales agrees in number in English', () => {
-  expect(en.screenings.confirmCancelWithSales('Dune', '20:00', 1, 1)).toBe(
-    'Cancel "Dune" at 20:00? 1 purchase (1 seat) will be refunded in full.',
+  expect(en.screenings.confirmCancelWithSales('Dune', '20:00', 'Hall 2', 1, 1)).toBe(
+    'Cancel "Dune" at 20:00 in Hall 2? 1 purchase (1 seat) will be refunded in full.',
   )
-  expect(en.screenings.confirmCancelWithSales('Dune', '20:00', 2, 5)).toBe(
-    'Cancel "Dune" at 20:00? 2 purchases (5 seats) will be refunded in full.',
+  expect(en.screenings.confirmCancelWithSales('Dune', '20:00', 'Hall 2', 2, 5)).toBe(
+    'Cancel "Dune" at 20:00 in Hall 2? 2 purchases (5 seats) will be refunded in full.',
   )
 })
 
 test('confirmCancelWithSales agrees in number in Spanish', () => {
-  expect(es.screenings.confirmCancelWithSales('Dune', '20:00', 1, 1)).toBe(
-    '¿Cancelar «Dune» a las 20:00? Se reembolsará íntegramente 1 compra (1 butaca).',
+  expect(es.screenings.confirmCancelWithSales('Dune', '20:00', 'Sala 2', 1, 1)).toBe(
+    '¿Cancelar «Dune» a las 20:00 en Sala 2? Se reembolsará íntegramente 1 compra (1 butaca).',
   )
-  expect(es.screenings.confirmCancelWithSales('Dune', '20:00', 2, 5)).toBe(
-    '¿Cancelar «Dune» a las 20:00? Se reembolsarán íntegramente 2 compras (5 butacas).',
+  expect(es.screenings.confirmCancelWithSales('Dune', '20:00', 'Sala 2', 2, 5)).toBe(
+    '¿Cancelar «Dune» a las 20:00 en Sala 2? Se reembolsarán íntegramente 2 compras (5 butacas).',
   )
 })
 
@@ -158,4 +158,16 @@ test('the hall is named in the map and at the door, in Spanish too', () => {
   expect(es.screening.mapLabel('Sala 2')).toBe('Mapa de butacas: Sala 2')
   expect(es.door.otherScreeningToday('Dune', '20:00', 'Sala 2')).toBe('Es para Dune, hoy a las 20:00 en Sala 2.')
   expect(es.screeningForm.overlap('Sala 2')).toContain('Sala 2')
+})
+
+test('acting on a screening names its hall in Spanish', () => {
+  expect(es.screenings.editLabel('Dune', '20:00', 'Sala 2')).toBe('Editar Dune a las 20:00 en Sala 2')
+  expect(es.screenings.cancelLabel('Dune', '20:00', 'Sala 2')).toBe('Cancelar Dune a las 20:00 en Sala 2')
+  expect(es.screenings.confirmCancel('Dune', '20:00', 'Sala 2')).toBe(
+    '¿Cancelar la sesión de «Dune» a las 20:00 en Sala 2?',
+  )
+  expect(es.occupancy.openMap('Dune', '20:00', 'Sala 2')).toBe('Mapa de sala de Dune a las 20:00 en Sala 2')
+  expect(es.screeningForm.hallRefused('Sala 2')).toBe(
+    'Sala 2 ya no admite sesiones nuevas. Revisa la sala e inténtalo de nuevo.',
+  )
 })

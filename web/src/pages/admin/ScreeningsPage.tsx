@@ -42,10 +42,17 @@ export function ScreeningsPage() {
 
   const onCancel = (screening: AdminScreening) => {
     const time = formatCinemaTime(screening.startsAt)
+    const hall = hallName(screening.hallName)
     const question =
       screening.paidOrders > 0
-        ? t.screenings.confirmCancelWithSales(screening.movieTitle, time, screening.paidOrders, screening.soldSeats)
-        : t.screenings.confirmCancel(screening.movieTitle, time)
+        ? t.screenings.confirmCancelWithSales(
+            screening.movieTitle,
+            time,
+            hall,
+            screening.paidOrders,
+            screening.soldSeats,
+          )
+        : t.screenings.confirmCancel(screening.movieTitle, time, hall)
     if (!window.confirm(question)) return
     setCancelError(null)
     setCounterRefunds(null)
@@ -72,7 +79,7 @@ export function ScreeningsPage() {
                 setSaved(null)
                 setEditingId(s.id)
               }}
-              aria-label={t.screenings.editLabel(s.movieTitle, formatCinemaTime(s.startsAt))}
+              aria-label={t.screenings.editLabel(s.movieTitle, formatCinemaTime(s.startsAt), hallName(s.hallName))}
               className="btn-secondary py-1.5"
             >
               {t.screenings.edit}
@@ -82,7 +89,7 @@ export function ScreeningsPage() {
             type="button"
             onClick={() => onCancel(s)}
             disabled={cancel.isPending || hasStarted}
-            aria-label={t.screenings.cancelLabel(s.movieTitle, formatCinemaTime(s.startsAt))}
+            aria-label={t.screenings.cancelLabel(s.movieTitle, formatCinemaTime(s.startsAt), hallName(s.hallName))}
             className="btn-secondary py-1.5"
           >
             {t.admin.cancel}

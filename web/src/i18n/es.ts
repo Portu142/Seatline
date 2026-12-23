@@ -791,7 +791,7 @@ export const es: Messages = {
     loading: 'Cargando la ocupación…',
     loadingMap: 'Cargando la sala…',
     map: 'Mapa de sala',
-    openMap: (movie: string, time: string) => `Mapa de sala de ${movie} a las ${time}`,
+    openMap: (movie: string, time: string, hall: string) => `Mapa de sala de ${movie} a las ${time} en ${hall}`,
     inside: 'Dentro',
     soldNotInside: 'Por llegar',
     free: 'Libres',
@@ -887,16 +887,17 @@ export const es: Messages = {
     until: (time: string) => `hasta las ${time}`,
     cancelled: 'Cancelada',
     soldHeld: (sold: number, held: number) => `${sold} vendidas, ${held} reservadas`,
-    cancelLabel: (title: string, time: string) => `Cancelar ${title} a las ${time}`,
-    confirmCancel: (title: string, time: string) => `¿Cancelar la sesión de «${title}» a las ${time}?`,
+    cancelLabel: (title: string, time: string, hall: string) => `Cancelar ${title} a las ${time} en ${hall}`,
+    confirmCancel: (title: string, time: string, hall: string) =>
+      `¿Cancelar la sesión de «${title}» a las ${time} en ${hall}?`,
     cancelFailed: 'No se ha podido cancelar la sesión.',
     counterRefunds: (cash: string, card: string, purchases: number) =>
       `Devuelve en taquilla: ${cash} en efectivo y ${card} con tarjeta (${purchases} ${purchases === 1 ? 'compra' : 'compras'}).`,
-    confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
-      `¿Cancelar «${title}» a las ${time}? ${orders === 1 ? 'Se reembolsará' : 'Se reembolsarán'} íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}).`,
+    confirmCancelWithSales: (title: string, time: string, hall: string, orders: number, seats: number) =>
+      `¿Cancelar «${title}» a las ${time} en ${hall}? ${orders === 1 ? 'Se reembolsará' : 'Se reembolsarán'} íntegramente ${orders === 1 ? '1 compra' : `${orders} compras`} (${seats} ${seats === 1 ? 'butaca' : 'butacas'}).`,
     alreadyStarted: 'Ya ha empezado',
     edit: 'Editar',
-    editLabel: (title: string, time: string) => `Editar ${title} a las ${time}`,
+    editLabel: (title: string, time: string, hall: string) => `Editar ${title} a las ${time} en ${hall}`,
     saved: 'Guardado.',
     savedTold: (buyers: number) => `Guardado. Se avisará a ${buyers} ${buyers === 1 ? 'comprador' : 'compradores'}.`,
     confirmMove: (seats: number, buyers: number, emailed: number, noEmail: number) =>
@@ -922,6 +923,7 @@ export const es: Messages = {
       `${hall}. Termina a las ${end}, con ${minutes} minutos de limpieza incluidos.`,
     endPending: (hall: string) => `${hall}. La hora de fin aparece cuando eliges película y hora de inicio.`,
     overlap: (hall: string) => `Se solapa con otra sesión en ${hall}, contando el tiempo de limpieza entre ellas.`,
+    hallRefused: (hall: string) => `${hall} ya no admite sesiones nuevas. Revisa la sala e inténtalo de nuevo.`,
     editTitle: 'Editar sesión',
     save: 'Guardar',
     movieLocked: 'Tiene ventas; para cambiar la película, cancélala y crea otra.',

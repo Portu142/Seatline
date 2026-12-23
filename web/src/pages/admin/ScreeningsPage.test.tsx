@@ -52,7 +52,8 @@ function renderPage(rows: AdminScreening[]) {
   kit.client.setQueryData(queryKeys.adminScreenings(cinemaDays(7)[0]), rows)
   kit.render(<ScreeningsPage />)
 }
-const cancelName = (s: AdminScreening) => t.screenings.cancelLabel(s.movieTitle, formatCinemaTime(s.startsAt))
+const cancelName = (s: AdminScreening) =>
+  t.screenings.cancelLabel(s.movieTitle, formatCinemaTime(s.startsAt), s.hallName)
 
 describe('ScreeningsPage list', () => {
   test('says the hall of each screening, on a phone and in the table', () => {
@@ -67,12 +68,41 @@ describe('ScreeningsPage list', () => {
   })
 })
 
+describe('ScreeningsPage with the same film at the same time in two halls', () => {
+  const time = formatCinemaTime(upcoming.startsAt)
+  const twin: AdminScreening = { ...upcoming, id: 's9', auditoriumId: 'a2', hallName: 'Hall 2' }
+
+  test('the buttons of each one have their own name', () => {
+    renderPage([upcoming, twin])
+    const names = [...kit.container.querySelectorAll('tbody button')].map((b) => b.getAttribute('aria-label'))
+    expect(names).toEqual([
+      `Edit Dune at ${time} in Hall 3`,
+      `Cancel Dune at ${time} in Hall 3`,
+      `Edit Dune at ${time} in Hall 2`,
+      `Cancel Dune at ${time} in Hall 2`,
+    ])
+  })
+
+  test('the question names the hall of the screening being cancelled', async () => {
+    renderPage([upcoming, { ...twin, paidOrders: 1, soldSeats: 2 }])
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await click(button(kit.container, `Cancel Dune at ${time} in Hall 3`))
+    await click(button(kit.container, `Cancel Dune at ${time} in Hall 2`))
+    expect(confirm.mock.calls.map(([question]) => question)).toEqual([
+      `Cancel the screening of "Dune" at ${time} in Hall 3?`,
+      `Cancel "Dune" at ${time} in Hall 2? 1 purchase (2 seats) will be refunded in full.`,
+    ])
+  })
+})
+
 describe('ScreeningsPage cancel', () => {
   test('a screening without sales asks the plain question', async () => {
     renderPage([upcoming])
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await click(button(kit.container, cancelName(upcoming)))
-    expect(confirm).toHaveBeenCalledWith(t.screenings.confirmCancel('Dune', formatCinemaTime(upcoming.startsAt)))
+    expect(confirm).toHaveBeenCalledWith(
+      t.screenings.confirmCancel('Dune', formatCinemaTime(upcoming.startsAt), 'Hall 3'),
+    )
   })
 
   test('a screening with sales warns that buyers are refunded and emailed', async () => {
@@ -81,7 +111,7 @@ describe('ScreeningsPage cancel', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await click(button(kit.container, cancelName(sold)))
     const message = confirm.mock.calls[0][0]!
-    expect(message).toBe(t.screenings.confirmCancelWithSales('Dune', formatCinemaTime(sold.startsAt), 2, 5))
+    expect(message).toBe(t.screenings.confirmCancelWithSales('Dune', formatCinemaTime(sold.startsAt), 'Hall 3', 2, 5))
   })
 
   test('a screening that has started cannot be cancelled', () => {
@@ -129,7 +159,7 @@ describe('ScreeningsPage cancel', () => {
   })
 })
 
-const editName = (s: AdminScreening) => t.screenings.editLabel(s.movieTitle, formatCinemaTime(s.startsAt))
+const editName = (s: AdminScreening) => t.screenings.editLabel(s.movieTitle, formatCinemaTime(s.startsAt), s.hallName)
 const cancelledRow: AdminScreening = { ...upcoming, id: 's3', movieTitle: 'Heat', status: 'Cancelled' }
 
 describe('ScreeningsPage edit', () => {
@@ -197,7 +227,7 @@ describe('ScreeningsPage in cinema time', () => {
     const timeCell = kit.container.querySelector('tbody td')!
     expect(timeCell.textContent).toContain('17:00')
     expect(timeCell.textContent).toContain(t.screenings.until('19:00'))
-    expect(() => button(kit.container, t.screenings.cancelLabel('Dune', '17:00'))).not.toThrow()
+    expect(() => button(kit.container, t.screenings.cancelLabel('Dune', '17:00', 'Hall 3'))).not.toThrow()
   })
 
   test('the first day tab is the cinema day, whatever the device day is', () => {
@@ -216,7 +246,8 @@ describe('ScreeningsPage form follows the list', () => {
     ] as Auditorium[])
     renderPage([upcoming])
   }
-  const edit = () => button(kit.container, t.screenings.editLabel('Dune', formatCinemaTime(upcoming.startsAt)))
+  const edit = () =>
+    button(kit.container, t.screenings.editLabel('Dune', formatCinemaTime(upcoming.startsAt), 'Hall 3'))
 
   test('after a refused save the refreshed row updates the film lock', async () => {
     withForm()

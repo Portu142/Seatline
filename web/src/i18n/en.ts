@@ -806,7 +806,7 @@ export const en = {
     loading: 'Loading occupancy…',
     loadingMap: 'Loading the hall…',
     map: 'Hall map',
-    openMap: (movie: string, time: string) => `Hall map for ${movie} at ${time}`,
+    openMap: (movie: string, time: string, hall: string) => `Hall map for ${movie} at ${time} in ${hall}`,
     inside: 'Inside',
     soldNotInside: 'Yet to arrive',
     free: 'Free',
@@ -901,16 +901,17 @@ export const en = {
     until: (time: string) => `to ${time}`,
     cancelled: 'Cancelled',
     soldHeld: (sold: number, held: number) => `${sold} sold, ${held} held`,
-    cancelLabel: (title: string, time: string) => `Cancel ${title} at ${time}`,
-    confirmCancel: (title: string, time: string) => `Cancel the screening of "${title}" at ${time}?`,
+    cancelLabel: (title: string, time: string, hall: string) => `Cancel ${title} at ${time} in ${hall}`,
+    confirmCancel: (title: string, time: string, hall: string) =>
+      `Cancel the screening of "${title}" at ${time} in ${hall}?`,
     cancelFailed: 'Could not cancel the screening.',
     counterRefunds: (cash: string, card: string, purchases: number) =>
       `Give back at the counter: ${cash} in cash, ${card} by card (${purchases} ${purchases === 1 ? 'purchase' : 'purchases'}).`,
-    confirmCancelWithSales: (title: string, time: string, orders: number, seats: number) =>
-      `Cancel "${title}" at ${time}? ${orders} ${orders === 1 ? 'purchase' : 'purchases'} (${seats} ${seats === 1 ? 'seat' : 'seats'}) will be refunded in full.`,
+    confirmCancelWithSales: (title: string, time: string, hall: string, orders: number, seats: number) =>
+      `Cancel "${title}" at ${time} in ${hall}? ${orders} ${orders === 1 ? 'purchase' : 'purchases'} (${seats} ${seats === 1 ? 'seat' : 'seats'}) will be refunded in full.`,
     alreadyStarted: 'Already started',
     edit: 'Edit',
-    editLabel: (title: string, time: string) => `Edit ${title} at ${time}`,
+    editLabel: (title: string, time: string, hall: string) => `Edit ${title} at ${time} in ${hall}`,
     saved: 'Saved.',
     savedTold: (buyers: number) => `Saved. ${buyers} ${buyers === 1 ? 'buyer' : 'buyers'} will be told.`,
     confirmMove: (seats: number, buyers: number, emailed: number, noEmail: number) =>
@@ -937,6 +938,7 @@ export const en = {
       `${hall}. Ends at ${end}, including ${minutes} minutes of cleaning.`,
     endPending: (hall: string) => `${hall}. The end time appears once you pick a movie and a start time.`,
     overlap: (hall: string) => `It overlaps another screening in ${hall}, counting the cleaning time between them.`,
+    hallRefused: (hall: string) => `${hall} no longer takes new screenings. Check the hall and try again.`,
     editTitle: 'Edit screening',
     save: 'Save',
     movieLocked: 'It has sales; to change the film, cancel it and create a new one.',

@@ -62,6 +62,12 @@ function editFailure(error: unknown, hall: string): string {
   return error.status === 409 ? t.screeningForm.refusals.unknown : clientErrorMessage(error)
 }
 
+/** The API refuses to schedule in a hall that is not active or no longer exists, with a 400 on its field. */
+function isHallRefused(error: unknown): boolean {
+  const errors = error instanceof ApiError && error.status === 400 ? error.body?.errors : null
+  return typeof errors === 'object' && errors !== null && 'AuditoriumId' in errors
+}
+
 export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormProps) {
   const queryClient = useQueryClient()
   const [serverError, setServerError] = useState<string | null>(null)
@@ -142,14 +148,18 @@ export function ScreeningForm({ defaultDate, screening, onDone }: ScreeningFormP
         // The row behind the form is stale (it started, was cancelled, sold): show what the server sees now.
         await queryClient.invalidateQueries({ queryKey: ['admin-screenings'] })
       }
+      const hallRefused = isHallRefused(error)
+      if (hallRefused) await queryClient.invalidateQueries({ queryKey: queryKeys.auditoriums })
       setServerError(
         screening
           ? editFailure(error, shownHall)
-          : isClientError(error)
-            ? error.status === 409
-              ? t.screeningForm.overlap(shownHall)
-              : clientErrorMessage(error)
-            : humanError(error),
+          : hallRefused
+            ? t.screeningForm.hallRefused(shownHall)
+            : isClientError(error)
+              ? error.status === 409
+                ? t.screeningForm.overlap(shownHall)
+                : clientErrorMessage(error)
+              : humanError(error),
       )
     },
   })

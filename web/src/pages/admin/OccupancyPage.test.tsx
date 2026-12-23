@@ -41,6 +41,16 @@ test('the list and the title of the map say which hall it is', async () => {
   vi.spyOn(occupancyApi, 'map').mockResolvedValue({ screeningId: 's1', lines: 0, columns: 0, seats: [] })
   kit.render(<OccupancyPage />)
   expect(kit.container.querySelector('ul li')?.textContent).toContain('Hall 2')
-  await click(button(kit.container, t.occupancy.openMap('Dune', formatTime(dune.startsAt))))
+  await click(button(kit.container, t.occupancy.openMap('Dune', formatTime(dune.startsAt), 'Hall 2')))
   expect(kit.container.querySelector('dialog h2')?.textContent).toContain('Hall 2')
+})
+
+test('the same film at the same time in two halls has two map buttons with different names', () => {
+  kit.client.setQueryData(occupancyKeys.day(nextDays(7)[0]), [dune, { ...dune, screeningId: 's2', hallName: 'Hall 3' }])
+  kit.render(<OccupancyPage />)
+  const time = formatTime(dune.startsAt)
+  expect([...kit.container.querySelectorAll('li button')].map((b) => b.getAttribute('aria-label'))).toEqual([
+    `Hall map for Dune at ${time} in Hall 2`,
+    `Hall map for Dune at ${time} in Hall 3`,
+  ])
 })

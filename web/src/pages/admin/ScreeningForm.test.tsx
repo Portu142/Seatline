@@ -344,6 +344,32 @@ describe('ScreeningForm and the halls', () => {
     expect(alert()).toContain('Hall 2')
   })
 
+  test('a hall refused by the server is named, and the list of halls is read again', async () => {
+    vi.spyOn(catalogApi, 'createScreening').mockRejectedValue(
+      new ApiError(400, 'x', { title: 'x', errors: { AuditoriumId: ['Auditorium is not active.'] } }),
+    )
+    vi.spyOn(catalogApi, 'auditoriums').mockResolvedValue([hall, { ...second, active: false }])
+    add([hall, second])
+    setValue(hallSelect(), 'a2')
+    fill()
+    await submit()
+    expect(kit.container.querySelector('[role="alert"]')?.textContent).toBe(
+      'Hall 2 no longer takes new screenings. Check the hall and try again.',
+    )
+    expect(hallText()).toBe('Hall 1')
+    expect(timeInput().value).toBe('18:00')
+  })
+
+  test('a 400 about another field keeps the general message', async () => {
+    vi.spyOn(catalogApi, 'createScreening').mockRejectedValue(
+      new ApiError(400, 'x', { title: 'x', errors: { StartsAt: ['StartsAt must be in the future.'] } }),
+    )
+    add([hall, second])
+    fill()
+    await submit()
+    expect(kit.container.querySelector('[role="alert"]')?.textContent).toBe(t.errors.invalid)
+  })
+
   test('one active hall is shown as text', async () => {
     const create = vi.spyOn(catalogApi, 'createScreening').mockResolvedValue(screening())
     add([closed, second])
