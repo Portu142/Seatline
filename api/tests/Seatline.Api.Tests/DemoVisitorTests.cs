@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -12,6 +13,7 @@ using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
 using Seatline.Api.Data;
 using Seatline.Api.Demo;
+using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Reservations;
@@ -458,5 +460,110 @@ public sealed class DemoVisitorTests(DemoResetFixture demo) : IClassFixture<Demo
 
         await AssertRefusedAsync(client, other);
         await AssertRefusedAsync(client, rotated);
+    }
+
+    // --- Rate limits -----------------------------------------------------------------------------
+
+    private const string Purchases = "purchases";
+    private const string Door = "door";
+    private const int Limit = 3;
+
+    private WebApplicationFactory<Program> LimitedHost(bool publicDemo)
+    {
+        var limit = Limit.ToString(CultureInfo.InvariantCulture);
+        (string, string)[] settings =
+            [("RateLimiting:HoldRequestsPerMinute", limit), ("RateLimiting:DoorRequestsPerMinute", limit)];
+        return publicDemo
+            ? demo.NewHost(settings)
+            : Factory.WithWebHostBuilder(builder =>
+            {
+                foreach (var (key, value) in settings)
+                {
+                    builder.UseSetting(key, value);
+                }
+            });
+    }
+
+    /// <summary>A request under the limit, as the proxy in front of the API would pass it on. Any id is unknown.</summary>
+    private static async Task<bool> IsLimitedAsync(HttpClient client, string limit, string address)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            limit == Door ? "/api/door/validate" : $"/api/orders/{Guid.NewGuid()}/cancel");
+        request.Headers.Add("X-Forwarded-For", address);
+        if (limit == Door)
+        {
+            request.Content = JsonContent.Create(new ValidateTicketRequest(Guid.NewGuid(), "unknown"));
+        }
+
+        using var response = await client.SendAsync(request, Ct);
+        if (response.StatusCode != HttpStatusCode.TooManyRequests)
+        {
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        return response.StatusCode == HttpStatusCode.TooManyRequests;
+    }
+
+    private static async Task UseUpAsync(HttpClient client, string limit, string address)
+    {
+        for (var i = 0; i < Limit; i++)
+        {
+            Assert.False(await IsLimitedAsync(client, limit, address), $"request {i + 1} from {address}");
+        }
+
+        Assert.True(await IsLimitedAsync(client, limit, address), $"{address} is over the limit");
+    }
+
+    [Theory]
+    [InlineData(Purchases, "customer@seatline.dev")]
+    [InlineData(Purchases, AdminEmail)]
+    [InlineData(Door, "validator@seatline.dev")]
+    [InlineData(Door, AdminEmail)]
+    public async Task Visitors_of_a_demo_account_do_not_share_its_limits(string limit, string email)
+    {
+        await using var host = LimitedHost(publicDemo: true);
+        using var client = await SignedInAsync(host, email);
+
+        await UseUpAsync(client, limit, "203.0.113.1");
+
+        await UseUpAsync(client, limit, "203.0.113.2");
+        // What the client itself put before the proxy's entry is not its address.
+        Assert.True(await IsLimitedAsync(client, limit, "198.51.100.7, 203.0.113.1"));
+    }
+
+    [Fact]
+    public async Task Changing_address_inside_an_ipv6_network_does_not_renew_a_demo_account_limit()
+    {
+        await using var host = LimitedHost(publicDemo: true);
+        using var client = await SignedInAsync(host, "customer@seatline.dev");
+
+        await UseUpAsync(client, Purchases, "2001:db8:0:1::1");
+
+        Assert.True(await IsLimitedAsync(client, Purchases, "2001:db8:0:1:ffff::2"));
+        Assert.False(await IsLimitedAsync(client, Purchases, "2001:db8:0:2::1"));
+    }
+
+    [Theory]
+    [InlineData(Purchases, true, null)]
+    [InlineData(Purchases, false, "customer@seatline.dev")]
+    [InlineData(Door, false, "validator@seatline.dev")]
+    public async Task Any_other_account_or_with_the_mode_off_is_limited_whatever_its_address(
+        string limit, bool publicDemo, string? demoAccount)
+    {
+        await using var host = LimitedHost(publicDemo);
+        var email = demoAccount ?? $"limit{Guid.NewGuid():N}@gmail.com";
+        if (demoAccount is null)
+        {
+            using var visitor = host.CreateClient();
+            await RegisterAsync(visitor, email, "Visitor");
+        }
+
+        using var client = await SignedInAsync(
+            host, email, demoAccount is null ? Password : SeatlineApiFactory.DemoPassword);
+
+        await UseUpAsync(client, limit, "203.0.113.1");
+
+        Assert.True(await IsLimitedAsync(client, limit, "203.0.113.2"));
     }
 }
