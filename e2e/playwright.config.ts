@@ -5,7 +5,7 @@ const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined
 
 export default defineConfig({
   testDir: './tests',
-  // One stack and one hall: the specs schedule screenings that must not overlap, so they run one after another.
+  // One stack, and nearly all in Hall 1: the specs schedule screenings that must not overlap, so they run one after another.
   workers: 1,
   fullyParallel: false,
   // No retries: a retry would re-create its screenings in the same hall (409) and hide the real failure.

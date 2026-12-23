@@ -62,14 +62,18 @@ const login = (email) => api('/api/auth/login', { method: 'POST', body: { email,
 
 const cinemaDay = (instant) => new Date(instant).toLocaleDateString('en-CA', { timeZone: zone })
 
-/** Today's screening with the fullest hall that has not started: the GIF buys there and the door admits it. */
+/** Today's screening of Hall 1 with most seats taken that has not started: the GIF buys there and the door admits it. */
 async function pickScreening() {
   const screenings = await api('/api/screenings')
   const today = cinemaDay(Date.now())
   const candidates = screenings.filter(
-    (s) => s.status === 'Scheduled' && new Date(s.startsAt) > new Date() && cinemaDay(s.startsAt) === today,
+    (s) =>
+      s.hallName === 'Hall 1' &&
+      s.status === 'Scheduled' &&
+      new Date(s.startsAt) > new Date() &&
+      cinemaDay(s.startsAt) === today,
   )
-  if (candidates.length === 0) throw new Error('No screening left today: run the script earlier in the day.')
+  if (candidates.length === 0) throw new Error('No screening left today in Hall 1: run the script earlier in the day.')
   let best = null
   for (const screening of candidates) {
     const map = await api(`/api/screenings/${screening.id}/seats`)

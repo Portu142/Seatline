@@ -41,7 +41,7 @@ test('no page overflows at 375 px', async ({ page, request }) => {
   expect(longTitle).toHaveLength(60)
   const adminToken = await apiLogin(request, accounts.admin)
   const movieId = await createMovie(request, adminToken, longTitle)
-  // Three hours out, so it never overlaps the purchase spec's screening in the one hall.
+  // Three hours out, so it never overlaps the purchase spec's screening in Hall 1.
   const screeningId = await createScreening(request, adminToken, movieId, 180)
 
   // Late in the evening that is already tomorrow: open the billboard on the screening's day, and wait for its title.
@@ -93,12 +93,27 @@ test('no page overflows at 375 px', async ({ page, request }) => {
   await settled(page)
   await expectNoHorizontalOverflow(page, 'my tickets')
 
-  for (const tab of ['movies', 'screenings', 'occupancy', 'sales', 'tariffs', 'coupons']) {
+  for (const tab of ['movies', 'screenings', 'halls', 'occupancy', 'sales', 'tariffs', 'coupons']) {
     await page.goto(`/admin/${tab}`)
     await expect(page.getByRole('heading', { level: 1, name: 'Box office' })).toBeVisible()
     await settled(page)
     await expectNoHorizontalOverflow(page, `admin ${tab}`)
   }
+
+  // The editor with the widest plan: only the plan's own box scrolls sideways, and its cells can be hit with a finger.
+  await page.goto('/admin/halls/new')
+  await page.getByLabel('Columns').fill('30')
+  await page.getByLabel('Rows').fill('20')
+  const lastCell = page.getByRole('button', { name: 'Row T, seat 29, standard' })
+  await expect(lastCell).toBeAttached()
+  await settled(page)
+  await expectNoHorizontalOverflow(page, 'hall editor')
+  const cell = (await lastCell.boundingBox())!
+  expect(cell.width, 'the width of a cell').toBeGreaterThanOrEqual(24)
+  expect(cell.height, 'the height of a cell').toBeGreaterThanOrEqual(24)
+  await lastCell.scrollIntoViewIfNeeded()
+  await expect(lastCell).toBeInViewport()
+  expect(await page.evaluate(() => window.scrollX), 'the page scrolled sideways').toBe(0)
 
   // The new-coupon dialog's two-field rows must fit the phone.
   await page.goto('/admin/coupons')
