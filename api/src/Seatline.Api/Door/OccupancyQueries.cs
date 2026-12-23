@@ -83,7 +83,7 @@ public sealed class OccupancyQueries(
     {
         var hall = await db.Screenings.AsNoTracking()
             .Where(s => s.Id == screeningId)
-            .Join(db.Auditoriums, s => s.AuditoriumId, a => a.Id, (s, a) => new { a.Id, a.Rows, a.SeatsPerRow })
+            .Join(db.Auditoriums, s => s.AuditoriumId, a => a.Id, (s, a) => new { a.Id, a.Lines, a.Columns })
             .FirstOrDefaultAsync(ct);
         if (hall is null)
         {
@@ -103,9 +103,11 @@ public sealed class OccupancyQueries(
             seat.Id,
             seat.Row,
             seat.Number,
+            seat.Line,
+            seat.Column,
             seat.Kind.ToString(),
             !ticketStatus.TryGetValue(seat.Id, out var status) ? Free : status == TicketStatus.Used ? Inside : Sold));
-        return new OccupancyMapDto(screeningId, hall.Rows, hall.SeatsPerRow, [.. states]);
+        return new OccupancyMapDto(screeningId, hall.Lines, hall.Columns, [.. states]);
     }
 
     private async Task<List<DayScreening>> DayAsync(
@@ -127,7 +129,7 @@ public sealed class OccupancyQueries(
                 s => s.AuditoriumId,
                 a => a.Id,
                 (s, a) => new DayScreening(
-                    s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.EndsAt, s.Status, a.Name, a.Rows * a.SeatsPerRow))
+                    s.Id, spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title, s.StartsAt, s.EndsAt, s.Status, a.Name, a.Capacity))
             .ToListAsync(ct);
     }
 

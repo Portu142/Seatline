@@ -206,7 +206,7 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
         Assert.Equal("text/csv; charset=utf-8", response.Content.Headers.ContentType!.ToString());
         var lines = Text(await response.Content.ReadAsByteArrayAsync(Ct)).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(3, lines.Length);
-        Assert.StartsWith($"{day:yyyy-MM-dd},18:30,Csv early film,{HallLayout.Rows * HallLayout.SeatsPerRow},3,", lines[1]);
+        Assert.StartsWith($"{day:yyyy-MM-dd},18:30,Csv early film,{HallLayout.Plan.Capacity},3,", lines[1]);
         Assert.EndsWith(",25.50,0,0.00", lines[1]);
         Assert.StartsWith($"{day.AddDays(1):yyyy-MM-dd},21:00,Csv late film,", lines[2]);
         Assert.DoesNotContain("cancelled", string.Join('\n', lines));

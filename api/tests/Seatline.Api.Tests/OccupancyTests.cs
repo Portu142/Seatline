@@ -205,7 +205,9 @@ public sealed class OccupancyTests(SeatlineApiFactory factory)
 
         Assert.Equal(screening.Id, map.ScreeningId);
         Assert.Equal(200, map.Seats.Count);
-        Assert.Equal(map.Rows * map.SeatsPerRow, map.Seats.Count);
+        Assert.Equal((10, 21), (map.Lines, map.Columns));
+        Assert.Equal(
+            HallLayout.Seats().Select(s => (s.Id, s.Line, s.Column)), map.Seats.Select(s => (s.Id, s.Line, s.Column)));
         string StateOf(string row, int number) => map.Seats.Single(s => s.Row == row && s.Number == number).State;
         Assert.Equal("inside", StateOf("A", 1));
         Assert.Equal("sold", StateOf("A", 2));

@@ -22,7 +22,9 @@ describe('SeatMap', () => {
     act(() =>
       root.render(
         <SeatMap
-          seats={[{ id: 'a', row: 'A', number: 1, kind: 'Standard', state: 'available', heldByMe: false }]}
+          seats={[
+            { id: 'a', row: 'A', number: 1, line: 0, column: 0, kind: 'Standard', state: 'available', heldByMe: false },
+          ]}
           selected={new Set()}
           mine={new Set()}
           onToggle={() => {}}

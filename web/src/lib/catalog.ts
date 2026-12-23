@@ -101,14 +101,18 @@ export interface Seat {
   id: string
   row: string
   number: number
+  line: number
+  column: number
   kind: string
 }
 
 export interface Auditorium {
   id: string
   name: string
-  rows: number
-  seatsPerRow: number
+  lines: number
+  columns: number
+  capacity: number
+  active: boolean
   seats: Seat[]
 }
 

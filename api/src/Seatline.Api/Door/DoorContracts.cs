@@ -73,7 +73,8 @@ public sealed record OccupancyDto(
     int Inside,
     int Held);
 
-public sealed record OccupancySeatDto(Guid Id, string Row, int Number, string Kind, string State);
+public sealed record OccupancySeatDto(
+    Guid Id, string Row, int Number, int Line, int Column, string Kind, string State);
 
 public sealed record OccupancyMapDto(
-    Guid ScreeningId, int Rows, int SeatsPerRow, IReadOnlyList<OccupancySeatDto> Seats);
+    Guid ScreeningId, int Lines, int Columns, IReadOnlyList<OccupancySeatDto> Seats);

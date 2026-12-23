@@ -37,7 +37,7 @@ beforeEach(() => {
     { id: 'm1', title: 'Dune', durationMinutes: 120, titleEs: null },
   ] as Movie[])
   kit.client.setQueryData(queryKeys.auditoriums, [
-    { id: 'a1', name: 'Hall 1', rows: 10, seatsPerRow: 20, seats: [] },
+    { id: 'a1', name: 'Hall 1', lines: 10, columns: 21, capacity: 200, active: true, seats: [] },
   ] as Auditorium[])
   vi.spyOn(console, 'error').mockImplementation(() => {})
   onDone.mockReset()

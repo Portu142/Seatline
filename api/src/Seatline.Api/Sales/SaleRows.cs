@@ -33,7 +33,7 @@ public static class SaleRows
                     s.MovieId,
                     spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
                     s.StartsAt,
-                    a.Rows * a.SeatsPerRow));
+                    a.Capacity));
 
     /// <summary>The sale figures of each given screening that sold anything.</summary>
     public static Task<Dictionary<Guid, SoldCount>> SoldByScreeningAsync(

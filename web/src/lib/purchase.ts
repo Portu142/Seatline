@@ -9,6 +9,8 @@ export interface SeatMapSeat {
   id: string
   row: string
   number: number
+  line: number
+  column: number
   kind: string
   state: SeatState
   heldByMe: boolean
@@ -17,8 +19,8 @@ export interface SeatMapSeat {
 export interface SeatMap {
   screeningId: string
   auditoriumId: string
-  rows: number
-  seatsPerRow: number
+  lines: number
+  columns: number
   seats: SeatMapSeat[]
 }
 

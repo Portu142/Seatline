@@ -43,11 +43,11 @@ const cancelled = screening({ id: 'sc9', movieTitle: 'Heat', status: 'Cancelled'
 const seatMap: SeatMap = {
   screeningId: 'sc1',
   auditoriumId: 'a1',
-  rows: 1,
-  seatsPerRow: 2,
+  lines: 1,
+  columns: 2,
   seats: [
-    { id: 's1', row: 'A', number: 1, kind: 'Standard', state: 'available', heldByMe: false },
-    { id: 's2', row: 'A', number: 2, kind: 'Standard', state: 'available', heldByMe: false },
+    { id: 's1', row: 'A', number: 1, line: 0, column: 0, kind: 'Standard', state: 'available', heldByMe: false },
+    { id: 's2', row: 'A', number: 2, line: 0, column: 1, kind: 'Standard', state: 'available', heldByMe: false },
   ],
 }
 const hold: Hold = {

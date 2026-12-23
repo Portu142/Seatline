@@ -11,7 +11,7 @@ const movies = [
   { id: 'm1', title: 'Dune', durationMinutes: 120, titleEs: null },
   { id: 'm2', title: 'Alien', durationMinutes: 100, titleEs: null },
 ] as Movie[]
-const hall = { id: 'a1', name: 'Hall 1', rows: 10, seatsPerRow: 20, seats: [] } as Auditorium
+const hall = { id: 'a1', name: 'Hall 1', lines: 10, columns: 21, capacity: 200, active: true, seats: [] } as Auditorium
 
 /** 16:00 UTC on 15 June 2099 is 18:00 in Madrid (CEST) and 12:00 in New York. */
 const FAR = '2099-06-15T16:00:00.000Z'

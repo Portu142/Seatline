@@ -21,12 +21,14 @@ public sealed class AuditoriumsController(AppDbContext db) : ControllerBase
             .Select(a => new AuditoriumDto(
                 a.Id,
                 a.Name,
-                a.Rows,
-                a.SeatsPerRow,
+                a.Lines,
+                a.Columns,
+                a.Capacity,
+                a.Active,
                 a.Seats
                     .OrderBy(s => s.Row, StringComparer.Ordinal)
                     .ThenBy(s => s.Number)
-                    .Select(s => new SeatDto(s.Id, s.Row, s.Number, s.Kind.ToString()))
+                    .Select(s => new SeatDto(s.Id, s.Row, s.Number, s.Line, s.Column, s.Kind.ToString()))
                     .ToList()))
             .ToList();
     }

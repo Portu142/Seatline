@@ -609,7 +609,7 @@ public sealed class SeatReservationService(
 
         var hall = await db.Screenings.AsNoTracking()
             .Where(s => s.Id == screeningId)
-            .Join(db.Auditoriums, s => s.AuditoriumId, a => a.Id, (s, a) => new { a.Id, a.Rows, a.SeatsPerRow })
+            .Join(db.Auditoriums, s => s.AuditoriumId, a => a.Id, (s, a) => new { a.Id, a.Lines, a.Columns })
             .FirstOrDefaultAsync(ct);
         if (hall is null)
         {
@@ -636,9 +636,10 @@ public sealed class SeatReservationService(
                 heldByMe = state == SeatStates.Held && userId is not null && reservation.UserId == userId;
             }
 
-            return new SeatStateDto(seat.Id, seat.Row, seat.Number, seat.Kind.ToString(), state, heldByMe);
+            return new SeatStateDto(
+                seat.Id, seat.Row, seat.Number, seat.Line, seat.Column, seat.Kind.ToString(), state, heldByMe);
         }).ToList();
 
-        return new SeatMapDto(screeningId, hall.Id, hall.Rows, hall.SeatsPerRow, states);
+        return new SeatMapDto(screeningId, hall.Id, hall.Lines, hall.Columns, states);
     }
 }

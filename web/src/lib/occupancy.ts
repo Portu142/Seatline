@@ -18,14 +18,16 @@ export interface OccupancySeat {
   id: string
   row: string
   number: number
+  line: number
+  column: number
   kind: string
   state: OccupancySeatState
 }
 
 export interface OccupancyMapData {
   screeningId: string
-  rows: number
-  seatsPerRow: number
+  lines: number
+  columns: number
   seats: OccupancySeat[]
 }
 

@@ -38,9 +38,11 @@ beforeEach(() => {
   vi.spyOn(purchaseApi, 'seatMap').mockResolvedValue({
     screeningId: 'sc1',
     auditoriumId: 'a1',
-    rows: 1,
-    seatsPerRow: 1,
-    seats: [{ id: 's1', row: 'A', number: 1, kind: 'Standard', state: 'available', heldByMe: false }],
+    lines: 1,
+    columns: 1,
+    seats: [
+      { id: 's1', row: 'A', number: 1, line: 0, column: 0, kind: 'Standard', state: 'available', heldByMe: false },
+    ],
   })
   vi.spyOn(purchaseApi, 'myHold').mockResolvedValue(null)
 })

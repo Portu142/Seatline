@@ -314,8 +314,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             {
                 Id = HallLayout.AuditoriumId,
                 Name = HallLayout.Name,
-                Rows = HallLayout.Rows,
-                SeatsPerRow = HallLayout.SeatsPerRow,
+                Lines = HallLayout.Plan.Lines,
+                Columns = HallLayout.Plan.Columns,
+                Capacity = HallLayout.Plan.Capacity,
+                Active = true,
             });
         });
 
@@ -326,6 +328,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             seat.Property(s => s.Row).HasMaxLength(1).IsRequired();
             seat.Property(s => s.Kind).HasConversion<string>().HasMaxLength(16);
             seat.HasIndex(s => new { s.AuditoriumId, s.Row, s.Number }).IsUnique();
+            seat.HasIndex(s => new { s.AuditoriumId, s.Line, s.Column }).IsUnique();
             seat.HasData(HallLayout.Seats());
         });
 
