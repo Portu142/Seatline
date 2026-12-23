@@ -396,6 +396,7 @@ Everything has a working default in `docker-compose.yml`; copy `.env.example` to
 | `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__UseSsl` | Sender and SMTP server; docker-compose uses `mailpit:1025` without auth |
 | `Cors__AllowedOrigins__0`, `Web__BaseUrl` | The web app's origin, and where payment pages send customers back |
 | `VITE_API_URL` | Build-time API URL for the web app |
+| `VITE_DEMO_PASSWORD` | Build-time demo password that the sign-in buttons fill in (default `Seatline2026!`). Public: it ends up in the page |
 | `Demo__Public` | `true` runs a [public demo](#public-demo-mode) that erases itself (`false` by default) |
 | `Demo__ResetHours` | Hours between two resets of a public demo (1 to 168, default 24) |
 | `Demo__ResetKey` (`DEMO_RESET_KEY`, rehearsal only) | Secret for a reset on demand, at least 32 characters; empty: there is none |
@@ -495,12 +496,14 @@ docker compose up -d --no-build
 - `POST /api/auth/register` creates a **customer**, `POST /api/auth/login` returns a 15-minute access token (JWT) and
   a 7-day refresh token.
 - Refresh tokens are stored **hashed** (SHA-256) and are **single-use**: `POST /api/auth/refresh` rotates them.
-  Re-using an already rotated token is treated as theft and revokes the user's whole token family.
+  Re-using an already rotated token is treated as theft and revokes the user's whole token family (except for the
+  shared accounts of a [public demo](#public-demo-mode)).
 - Login, register and refresh are rate-limited per IP, and 5 wrong passwords lock the account for 5 minutes. Door
   validation is rate-limited per user (120 per minute by default), and holds, quotes and checkouts share a per-user
   limit (30 per minute by default), which also stops coupon codes being guessed through checkout's 409 reasons.
-  The per-IP address is the last entry of `X-Forwarded-For`: check it on the first deploy, because if that is a proxy's
-  address, all visitors share the limit.
+  The per-IP address is the last entry of `X-Forwarded-For`:
+  [check it on the first deploy](docs/deployment.md#check-the-client-address), because if that is a proxy's address, all
+  visitors share the limit.
 - Role checks are policies: `/api/admin/*` needs `admin`; `/api/door/*` accepts `validator` or `admin`.
 - The access token carries the account's **session version** (`sv`). On every authenticated request the API compares it
   with the account's, and checks that the account exists and is not deactivated (one primary-key read). A token that
@@ -654,6 +657,9 @@ do. It is off by default, including in `docker compose up`.
   one when it is typed whole. The demo accounts and the made-up addresses of the seeded sales are shown in full.
 - **What is limited.** A film's poster must be one of the site's own (`/posters/<name>.svg`), wrong passwords never
   lock the demo accounts, and the API refuses to start with email sending on, a Stripe key or the demo data off.
+- **What visitors do not share.** The demo accounts are everyone's, so a reused refresh token of one is refused without
+  ending the other sessions, and the purchase and door limits count each client address apart (an IPv6 /64 network
+  counts as one address).
 - **What visitors see.** A strip on every page with the next reset, and a warning next to the fields that would take
   a real email or password.
 - **Safety.** The mode only starts on a database with no users, films or orders, or one it marked itself, so turning

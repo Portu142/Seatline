@@ -1,7 +1,12 @@
-# Overrides to rehearse the public demo mode on this machine only:
+# Overrides to rehearse the public demo mode on this machine only.
+#
+# Start (it uses the ports of the development stack, so that one stops first):
 #   docker compose stop
 #   docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build --wait
-#   docker compose -p seatline-demo down -v && docker compose start
+#
+# When you have finished (erases the rehearsal's database and starts the development stack again):
+#   docker compose -p seatline-demo down -v
+#   docker compose start
 # Its own project name means its own `pgdata` volume: the mode only starts on an empty database and erases it on every
 # reset, so it must never point at the development one.
 name: seatline-demo

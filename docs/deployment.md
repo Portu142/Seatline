@@ -37,9 +37,9 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Screenings__TimeZone` | no | The cinema's IANA time zone (default `Europe/Madrid`): cinema days, the billboard and the sales days follow it. The API refuses to start with an unknown id |
 | `Cancellations__Window` | no | How long before the screening starts customer cancellations close (a full refund until then), as a `hh:mm:ss` time span, never negative (default `02:00:00`). The web copy ("cancellations close 2 hours before the screening") assumes the default 2 h |
 | `Screenings__CleaningMinutes` | no | Minutes the hall stays blocked after a screening (default 15) |
-| `RateLimiting__AuthRequestsPerMinute` | no | Login, register, refresh and demo reset requests per IP per minute (default 20). Check it on the first deploy: the address is the last entry of `X-Forwarded-For`, and if that is a proxy's, all visitors share the limit |
-| `RateLimiting__HoldRequestsPerMinute` | no | Seat hold, quote and checkout requests per signed-in user per minute (default 30) |
-| `RateLimiting__DoorRequestsPerMinute` | no | Door validations per signed-in user per minute (default 120); over it the API answers 429 |
+| `RateLimiting__AuthRequestsPerMinute` | no | Login, register, refresh and demo reset requests per IP per minute (default 20). [Check the client address](#check-the-client-address) on the first deploy: if it is a proxy's, all visitors share the limit |
+| `RateLimiting__HoldRequestsPerMinute` | no | Seat hold, quote, checkout and cancel requests per signed-in user per minute (default 30). In a [public demo](#public-demo) the three demo accounts are counted per account and client address |
+| `RateLimiting__DoorRequestsPerMinute` | no | Door validations per signed-in user per minute (default 120); over it the API answers 429. Demo accounts of a public demo: as above |
 | `Web__BaseUrl` | yes for payments | Public web URL (no trailing slash). Stripe and the simulated payment page send the customer back here |
 | `Stripe__SecretKey` | no | Stripe **test** key (`sk_test_...`). Empty = simulated payments. Any other prefix makes the API refuse to start |
 | `Stripe__WebhookSecret` | if key set | Signing secret (`whsec_...`) of the webhook endpoint below |
@@ -50,8 +50,14 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `Smtp__Username`, `Smtp__Password` | if the server needs auth | Secrets: enter them in the dashboard, never commit them |
 | `Smtp__UseSsl` | no | `true`: TLS is required, implicit TLS on port `465` and STARTTLS on any other port (`587`). `false` (default): STARTTLS when the server offers it, plain otherwise (Mailpit), except that STARTTLS is required whenever `Smtp__Username` is set, so credentials never travel in clear |
 
-The web needs one build-time variable: `VITE_API_URL` (the public API URL, no trailing slash). Vite bakes it into the
-bundle, so changing it means rebuilding the web app. `web/vercel.json` sends every unknown path to `index.html` (client
+The web reads two build-time variables. Vite bakes them into the bundle, so changing one means rebuilding the web app:
+
+| Variable | Required | Example / notes |
+|---|---|---|
+| `VITE_API_URL` | yes | The public API URL, no trailing slash |
+| `VITE_DEMO_PASSWORD` | if `Seed__DemoPassword` is not `Seatline2026!` | The same value as `Seed__DemoPassword`. The demo account buttons of the sign-in page fill it in; without it they fill in `Seatline2026!` and signing in fails. It is public by nature: it ends up in the page, so never put a private password here |
+
+`web/vercel.json` sends every unknown path to `index.html` (client
 routes) and caches the hashed files under `/assets/` for a year, like the nginx config of the web container.
 
 ## Public demo
@@ -86,9 +92,14 @@ curl -i -X POST "https://<api-host>/api/demo/reset" -H "X-Demo-Reset-Key: <reset
 
 204 means done (PowerShell prints nothing on success). 401 is a wrong key, 404 means the mode is off or no key is set,
 and 429 means too many requests: the reset shares the per-IP limit of sign-in (`RateLimiting__AuthRequestsPerMinute`).
-Check that limit on the first deploy: the API takes the client address from the last entry of `X-Forwarded-For`, and if
-that is a proxy's address, all visitors share the limit. A reset that fails halfway is retried by the API within a
-minute.
+A reset that fails halfway is retried by the API within a minute.
+
+The call answers when the reset has finished. If the past weeks of sales are being seeded in the background (after a
+start or another reset), it waits for that first, so it may take a while or time out at the host's proxy. The reset
+still completes: a caller that disconnects does not cancel it, only the API stopping or restarting meanwhile does. Do
+not repeat the call, which would queue a second reset. Look at `https://<api-host>/api/demo` instead: `nextResetAt`
+moves forward (to `Demo__ResetHours` from then) once the demo has been erased. If it has not moved after some minutes,
+call again.
 
 ### A real cinema
 
@@ -164,7 +175,8 @@ extra CSP or CDN entry is needed.
    `Seed__DemoCatalog`), keeps the door window at 45 minutes and pins the cinema to `Europe/Madrid`. When the deploy is
    green, open `https://<service>.onrender.com/health` and `/swagger`.
 3. **Vercel**: *Add New → Project*, import the repo, set **Root Directory = `web`** (framework preset: Vite) and add
-   `VITE_API_URL=https://<service>.onrender.com`. Deploy.
+   `VITE_API_URL=https://<service>.onrender.com`. If `Seed__DemoPassword` is not `Seatline2026!`, also add
+   `VITE_DEMO_PASSWORD` with the same value (it is public: it ends up in the page). Deploy.
 4. Back in Render, set `Cors__AllowedOrigins__0` to the Vercel URL if you haven't, and redeploy.
 5. Smoke test: open the Vercel URL → *Sign in* → pick the box office account under "Try it without an account" →
    *Box office* → *Sales*. Then buy a seat as the customer (simulated payment) and admit it at `/door` as the validator.
@@ -184,6 +196,8 @@ Railway runs the Dockerfile and provides Postgres in the same project (paid usag
 
 Fly.io runs the same image close to Madrid (`mad` region) but requires a payment method.
 
+**For a public demo, read the note below the commands first:** it needs more secrets and a different `fly deploy`.
+
 ```bash
 cd api
 fly launch --no-deploy --name seatline-api --region mad --internal-port 8080
@@ -199,6 +213,36 @@ For a [public demo](#public-demo) also set the secrets `Demo__Public=true` and, 
 before deploying, and deploy with `fly deploy --ha=false`. The demo needs exactly one Machine, and `fly deploy` creates
 two by default for an app with services. If the app already has two, run `fly scale count 1`.
 
+## Check the client address
+
+The limits per address count the **last entry of `X-Forwarded-For`**, the one the host's proxy adds. Which address that
+is depends on the host, and the API does not show or log it, so check it by its effect on the first deploy. The commands
+send 25 empty sign-ins, which are refused but count towards `RateLimiting__AuthRequestsPerMinute` (20 by default; send
+more if you raised it).
+
+1. On a phone with Wi-Fi off, open the web app's sign-in page and leave it ready.
+2. On a computer on another network, run:
+
+   ```bash
+   for i in $(seq 25); do curl -s -o /dev/null -w "%{http_code} " -X POST "https://<api-host>/api/auth/login" -H "Content-Type: application/json" -d "{}"; done
+   ```
+
+   ```powershell
+   1..25 | ForEach-Object { curl.exe -s -o NUL -w "%{http_code} " -X POST "https://<api-host>/api/auth/login" -H "Content-Type: application/json" -d "{}" }
+   ```
+
+   It should print `400` about 20 times and then `429`. If it never reaches `429`, repeat it once (the minute may have
+   turned over). If it still does not, the address changes between requests, so it is not the client's.
+3. Within the same minute, sign in on the phone. It must work. If it is refused for too many requests, both networks
+   share the limit: the address is a proxy's.
+4. Wait a minute and run the command again with a made-up address in each request: add `-H "X-Forwarded-For: 203.0.113.$i"`
+   (in PowerShell, `203.0.113.$_`). It must still reach `429`. If it does not, the host passes on what the client sends and
+   anyone can avoid the limit.
+
+A host with several proxies can pass step 3 by chance, so repeat steps 2 and 3 a few times. If a step fails, no setting
+fixes it: the API has to be told how many proxies to trust (`ForwardedHeadersOptions` in `Program.cs`). Until then, a
+higher `RateLimiting__AuthRequestsPerMinute` keeps visitors who share an address from blocking each other.
+
 ## Checklist before going public
 
 - [ ] `Jwt__SigningKey` is unique to production (never the dev key from `appsettings.Development.json`)
@@ -207,6 +251,7 @@ two by default for an app with services. If the app already has two, run `fly sc
 - [ ] CORS lists only the real web origin
 - [ ] The web app is served over https (phone cameras refuse the door page otherwise)
 - [ ] `/health` returns `Healthy`
+- [ ] The rate limits see each visitor's own address ([how to check](#check-the-client-address))
 - [ ] Demo accounts work and are listed in the README; `Seed__DemoCatalog=true` only where seeded sales are wanted
       (a real cinema starts with it off)
 - [ ] Published demo passwords: `Demo__Public=true` on a new database. Real cinema: `Demo__Public` off, another database
