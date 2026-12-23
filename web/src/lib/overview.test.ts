@@ -46,6 +46,19 @@ test('the range asks the overview endpoint and has its own query key', async () 
   expect(overviewKeys.range('2026-12-11', '2026-12-17')).toEqual(['admin', 'overview', '2026-12-11', '2026-12-17'])
 })
 
+test('the seat sales are asked for by hall, or without one, and each has its own query key', async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ halls: [], hall: null }), { status: 200 }))
+  vi.stubGlobal('fetch', fetchMock)
+  await overviewApi.seats('2026-12-11', '2026-12-17')
+  await overviewApi.seats('2026-12-11', '2026-12-17', 'h2')
+  const urls = fetchMock.mock.calls.map((call) => (call as unknown as [string])[0])
+  expect(urls[0]).toMatch(/\/api\/admin\/overview\/seats\?from=2026-12-11&to=2026-12-17$/)
+  expect(urls[1]).toMatch(/\/seats\?from=2026-12-11&to=2026-12-17&auditoriumId=h2$/)
+  expect(overviewKeys.seats('2026-12-11', '2026-12-17')).not.toEqual(
+    overviewKeys.seats('2026-12-11', '2026-12-17', 'h2'),
+  )
+})
+
 test('the sales CSV is fetched with the bearer token and saved under its period name', async () => {
   vi.useFakeTimers()
   signIn()

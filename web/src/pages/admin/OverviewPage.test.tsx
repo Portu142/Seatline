@@ -7,8 +7,15 @@ import { AuthContext, type AuthContextValue } from '../../auth/context'
 import { t } from '../../i18n'
 import { ApiError } from '../../lib/api'
 import { demoApi } from '../../lib/demo'
-import { downloadSalesCsv, overviewApi, periodRange, type Overview, type PeriodTotals } from '../../lib/overview'
-import { button, click, mountAdmin } from './adminTestKit'
+import {
+  downloadSalesCsv,
+  overviewApi,
+  periodRange,
+  type Overview,
+  type PeriodTotals,
+  type SeatSales,
+} from '../../lib/overview'
+import { button, click, field, mountAdmin, setValue } from './adminTestKit'
 import { AdminLayout } from './AdminLayout'
 import { OverviewPage } from './OverviewPage'
 
@@ -43,6 +50,22 @@ const overview: Overview = {
   slots: [{ weekday: 2, band: 2, tickets: 150, capacity: 300, screenings: 6 }],
 }
 
+const seatSales: SeatSales = {
+  from: '2026-11-17',
+  to: '2026-12-16',
+  halls: [
+    { id: 'h1', name: 'Hall 1', screenings: 4 },
+    { id: 'h2', name: 'Hall 2', screenings: 2 },
+  ],
+  hall: {
+    id: 'h1',
+    lines: 1,
+    columns: 1,
+    screenings: 4,
+    seats: [{ id: 'a1', row: 'A', number: 1, line: 0, column: 0, kind: 'Standard', sold: 3 }],
+  },
+}
+
 const text = () => kit.container.textContent ?? ''
 const figure = (label: string) => {
   const term = [...kit.container.querySelectorAll('dt')].find((dt) => dt.textContent === label)
@@ -59,9 +82,11 @@ const renderPage = () =>
 
 let kit: ReturnType<typeof mountAdmin>
 let range: MockInstance<typeof overviewApi.range>
+let seats: MockInstance<typeof overviewApi.seats>
 beforeEach(() => {
   kit = mountAdmin()
   range = vi.spyOn(overviewApi, 'range').mockResolvedValue(overview)
+  seats = vi.spyOn(overviewApi, 'seats').mockResolvedValue(seatSales)
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
@@ -111,7 +136,7 @@ test('a previous period with nothing to compare says so instead of a number', as
   }
 })
 
-test('loading shows the skeleton, then the figures and the three charts', async () => {
+test('loading shows the skeleton, then the figures and the four charts', async () => {
   let resolve!: (value: Overview) => void
   range.mockReturnValue(new Promise((r) => (resolve = r)))
   renderPage()
@@ -120,7 +145,7 @@ test('loading shows the skeleton, then the figures and the three charts', async 
 
   await act(async () => resolve(overview))
   await vi.waitFor(() => expect(kit.container.querySelector('[data-skeleton]')).toBeNull())
-  expect(kit.container.querySelectorAll('figure svg[role="img"]')).toHaveLength(3)
+  await vi.waitFor(() => expect(kit.container.querySelectorAll('figure svg[role="img"]')).toHaveLength(4))
   expect(kit.container.querySelectorAll('dl > div')).toHaveLength(4)
 })
 
@@ -143,7 +168,56 @@ test('a period with no screenings links to Screenings and draws no charts or fig
   expect(link?.textContent).toBe(t.overview.emptyLink)
   expect(kit.container.querySelector('svg')).toBeNull()
   expect(kit.container.querySelector('dl')).toBeNull()
+  expect(text()).not.toContain(t.overview.seats.title)
+  expect(seats).not.toHaveBeenCalled()
   expect(() => button(kit.container, t.overview.export)).toThrow()
+})
+
+test('the seats map is the last chart, full width, with a placeholder of its own', async () => {
+  let resolve!: (value: SeatSales) => void
+  seats.mockReturnValue(new Promise((r) => (resolve = r)))
+  renderPage()
+  await vi.waitFor(() => expect(text()).toContain('Dune'))
+  expect(kit.container.querySelectorAll('figure')).toHaveLength(3)
+  expect(kit.container.querySelector('[role="status"]')!.textContent).toContain(t.overview.seats.loading)
+
+  await act(async () => resolve(seatSales))
+  await vi.waitFor(() => expect(kit.container.querySelectorAll('figure')).toHaveLength(4))
+  const charts = [...kit.container.querySelectorAll('figure')]
+  expect(charts.map((chart) => chart.querySelector('h3')!.textContent)).toEqual([
+    t.overview.revenue.title,
+    t.overview.films.title,
+    t.overview.slots.title,
+    t.overview.seats.title,
+  ])
+  expect(charts[2].closest('.lg\\:grid-cols-2')).not.toBeNull()
+  expect(charts[3].closest('.lg\\:grid-cols-2')).toBeNull()
+})
+
+test('the seats map follows the period and keeps the chosen hall', async () => {
+  renderPage()
+  await vi.waitFor(() => expect(text()).toContain(t.overview.seats.title))
+  const thirty = periodRange(30)
+  expect(seats).toHaveBeenLastCalledWith(thirty.from, thirty.to, undefined)
+  setValue(field(kit.container, t.halls.label), 'h2')
+  await vi.waitFor(() => expect(seats).toHaveBeenLastCalledWith(thirty.from, thirty.to, 'h2'))
+
+  await click(button(kit.container, t.overview.periods[7]))
+  const seven = periodRange(7)
+  await vi.waitFor(() => expect(seats).toHaveBeenLastCalledWith(seven.from, seven.to, 'h2'))
+})
+
+test('when only the seats fail, the other charts stay and the retry repeats just that request', async () => {
+  seats.mockRejectedValueOnce(new ApiError(500, 'Boom'))
+  renderPage()
+  await vi.waitFor(() => expect(kit.container.querySelector('[role="alert"]')).not.toBeNull())
+  expect(text()).toContain(t.overview.seats.loadError)
+  expect(kit.container.querySelectorAll('figure svg[role="img"]')).toHaveLength(3)
+
+  await click(button(kit.container, t.errors.retry))
+  await vi.waitFor(() => expect(kit.container.querySelectorAll('figure svg[role="img"]')).toHaveLength(4))
+  expect(seats).toHaveBeenCalledTimes(2)
+  expect(range).toHaveBeenCalledTimes(1)
 })
 
 test('export downloads the shown period and is disabled while it runs', async () => {

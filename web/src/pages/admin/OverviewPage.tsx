@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { FilmOccupancyChart } from '../../components/charts/FilmOccupancyChart'
 import { RevenueByDayChart } from '../../components/charts/RevenueByDayChart'
+import { SeatSalesChart } from '../../components/charts/SeatSalesChart'
 import { SlotHeatmap } from '../../components/charts/SlotHeatmap'
 import { LoadError } from '../../components/LoadError'
 import { locale, t } from '../../i18n'
@@ -255,6 +256,12 @@ export function OverviewPage() {
               <SlotHeatmap slots={data.slots} />
             </div>
           </div>
+        </div>
+      )}
+      {/* Outside the figures' box: it loads on its own, so it dims on its own. */}
+      {data && !empty && (
+        <div className="mt-14">
+          <SeatSalesChart from={from} to={to} />
         </div>
       )}
     </section>

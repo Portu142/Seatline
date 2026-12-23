@@ -890,6 +890,26 @@ export const es: Messages = {
       emptier: 'Más vacía',
       fuller: 'Más llena',
     },
+    seats: {
+      title: '¿Qué butacas se venden más?',
+      summary: (best: string, bestPercent: string, least: string, leastPercent: string) =>
+        `La fila ${best} es la que más se vende, en el ${bestPercent} de las sesiones, y la ${least} la que menos, en el ${leastPercent}`,
+      even: (percent: string) => `Todas las filas se venden más o menos igual: en el ${percent} de las sesiones`,
+      none: 'No se vendió ninguna butaca de esta sala en este periodo.',
+      loading: 'Cargando las butacas…',
+      loadError: 'No se han podido cargar las butacas.',
+      screenings: (n: number) => (n === 1 ? '1 sesión' : `${n} sesiones`),
+      name: (row: string, number: number) => `Fila ${row}, butaca ${number}`,
+      soldIn: (sold: number, screenings: number) =>
+        `Vendida en ${sold} de ${screenings} ${screenings === 1 ? 'sesión' : 'sesiones'}`,
+      row: 'Fila',
+      seat: 'Butaca',
+      percent: 'Porcentaje',
+      soldScreenings: 'Vendida / sesiones',
+      never: 'Nunca vendida',
+      less: 'Menos veces',
+      more: 'Más veces',
+    },
   },
   screenings: {
     add: 'Añadir sesión',

@@ -1,6 +1,8 @@
 import { t } from '../../i18n'
 import { formatPercent, occupancy, weekdayName, type OverviewSlot } from '../../lib/overview'
 import { ChartFrame } from './ChartFrame'
+import { shade } from './shade'
+import { ShadeScale } from './ShadeScale'
 import { useSeriesFocus } from './useSeriesFocus'
 
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7]
@@ -13,14 +15,6 @@ const GAP = 3
 const MAX_CELL_WIDTH = 132
 /** A rough glyph width at 11 px, to decide when a band label needs two lines. */
 const CHAR_WIDTH = 6.2
-
-/**
- * Ink coverage for an occupancy. The scale skips the middle on purpose: below half full the cell stays light enough
- * for ink text, from half full it is dark enough for paper text, so the % is readable at ≥4.5:1 in both themes.
- */
-function shade(ratio: number): number {
-  return ratio < 0.5 ? 0.06 + 0.56 * ratio : 0.68 + 0.54 * (ratio - 0.5)
-}
 
 /** "Before 17:00" on one line when it fits, else split at its first space. */
 function bandLines(label: string, room: number): string[] {
@@ -99,24 +93,7 @@ export function SlotHeatmap({ slots }: { slots: OverviewSlot[] }) {
 
   const legend = (
     <>
-      <span className="inline-flex items-center gap-1.5">
-        {t.overview.slots.emptier}
-        <svg width="70" height="12" viewBox="0 0 70 12" aria-hidden="true">
-          {[0, 0.25, 0.45, 0.55, 0.75, 1].map((ratio, i) => (
-            <rect
-              key={ratio}
-              x={i * 12}
-              y="0"
-              width="10"
-              height="12"
-              rx="1"
-              fill="var(--ink)"
-              fillOpacity={shade(ratio)}
-            />
-          ))}
-        </svg>
-        {t.overview.slots.fuller}
-      </span>
+      <ShadeScale from={t.overview.slots.emptier} to={t.overview.slots.fuller} />
       <span className="inline-flex items-center gap-1.5">
         <span
           className="inline-flex h-3.5 w-6 items-center justify-center rounded-[1px] border border-dashed border-ink-soft/50 text-[10px]"
