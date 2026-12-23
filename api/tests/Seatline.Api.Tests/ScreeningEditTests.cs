@@ -111,7 +111,7 @@ public sealed class ScreeningEditTests(SeatlineApiFactory factory)
         if (result.Value is { } dto)
         {
             return (200, null, new ScreeningDto(
-                dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status, dto.IsSpectatorDay));
+                dto.Id, dto.MovieId, dto.MovieTitle, dto.AuditoriumId, dto.HallName, dto.StartsAt, dto.EndsAt, dto.Price, dto.Status, dto.IsSpectatorDay));
         }
 
         var objectResult = Assert.IsAssignableFrom<ObjectResult>(result.Result);

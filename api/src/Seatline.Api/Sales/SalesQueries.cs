@@ -27,7 +27,7 @@ public sealed class SalesQueries(
         var rows = screenings.Select(s =>
         {
             var row = sold.GetValueOrDefault(s.Id);
-            return new ScreeningSalesDto(s.Id, s.MovieTitle, s.StartsAt, s.Capacity, row?.Sold ?? 0, row?.Revenue ?? 0m,
+            return new ScreeningSalesDto(s.Id, s.MovieTitle, s.StartsAt, s.HallName, s.Capacity, row?.Sold ?? 0, row?.Revenue ?? 0m,
                 row?.CounterSold ?? 0, row?.CounterRevenue ?? 0m);
         }).ToList();
 

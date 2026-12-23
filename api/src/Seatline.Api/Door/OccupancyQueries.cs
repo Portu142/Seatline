@@ -71,6 +71,7 @@ public sealed class OccupancyQueries(
                 s.StartsAt,
                 s.EndsAt,
                 s.Status.ToString(),
+                s.HallName,
                 s.Capacity,
                 counts?.Sold ?? 0,
                 counts?.Inside ?? 0,

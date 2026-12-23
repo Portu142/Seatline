@@ -26,6 +26,7 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
             Guid.NewGuid(),
             title,
             new DateTimeOffset(2047, 3, 10, 18, 30, 0, TimeSpan.FromHours(1)).ToUniversalTime(),
+            "Hall 1",
             capacity,
             sold,
             revenue,
@@ -40,8 +41,8 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
         var text = Text(SalesCsv.Write([Row()], spanish: false, Madrid));
 
         Assert.Equal(
-            "Date,Start,Film,Seats,Tickets sold,Occupancy %,Revenue,Counter tickets,Counter revenue\r\n"
-            + "2047-03-10,18:30,Dune,80,10,12.5,8.50,2,17.00\r\n",
+            "Date,Start,Film,Seats,Tickets sold,Occupancy %,Revenue,Counter tickets,Counter revenue,Hall\r\n"
+            + "2047-03-10,18:30,Dune,80,10,12.5,8.50,2,17.00,Hall 1\r\n",
             text);
     }
 
@@ -51,8 +52,8 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
         var text = Text(SalesCsv.Write([Row()], spanish: true, Madrid));
 
         Assert.Equal(
-            "Fecha;Hora;Película;Butacas;Entradas vendidas;Ocupación %;Ingresos;Entradas taquilla;Ingresos taquilla\r\n"
-            + "2047-03-10;18:30;Dune;80;10;12,5;8,50;2;17,00\r\n",
+            "Fecha;Hora;Película;Butacas;Entradas vendidas;Ocupación %;Ingresos;Entradas taquilla;Ingresos taquilla;Sala\r\n"
+            + "2047-03-10;18:30;Dune;80;10;12,5;8,50;2;17,00;Sala 1\r\n",
             text);
     }
 
@@ -207,7 +208,7 @@ public sealed class SalesCsvTests(SeatlineApiFactory factory)
         var lines = Text(await response.Content.ReadAsByteArrayAsync(Ct)).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(3, lines.Length);
         Assert.StartsWith($"{day:yyyy-MM-dd},18:30,Csv early film,{HallLayout.Plan.Capacity},3,", lines[1]);
-        Assert.EndsWith(",25.50,0,0.00", lines[1]);
+        Assert.EndsWith(",25.50,0,0.00,Hall 1", lines[1]);
         Assert.StartsWith($"{day.AddDays(1):yyyy-MM-dd},21:00,Csv late film,", lines[2]);
         Assert.DoesNotContain("cancelled", string.Join('\n', lines));
         Assert.DoesNotContain("outside", string.Join('\n', lines));

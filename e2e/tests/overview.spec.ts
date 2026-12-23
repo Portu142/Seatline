@@ -41,6 +41,6 @@ test('admin lands on the overview, switches period and gets the sales CSV', asyn
   const body = (await csv.body()).toString('utf8')
   expect(body.charCodeAt(0), 'a UTF-8 BOM').toBe(0xfeff)
   expect(body.slice(1).trimEnd()).toBe(
-    'Date,Start,Film,Seats,Tickets sold,Occupancy %,Revenue,Counter tickets,Counter revenue',
+    'Date,Start,Film,Seats,Tickets sold,Occupancy %,Revenue,Counter tickets,Counter revenue,Hall',
   )
 })

@@ -117,6 +117,7 @@ public sealed class DoorValidation(
                 t.UsedAt,
                 MovieTitle = spanish ? s.Movie.TitleEs ?? s.Movie.Title : s.Movie.Title,
                 s.StartsAt,
+                HallName = db.Auditoriums.Where(a => a.Id == s.AuditoriumId).Select(a => a.Name).First(),
                 UsedBy = db.Users.Where(u => u.Id == t.UsedByUserId).Select(u => u.DisplayName).FirstOrDefault(),
             })
             .SingleOrDefaultAsync(ct);
@@ -136,7 +137,9 @@ public sealed class DoorValidation(
         if (ticket.ScreeningId != screeningId)
         {
             return NotValid(
-                NotValidReasons.OtherScreening, seatRef, new OtherScreeningDto(ticket.MovieTitle, ticket.StartsAt));
+                NotValidReasons.OtherScreening,
+                seatRef,
+                new OtherScreeningDto(ticket.MovieTitle, ticket.StartsAt, ticket.HallName));
         }
 
         if (ticket.Status == TicketStatus.Used)

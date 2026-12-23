@@ -9,6 +9,7 @@ public sealed record ScreeningSalesDto(
     Guid ScreeningId,
     string MovieTitle,
     DateTimeOffset StartsAt,
+    string HallName,
     int Capacity,
     int TicketsSold,
     decimal Revenue,
