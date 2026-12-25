@@ -1,5 +1,5 @@
 import { locale } from '../i18n'
-import type { Messages } from '../i18n/en'
+import type { DoorEntry, Messages } from '../i18n/en'
 import { apiFetch } from './api'
 import { cinemaDate } from './door'
 import { hallName } from './hallNames'
@@ -16,6 +16,7 @@ export const ACTIVITY_CATEGORIES = [
   'orders',
   'emails',
   'users',
+  'door',
 ] as const
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number]
 
@@ -133,6 +134,29 @@ const text = (data: Record<string, unknown>, key: string) =>
 const count = (data: Record<string, unknown>, key: string) =>
   typeof data[key] === 'number' ? (data[key] as number) : 0
 
+/** The entries at the door of a `door.*` conflict, in order. */
+function doorEntries(data: Record<string, unknown>, zone: string): [DoorEntry, DoorEntry | null] {
+  const entry = (at: unknown, by: unknown) => ({
+    at,
+    ...dateAndTime(at, zone),
+    // The API says "?" when the phone gave no name.
+    name: typeof by === 'string' && by !== '' && by !== '?' ? by : null,
+  })
+  const scanned = entry(data.scannedAt, data.scannedBy)
+  if (typeof data.usedAt !== 'string') return [scanned, null]
+  const used = entry(data.usedAt, data.usedBy)
+  return Date.parse(data.usedAt) < Date.parse(String(data.scannedAt)) ? [used, scanned] : [scanned, used]
+}
+
+/** "Alien, 25/12 22:30": where the person was let in, if it was not at the ticket's own screening. */
+function otherScreening(data: Record<string, unknown>, zone: string): string | null {
+  const other = data.scannedScreening
+  if (typeof other !== 'object' || other === null) return null
+  const { movieTitle, startsAt } = other as Record<string, unknown>
+  const { date, time } = dateAndTime(startsAt, zone)
+  return [movieTitle, date === '—' ? null : `${date} ${time}`].filter(Boolean).join(', ')
+}
+
 /** The changes of an `*.updated` entry; empty for any other or a malformed one. */
 export function entryChanges(entry: ActivityEntry): ActivityChange[] {
   const changes = entry.data?.changes
@@ -178,6 +202,11 @@ export function describeEntry(
     fromCapacity: count(data, 'fromCapacity'),
     planChanged: data.planChanged === true,
     fromName: hallName(text(data, 'fromName'), t),
+    row: text(data, 'row'),
+    number: count(data, 'number'),
+    count: count(data, 'count'),
+    entries: doorEntries(data, zone),
+    otherScreening: otherScreening(data, zone),
   })
 }
 

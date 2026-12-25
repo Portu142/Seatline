@@ -126,6 +126,16 @@ describe('verdictView', () => {
   }
   const now = new Date('2026-12-04T18:00:00Z')
 
+  test('a ticket that the phone does not have is a doubt to solve at the box office, with the time of its list', () => {
+    const listAt = '2026-12-24T18:42:00Z'
+    expect(verdictView({ ...base, result: 'NotValid', reason: 'not_in_list', listAt }, now)).toEqual({
+      tone: 'warn',
+      title: 'Not on this phone’s list',
+      detail: t.door.notInListWhy('19:42'),
+      stays: true,
+    })
+  })
+
   test('verdictView maps each result and reason to tone and copy', () => {
     expect(verdictView({ ...base, result: 'Valid', ticket: { id: 't', row: 'F', number: 12 } }, now)).toEqual({
       tone: 'ok',

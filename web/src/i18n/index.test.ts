@@ -142,6 +142,8 @@ test('Spanish calls a screening a sesión in the activity log', () => {
     orders: 1,
     seats: 2,
     amount: '1 €',
+    entries: [{ date: '19/12', time: '20:00', name: 'Y' }, null],
+    otherScreening: null,
   }
   expect(es.activity.sentences['screening.created'](a as never)).toContain('sesión')
   expect(es.activity.sentences['screening.cancelled'](a as never)).toContain('sesión')

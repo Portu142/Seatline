@@ -669,6 +669,15 @@ describe('whoDecides', () => {
     expect(await whoDecides(failing(new DoorStoreError('gone')), before, true)).toBe(before)
   })
 
+  test('a store that has failed for long enough gives the turn to the server, but only with a connection', async () => {
+    const failed = failing(new DoorStoreError('gone'))
+    expect(await whoDecides(failed, 'phone', true, true)).toBe('server')
+    expect(await whoDecides(failed, 'phone', false, true)).toBe('phone')
+    // It can still read that something waits, but not store another admission.
+    await checkOffline(store, check(1), NOW)
+    expect(await whoDecides(store, 'phone', true, true)).toBe('server')
+  })
+
   test('on a page that can never store, nothing waits: the server', async () => {
     vi.stubGlobal('indexedDB', undefined)
     expect(await whoDecides(idbStore(), 'phone', true)).toBe('server')

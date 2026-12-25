@@ -26,7 +26,29 @@ export interface ActivitySentence {
   planChanged: boolean
   /** A renamed hall's name before; empty when it was not renamed. */
   fromName: string
+  /** The seat of a ticket at the door. */
+  row: string
+  number: number
+  count: number
+  /** When somebody went in with the ticket, in order; the second is null when it was once or nobody knows. */
+  entries: [DoorEntry, DoorEntry | null]
+  /** The screening they were let in at when it was not the ticket's own: its film and start, or '' if unknown. */
+  otherScreening: string | null
 }
+
+/** An entry at the door: dd/MM and HH:mm in cinema time, and who let them in if it is known. */
+export interface DoorEntry {
+  date: string
+  time: string
+  name: string | null
+}
+
+const letIn = ({ time, name }: Pick<DoorEntry, 'time' | 'name'>) => `at ${time} by ${name ?? 'someone'}`
+const letInOn = (entry: DoorEntry) => `on ${entry.date} ${letIn(entry)}`
+/** Two entries, with the second one's day only when it is another. */
+const letInTwice = ([first, second]: ActivitySentence['entries']) =>
+  second ? `${letInOn(first)} and ${second.date === first.date ? letIn(second) : letInOn(second)}` : letInOn(first)
+const admissions = (n: number) => `${n} ${n === 1 ? 'admission' : 'admissions'}`
 
 /** A hall in a sentence: a name that does not say it is a hall needs the word. */
 const theHall = (name: string) => (/\bhall\b/i.test(name) ? name : `the hall ${name}`)
@@ -390,6 +412,56 @@ export const en = {
     opensAt: (time: string) => `Entry opens at ${time}.`,
     opensAtHint: (time: string) => `Tickets can be scanned from ${time}.`,
     dismiss: 'Tap to keep scanning',
+    notInList: 'Not on this phone’s list',
+    notInListWhy: (time: string) =>
+      `It may be for another day, have been bought after ${time}, or not be valid. Check it at the box office.`,
+    noList: 'This phone has no list for today.',
+    notSaved: 'This phone couldn’t save it. Don’t let them in yet: scan it again.',
+    cannotSave: 'This phone can’t save data.',
+    offline: {
+      ready: 'Ready to work offline.',
+      listOf: (time: string) => `List of ${time}.`,
+      preparing: 'Getting this phone ready to work offline…',
+      notReady: (missing: string) => `Not ready to work offline yet. Missing: ${missing}.`,
+      missing: { storage: 'space to save data', list: 'today’s list' },
+      withList: (time: string) => `Offline: this phone decides, with the list of ${time}.`,
+      withoutList: 'Offline. This phone has no list for today, so it can’t check tickets.',
+      withoutStore: 'Offline. This phone can’t save data, so it can’t check tickets.',
+      cannotSave: 'This phone can’t save data. It won’t check tickets without a connection.',
+      returning: 'Connected. This phone decides until everything is sent.',
+      unsent: 'Some admissions could not be sent yet. This phone will try again.',
+      /** `names` when some are of another person. */
+      waiting: (n: number, names: string | null) => `${admissions(n)}${names ? ` by ${names}` : ''} to send.`,
+      send: 'Send',
+      sending: 'Sending…',
+      allSent: 'All sent.',
+    },
+    conflicts: {
+      label: 'Admissions to check',
+      heading: (n: number) => `${admissions(n)} to check`,
+      results: {
+        Repeated: 'Let in twice',
+        Cancelled: 'Let in although cancelled',
+        Rejected: 'Not recorded',
+      },
+      once: (entry: Pick<DoorEntry, 'time' | 'name'>) => `Let in ${letIn(entry)}.`,
+      twice: (first: Pick<DoorEntry, 'time' | 'name'>, second: Pick<DoorEntry, 'time' | 'name'>) =>
+        `Let in ${letIn(first)} and ${letIn(second)}.`,
+      rejected: 'Seatline doesn’t recognise this ticket.',
+      unknownTicket: 'Unknown ticket',
+      close: 'Got it',
+      closeOne: (what: string) => `Got it: ${what}`,
+      closeFailed: 'This phone couldn’t save that. Try again.',
+    },
+    signOut: {
+      title: 'Sign out?',
+      waiting: (n: number) => `${admissions(n)} ${n === 1 ? 'has' : 'have'} not been sent yet.`,
+      stays: (n: number): string =>
+        n === 1
+          ? 'If you sign out, it stays on this phone and is sent when someone signs in and opens Door on it.'
+          : 'If you sign out, they stay on this phone and are sent when someone signs in and opens Door on it.',
+      stay: 'Stay signed in',
+    },
   },
   notFound: {
     title: 'This row doesn’t exist',
@@ -435,6 +507,7 @@ export const en = {
       orders: 'Orders and sales',
       emails: 'Emails',
       users: 'Users',
+      door: 'Door',
     },
     from: 'From',
     to: 'To',
@@ -495,6 +568,11 @@ export const en = {
       'user.role_changed': (a) => `${a.who} changed ${a.label}'s role: ${a.from} → ${a.to}`,
       'user.deactivated': (a) => `${a.who} deactivated ${a.label}'s account`,
       'user.activated': (a) => `${a.who} reactivated ${a.label}'s account`,
+      'door.repeated': (a) => `${a.label}, row ${a.row}, seat ${a.number}: let in twice, ${letInTwice(a.entries)}`,
+      'door.cancelled': (a) =>
+        `${a.label}, row ${a.row}, seat ${a.number}: let in although cancelled, ${letInTwice(a.entries)}${a.otherScreening === null ? '' : `, at another screening${a.otherScreening && ` (${a.otherScreening})`}`}`,
+      'door.sent_for': (a) =>
+        `${a.who} sent ${admissions(a.count)} made without a connection by ${a.label === '?' ? 'someone else' : a.label}`,
     } as Record<string, (a: ActivitySentence) => string>,
     fields: {
       title: 'Title',

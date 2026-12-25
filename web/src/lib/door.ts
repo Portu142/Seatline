@@ -1,8 +1,8 @@
 import { t } from '../i18n'
 import { apiFetch } from './api'
-import { formatDay, formatTime, localDate } from './dates'
+import { formatCinemaTime, formatDay, formatTime, localDate } from './dates'
 import { hallName } from './hallNames'
-import type { DoorTicketList, OfflineScan, OfflineScanResult } from './offlineDoor/types'
+import type { DoorTicketList, LocalVerdict, OfflineScan, OfflineScanResult } from './offlineDoor/types'
 
 export type VerdictResult = 'Valid' | 'AlreadyUsed' | 'NotValid'
 export type NotValidReason = 'forged' | 'unknown' | 'cancelled' | 'other_screening' | 'not_open_yet'
@@ -149,10 +149,12 @@ export interface VerdictView {
   detail: string
   /** "{type}: ask for proof" when the guest's ticket type needs proof at the door. */
   proof?: string
+  /** It has to be read and acted on, so it stays until somebody taps it. */
+  stays?: boolean
 }
 
 /** The copy and colour of a verdict on the full-screen overlay. */
-export function verdictView(verdict: TicketVerdict, now: Date = new Date()): VerdictView {
+export function verdictView(verdict: LocalVerdict, now: Date = new Date()): VerdictView {
   switch (verdict.result) {
     case 'Valid': {
       const view: VerdictView = {
@@ -172,6 +174,14 @@ export function verdictView(verdict: TicketVerdict, now: Date = new Date()): Ver
       }
     }
     default:
+      if (verdict.reason === 'not_in_list') {
+        return {
+          tone: 'warn',
+          title: t.door.notInList,
+          detail: t.door.notInListWhy(formatCinemaTime(verdict.listAt)),
+          stays: true,
+        }
+      }
       // A good ticket, just early: the guest waits rather than being turned away.
       if (verdict.reason === 'not_open_yet') {
         return {

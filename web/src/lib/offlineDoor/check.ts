@@ -53,10 +53,17 @@ export type Decider = 'phone' | 'server'
 /**
  * Who decides now, to be asked before each check. `before` is the last answer, and `server` when the page opens. The phone
  * decides without a connection, and with one until its own admissions are sent, whichever tab they are of. If the store
- * cannot say whether any waits, there may be: that alone does not give the turn back to the server.
+ * cannot say whether any waits, there may be: that alone does not give the turn back to the server, until it has failed for
+ * so long (`storeFailed`, see `StoreHealth`) that the phone could let nobody in.
  */
-export async function whoDecides(store: DoorStore, before: Decider, connected: boolean): Promise<Decider> {
+export async function whoDecides(
+  store: DoorStore,
+  before: Decider,
+  connected: boolean,
+  storeFailed = false,
+): Promise<Decider> {
   if (!connected) return 'phone'
+  if (storeFailed) return 'server'
   try {
     return (await store.waiting()).length > 0 ? 'phone' : 'server'
   } catch (error) {

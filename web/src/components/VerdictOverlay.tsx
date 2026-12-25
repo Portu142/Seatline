@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react'
 import { t } from '../i18n'
-import { verdictView, type TicketVerdict, type VerdictTone } from '../lib/door'
+import { verdictView, type VerdictTone } from '../lib/door'
+import type { LocalVerdict } from '../lib/offlineDoor/types'
 
 interface Props {
-  verdict: TicketVerdict
+  verdict: LocalVerdict
   /** Called once, after the verdict has been on screen long enough or when staff tap it away. */
   onDone: () => void
 }
 
-/** How long a verdict stays up before the door goes back to scanning. */
+/** How long a verdict stays up before the door goes back to scanning, unless it has to be read (`VerdictView.stays`). */
 export const VERDICT_MS = 2_500
 
 const VIBRATION_NOT_VALID = [80, 60, 80]
@@ -44,7 +45,7 @@ export function VerdictOverlay({ verdict, onDone }: Props) {
     if (view.tone === 'bad' && typeof navigator.vibrate === 'function' && !prefersReducedMotion()) {
       navigator.vibrate(VIBRATION_NOT_VALID)
     }
-    const timer = window.setTimeout(() => done.current(), VERDICT_MS)
+    const timer = view.stays ? undefined : window.setTimeout(() => done.current(), VERDICT_MS)
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') done.current()
     }
@@ -53,7 +54,7 @@ export function VerdictOverlay({ verdict, onDone }: Props) {
       window.clearTimeout(timer)
       window.removeEventListener('keydown', onKey)
     }
-  }, [view.tone])
+  }, [view.tone, view.stays])
 
   return (
     <div
@@ -71,7 +72,7 @@ export function VerdictOverlay({ verdict, onDone }: Props) {
       <div
         className={`pointer-events-none flex flex-col items-center gap-6 ${view.tone === 'warn' ? 'verdict-knock' : view.tone === 'bad' ? 'verdict-shake' : ''}`}
       >
-        {view.tone === 'ok' ? <ValidMark /> : <VerdictIcon tone={view.tone} />}
+        {view.tone === 'ok' ? <ValidMark /> : <VerdictIcon tone={view.tone} unknown={view.stays} />}
         <h2 className="font-display text-7xl uppercase sm:text-8xl">{view.title}</h2>
         {view.detail && <p className="max-w-md text-2xl font-semibold sm:text-3xl">{view.detail}</p>}
         {view.proof && (
@@ -83,11 +84,13 @@ export function VerdictOverlay({ verdict, onDone }: Props) {
       <p aria-hidden="true" className="pointer-events-none text-sm font-medium opacity-80">
         {t.door.dismiss}
       </p>
-      <span
-        aria-hidden="true"
-        className="verdict-timer absolute bottom-0 left-0 h-1.5 w-full origin-left bg-current opacity-40"
-        style={{ animationDuration: `${VERDICT_MS}ms` }}
-      />
+      {!view.stays && (
+        <span
+          aria-hidden="true"
+          className="verdict-timer absolute bottom-0 left-0 h-1.5 w-full origin-left bg-current opacity-40"
+          style={{ animationDuration: `${VERDICT_MS}ms` }}
+        />
+      )}
     </div>
   )
 }
@@ -122,11 +125,20 @@ function ValidMark() {
   )
 }
 
-function VerdictIcon({ tone }: { tone: 'warn' | 'bad' }) {
+function VerdictIcon({ tone, unknown }: { tone: 'warn' | 'bad'; unknown?: boolean }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 120 120" className="h-24 w-24 sm:h-36 sm:w-36">
       <circle cx="60" cy="60" r="54" fill="none" stroke="currentColor" strokeWidth="8" />
-      {tone === 'warn' ? (
+      {unknown ? (
+        // A question mark: this phone cannot tell.
+        <path
+          d="M44 47 a16 16 0 1 1 24 14 c-6 4 -8 6 -8 13 M60 88 V88.1"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="9"
+          strokeLinecap="round"
+        />
+      ) : tone === 'warn' ? (
         // A clock hand: this ticket already went in, at a time shown below.
         <path d="M60 30 V62 L80 74" fill="none" stroke="currentColor" strokeWidth="9" strokeLinecap="round" />
       ) : (

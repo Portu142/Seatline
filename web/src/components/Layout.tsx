@@ -1,9 +1,12 @@
+import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { useAuth } from '../auth/useAuth'
 import { t } from '../i18n'
 import { DemoStrip } from './DemoStrip'
 import { Logo } from './Logo'
 import { MobileMenu } from './MobileMenu'
+import { SignOutDialog } from './SignOutDialog'
 import { ThemeToggle } from './ThemeToggle'
 
 const navLink = ({ isActive }: { isActive: boolean }) =>
@@ -11,9 +14,45 @@ const navLink = ({ isActive }: { isActive: boolean }) =>
     isActive ? 'text-ink after:scale-x-100' : 'text-ink-soft after:scale-x-0 hover:text-ink'
   }`
 
+/** What the door keeps on this phone. Only the staff load it, and the sign-out goes on without it. */
+const loadPhone = () =>
+  import('../lib/offlineDoor/thisPhone').then(({ thisPhone }) => thisPhone.session).catch(() => null)
+
 export function Layout() {
   const { user, hasRole, logout } = useAuth()
   const navigate = useNavigate()
+  const navRef = useRef<HTMLElement>(null)
+  const [waiting, setWaiting] = useState(0)
+
+  const doorStaff = hasRole('validator', 'admin')
+  useEffect(() => {
+    // Now, because there may be no connection to load it with when they sign out.
+    if (doorStaff) void loadPhone()
+  }, [doorStaff])
+
+  const signOut = async () => {
+    setWaiting(0)
+    const signedOut = logout()
+    // After the session ends, so that no request still under way brings the list back.
+    if (doorStaff) await (await loadPhone())?.forgetList().catch(() => undefined)
+    await signedOut
+    void navigate('/')
+  }
+
+  const askToSignOut = async () => {
+    // A phone that cannot say what it has keeps it all the same.
+    const scans = (await (await loadPhone())?.waiting().catch(() => null)) ?? []
+    if (scans.length > 0) setWaiting(scans.length)
+    else await signOut()
+  }
+
+  const stay = () => {
+    flushSync(() => setWaiting(0))
+    // The mobile menu closed with the button in it, so the dialog had nowhere to give the focus back to.
+    if (document.activeElement === document.body) {
+      navRef.current?.querySelector<HTMLElement>('button[aria-expanded]')?.focus()
+    }
+  }
 
   // The one list of header links; it renders in the inline nav (sm and up) and in the mobile menu.
   const links = (extra: string) => {
@@ -26,7 +65,7 @@ export function Layout() {
         <NavLink to="/account" className={link}>
           {t.layout.account}
         </NavLink>
-        {hasRole('validator', 'admin') && (
+        {doorStaff && (
           <NavLink to="/door" className={link}>
             {t.layout.door}
           </NavLink>
@@ -38,7 +77,7 @@ export function Layout() {
         )}
         <button
           type="button"
-          onClick={() => void logout().then(() => navigate('/'))}
+          onClick={() => void (doorStaff ? askToSignOut() : signOut())}
           className={`py-1 text-sm font-medium whitespace-nowrap text-ink-soft transition-colors hover:text-ink ${extra} text-left`}
         >
           {t.layout.signOut}
@@ -62,6 +101,7 @@ export function Layout() {
       <DemoStrip />
       <header className="relative border-b border-rule">
         <nav
+          ref={navRef}
           aria-label={t.layout.mainNav}
           className="mx-auto flex max-w-6xl items-center gap-x-4 px-4 py-3 sm:gap-x-5 sm:px-6"
         >
@@ -89,6 +129,7 @@ export function Layout() {
       <footer className="border-t border-rule py-6 text-sm text-ink-soft">
         <p className="mx-auto max-w-6xl px-4 sm:px-6">{t.layout.footer}</p>
       </footer>
+      <SignOutDialog waiting={waiting} onStay={stay} onSignOut={() => void signOut()} />
     </div>
   )
 }
