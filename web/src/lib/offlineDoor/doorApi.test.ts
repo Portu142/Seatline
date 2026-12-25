@@ -33,8 +33,14 @@ test('a check carries the id of its scan', async () => {
 
 test('the list is asked for without a day: the clock of the phone may be wrong', async () => {
   const sent = answering({ tickets: [] })
-  expect(await doorApi.tickets(signal)).toEqual({ tickets: [] })
+  expect(await doorApi.tickets(null, signal)).toEqual({ tickets: [] })
   expect(sent()).toEqual({ path: '/api/door/tickets', method: 'GET', body: undefined, signal })
+})
+
+test('after midnight it is asked for with the day of the list in use', async () => {
+  const sent = answering({ tickets: [] })
+  await doorApi.tickets('2026-12-25', signal)
+  expect(sent()).toMatchObject({ path: '/api/door/tickets?date=2026-12-25', signal })
 })
 
 test('the waiting admissions are sent as they are stored', async () => {

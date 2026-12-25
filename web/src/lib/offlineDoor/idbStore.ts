@@ -4,6 +4,17 @@ import { DoorStoreError } from './types'
 export const DOOR_DATABASE = 'seatline-door'
 const VERSION = 1
 
+/** Opening takes milliseconds, but it can hang (Safari does at times), and the queue at the door cannot wait for it. */
+export const OPEN_LIMIT_MS = 2_000
+/** An opening still pending after this time is given up for another one. Until then it can still succeed. */
+export const REOPEN_AFTER_MS = 10_000
+
+interface Connection {
+  opening: Promise<IDBDatabase>
+  startedAt: number
+  open: boolean
+}
+
 function settled<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
@@ -39,9 +50,9 @@ function transact<T>(transaction: IDBTransaction, work: (transaction: DoorTransa
     work({
       get: (table, key) => settled(transaction.objectStore(table).get(key)),
       getAll: (table) => settled(transaction.objectStore(table).getAll()),
+      getAllKeys: async (table) => (await settled(transaction.objectStore(table).getAllKeys())) as string[],
       put: (table, key, value) => settled(transaction.objectStore(table).put(value, key)),
       delete: (table, key) => settled(transaction.objectStore(table).delete(key)),
-      clear: (table) => settled(transaction.objectStore(table).clear()),
     }).then(
       (value) => {
         done = { value }
@@ -61,41 +72,55 @@ function transact<T>(transaction: IDBTransaction, work: (transaction: DoorTransa
 /**
  * The door's store in IndexedDB. Without it, or on a page that is not secure (where codes cannot be hashed), every
  * operation rejects with a `DoorStoreError`. A connection that the browser closes, or that is closed to let another tab
- * upgrade the database, is opened again by the next operation.
+ * upgrade the database, is opened again by the next operation. While an opening hangs, only the first operations wait for
+ * it, and no longer than `OPEN_LIMIT_MS` from its start: the others reject at once.
  */
 export function idbStore(name: string = DOOR_DATABASE): DoorStore {
-  let connection: Promise<IDBDatabase> | null = null
+  let connection: Connection | null = null
 
-  const connect = () => {
-    if (connection) return connection
-    const opening = openDatabase(name)
+  const connect = (): Connection => {
+    if (connection && (connection.open || performance.now() - connection.startedAt < REOPEN_AFTER_MS)) return connection
+    const current: Connection = { opening: openDatabase(name), startedAt: performance.now(), open: false }
     const forget = () => {
-      if (connection === opening) connection = null
+      if (connection === current) connection = null
     }
-    connection = opening
-    opening.then((db) => {
+    connection = current
+    current.opening.then((db) => {
+      current.open = true
+      // It hung for so long that another one took its place.
+      if (connection !== current) return db.close()
       db.onclose = forget
       db.onversionchange = () => {
         forget()
         db.close()
       }
     }, forget)
-    return opening
+    return current
+  }
+
+  const databaseOf = async ({ opening, startedAt, open }: Connection): Promise<IDBDatabase> => {
+    if (open) return opening
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const limit = new Promise<never>((_, reject) => {
+      const left = Math.max(0, startedAt + OPEN_LIMIT_MS - performance.now())
+      timer = setTimeout(() => reject(new Error('The database takes too long to open.')), left)
+    })
+    return Promise.race([opening, limit]).finally(() => clearTimeout(timer))
   }
 
   const begin = async (mode: IDBTransactionMode) => {
     const start = (db: IDBDatabase) =>
       // Strict: complete means written to the disk, not only handed to the system, in case the battery dies.
       db.transaction([...DOOR_TABLES], mode, { durability: 'strict' })
-    const opened = connect()
+    const used = connect()
     try {
-      return { transaction: start(await opened), opened }
+      return { transaction: start(await databaseOf(used)), used }
     } catch (error) {
       // The connection was closed before anything began, so it is safe to try once more with another one.
       if (!(error instanceof DOMException) || error.name !== 'InvalidStateError') throw error
-      if (connection === opened) connection = null
-      const reopened = connect()
-      return { transaction: start(await reopened), opened: reopened }
+      if (connection === used) connection = null
+      const again = connect()
+      return { transaction: start(await databaseOf(again)), used: again }
     }
   }
 
@@ -103,14 +128,14 @@ export function idbStore(name: string = DOOR_DATABASE): DoorStore {
     if (!globalThis.indexedDB || !globalThis.crypto?.subtle) {
       throw new DoorStoreError('This page cannot keep the door list: it is not secure or the browser has no IndexedDB.')
     }
-    let used: Awaited<ReturnType<typeof begin>> | null = null
+    let begun: Awaited<ReturnType<typeof begin>> | null = null
     try {
-      used = await begin(mode)
-      return await transact(used.transaction, work)
+      begun = await begin(mode)
+      return await transact(begun.transaction, work)
     } catch (error) {
       // The connection may be broken without having said so (Safari, back from the background): use another one next.
-      if (used && connection === used.opened) connection = null
-      used?.transaction.db.close()
+      if (begun && connection === begun.used) connection = null
+      begun?.transaction.db.close()
       throw new DoorStoreError('The door list could not be read or stored on this phone.', error)
     }
   }

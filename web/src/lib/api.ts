@@ -1,5 +1,6 @@
 import { language } from '../i18n'
 import { inTurn } from './locks'
+import { timeLimit } from './timeLimit'
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? 'http://localhost:8080'
 
@@ -130,15 +131,19 @@ export interface Renewal {
   unanswered: boolean
 }
 
+/** What a renewal may take, the wait for other tabs included. The API accepts the same token again for 60 seconds. */
+const RENEWAL_LIMIT_MS = 15_000
+
 /**
  * Exchanges the stored refresh token for a new pair. Concurrent callers share one request, and the tabs of a browser
  * renew one at a time. Only a refresh token the API rejects (400/401) signs out; a network failure or server error keeps
- * the session, so a flaky connection (e.g. a hub reconnecting as a phone wakes up) never logs staff out.
+ * the session, so a flaky connection (e.g. a hub reconnecting as a phone wakes up) never logs staff out. The same goes
+ * for one that is not over in 15 seconds, because of the server or of another tab that holds the turn.
  */
 export function renewSession(): Promise<Renewal> {
   if (!tokens.refreshToken) return Promise.resolve({ session: null, unanswered: false })
 
-  renewalInFlight ??= inTurn('seatline.renewal', renewStoredToken).finally(() => {
+  renewalInFlight ??= renewWithin(timeLimit(RENEWAL_LIMIT_MS)).finally(() => {
     renewalInFlight = null
   })
   return renewalInFlight
@@ -149,11 +154,20 @@ export async function refreshSession(): Promise<AuthResponse | null> {
   return (await renewSession()).session
 }
 
+async function renewWithin(limit: AbortSignal): Promise<Renewal> {
+  try {
+    return await inTurn('seatline.renewal', () => renewStoredToken(limit), limit)
+  } catch {
+    // The turn did not come in time, or the new session cannot be stored.
+    return { session: null, unanswered: limit.aborted }
+  }
+}
+
 /**
  * Renews the token stored now: another tab may have renewed it while this one waited its turn. If it changes again
  * before the answer, the answer is of a session that is no longer this browser's and is dropped.
  */
-async function renewStoredToken(): Promise<Renewal> {
+async function renewStoredToken(limit: AbortSignal): Promise<Renewal> {
   for (;;) {
     const refreshToken = tokens.refreshToken
     if (!refreshToken) return { session: null, unanswered: false }
@@ -164,6 +178,7 @@ async function renewStoredToken(): Promise<Renewal> {
       session = await rawRequest<AuthResponse>('/api/auth/refresh', {
         method: 'POST',
         body: JSON.stringify({ refreshToken }),
+        signal: limit,
       })
     } catch (error) {
       failure = error
@@ -184,7 +199,9 @@ async function renewStoredToken(): Promise<Renewal> {
       tokens.clear()
       onSessionChange(null)
     }
-    return { session: null, unanswered: isNoAnswer(failure) }
+    // Some browsers fail with a plain AbortError whatever the reason of the signal.
+    const gaveUp = limit.aborted && !(failure instanceof ApiError)
+    return { session: null, unanswered: gaveUp || isNoAnswer(failure) }
   }
 }
 

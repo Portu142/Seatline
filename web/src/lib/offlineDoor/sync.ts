@@ -1,5 +1,7 @@
 import type { doorApi } from '../door'
 import { ifFree } from '../locks'
+import { timeLimit } from '../timeLimit'
+import { noteAdmissions } from './scanIdentity'
 import type { DoorStore } from './store'
 import type { OfflineScanResult } from './types'
 
@@ -9,16 +11,26 @@ export const MAX_PER_SENDING = 200
 /** The list and a sending take longer than a check: the first is large and the second is one transaction per scan. */
 export const TRANSFER_LIMIT_MS = 30_000
 
+/** A tab that sends for longer than this is taken for a suspended one: each group has a limit of half of it. */
+export const SENDER_PATIENCE_MS = 60_000
+
 /**
  * Downloads today's list and stores it. Its turn is taken before asking, so a list that arrives late neither replaces a
- * newer one nor frees somebody let in meanwhile.
+ * newer one nor frees somebody let in meanwhile. After midnight it is still the day of the list in use (see `beginList`).
+ * It throws a TimeoutError if the answer took longer than the limit by the clock: the phone was suspended meanwhile, or
+ * its clock was changed, and the difference with the server's could not be known.
  */
 export async function downloadList(store: DoorStore, api: Pick<typeof doorApi, 'tickets'>): Promise<void> {
-  const turn = await store.beginList()
+  await noteAdmissions(store)
+  const { turn, date } = await store.beginList()
   const askedAt = Date.now()
-  const list = await api.tickets(AbortSignal.timeout(TRANSFER_LIMIT_MS))
+  const list = await api.tickets(date, timeLimit(TRANSFER_LIMIT_MS))
+  const answeredAt = Date.now()
+  if (Math.abs(answeredAt - askedAt) > TRANSFER_LIMIT_MS) {
+    throw new DOMException('The list took too long to arrive.', 'TimeoutError')
+  }
   // The server read its clock somewhere between the two: the middle is wrong by half of the wait at most.
-  const clockOffset = Math.round(Date.parse(list.asOf) - (askedAt + Date.now()) / 2)
+  const clockOffset = Math.round(Date.parse(list.asOf) - (askedAt + answeredAt) / 2)
   await store.saveList(list, clockOffset, turn)
 }
 
@@ -31,24 +43,30 @@ export interface Sending {
 /**
  * Sends the waiting admissions in order, in groups of 200. A scan leaves the phone only with a result of its own. One
  * that comes back without it waits for the next call, and the first error ends this one. Only one tab sends at a time:
- * if another is at it, this does nothing.
+ * if another is at it, this does nothing, unless it has been for `SENDER_PATIENCE_MS`. Two that send the same scans at once
+ * do no harm: the server answers a scan it already has with the same result, and `settle` takes each off only once.
+ * `DoorStore.conflicts` has what the door must show; `results` are those of this call only.
  */
 export async function sendWaiting(store: DoorStore, api: Pick<typeof doorApi, 'sendOfflineScans'>): Promise<Sending> {
   const sending: Sending = { results: [], error: null }
-  await ifFree('seatline.offline-scans', async () => {
-    const tried = new Set<string>()
-    try {
-      for (;;) {
-        const group = (await store.waiting()).filter((scan) => !tried.has(scan.id)).slice(0, MAX_PER_SENDING)
-        if (group.length === 0) return
-        for (const scan of group) tried.add(scan.id)
-        const results = await api.sendOfflineScans(group, AbortSignal.timeout(TRANSFER_LIMIT_MS))
-        await store.settle(results)
-        sending.results.push(...results)
+  await ifFree(
+    'seatline.offline-scans',
+    async () => {
+      const tried = new Set<string>()
+      try {
+        for (;;) {
+          const group = (await store.waiting()).filter((scan) => !tried.has(scan.id)).slice(0, MAX_PER_SENDING)
+          if (group.length === 0) return
+          for (const scan of group) tried.add(scan.id)
+          const results = await api.sendOfflineScans(group, timeLimit(TRANSFER_LIMIT_MS))
+          await store.settle(results)
+          sending.results.push(...results)
+        }
+      } catch (error) {
+        sending.error = error
       }
-    } catch (error) {
-      sending.error = error
-    }
-  })
+    },
+    SENDER_PATIENCE_MS,
+  )
   return sending
 }

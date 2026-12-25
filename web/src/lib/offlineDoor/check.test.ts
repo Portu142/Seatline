@@ -5,7 +5,7 @@ import { checkOffline, checkOnline } from './check'
 import { memoryStore } from './memoryStore'
 import type { DoorStore } from './store'
 import { at, codeOf, dayList, EVENING, iso, scan, ticket } from './testKit'
-import { DoorStoreError } from './types'
+import { DoorStoreError, type DoorTicketList } from './types'
 
 const staff = { id: 'sara-id', displayName: 'Sara' }
 const NOW = at('19:50')
@@ -40,12 +40,18 @@ function brokenStore(): DoorStore {
 }
 
 let store: DoorStore
+const save = async (list: DoorTicketList, offset = 0) =>
+  store.saveList(list, offset, (await store.beginList()).turn, NOW)
+const idNow = async (n: number) => (await store.scanIdFor(codeOf(n), EVENING)).id
 beforeEach(async () => {
   store = memoryStore()
-  await store.saveList(await dayList(), 0, await store.beginList())
+  await save(await dayList())
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
-afterEach(() => void vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 describe('checkOnline', () => {
   test('asks with the trimmed code, the stored id and a limit of 4 seconds', async () => {
@@ -53,7 +59,7 @@ describe('checkOnline', () => {
     const api = server(noAnswer())
     await expect(checkOnline(store, api, check(1), NOW)).rejects.toThrow('Failed to fetch')
     expect(limit).toHaveBeenCalledWith(4_000)
-    const id = await store.scanIdFor(codeOf(1), EVENING)
+    const id = await idNow(1)
     expect(api.validate).toHaveBeenCalledWith(EVENING, codeOf(1), id, limit.mock.results[0].value)
   })
 
@@ -89,21 +95,113 @@ describe('checkOnline', () => {
   })
 
   test('a phone that cannot store still checks online, and repeats a lost check with its id', async () => {
+    const broken = brokenStore()
     const api = server(noAnswer(), verdict('Valid'), verdict('AlreadyUsed'))
-    await expect(checkOnline(brokenStore(), api, check(2), NOW)).rejects.toThrow('Failed to fetch')
-    expect(await checkOnline(brokenStore(), api, check(2), NOW)).toEqual(verdict('Valid'))
-    await checkOnline(brokenStore(), api, check(2), NOW)
+    await expect(checkOnline(broken, api, check(2), NOW)).rejects.toThrow('Failed to fetch')
+    expect(await checkOnline(broken, api, check(2), NOW)).toEqual(verdict('Valid'))
+    await checkOnline(broken, api, check(2), NOW)
     expect(api.ids[1]).toBe(api.ids[0])
     expect(api.ids[2]).not.toBe(api.ids[0])
   })
 
-  test('an admission that could not be noted does not lend its id to the next person', async () => {
-    const markUsed = vi.spyOn(store, 'markUsed').mockRejectedValueOnce(new DoorStoreError('no space'))
-    const api = server(verdict('Valid'), verdict('AlreadyUsed'))
-    expect(await checkOnline(store, api, check(1), NOW)).toEqual(verdict('Valid'))
-    expect(markUsed).toHaveBeenCalled()
+  test('without AbortSignal.timeout it still asks the server', async () => {
+    vi.stubGlobal(
+      'AbortSignal',
+      class extends AbortSignal {
+        static override timeout = undefined as never
+      },
+    )
+    expect(await checkOnline(store, server(verdict('AlreadyUsed')), check(1), NOW)).toEqual(verdict('AlreadyUsed'))
+  })
+
+  test('a copy of a ticket whose admission waits is already used, and the server is not asked', async () => {
+    await checkOffline(store, check(1), NOW)
+    const [waiting] = await store.waiting()
+    const api = server()
+    expect(await checkOnline(store, api, check(1), NOW + 60_000)).toMatchObject({
+      result: 'AlreadyUsed',
+      usedAt: iso('19:50'),
+      usedBy: 'Sara',
+    })
+    expect(api.validate).not.toHaveBeenCalled()
+    expect(await store.waiting()).toEqual([waiting])
+  })
+})
+
+describe('a store that fails once keeps the identity of the scan', () => {
+  const failOnce = (method: 'markUsed' | 'noteUsed' | 'scanIdFor') =>
+    vi.spyOn(store, method).mockRejectedValueOnce(new DoorStoreError('no space'))
+
+  test.each([
+    ['is noted at the next operation', false],
+    ['cannot be noted then either', true],
+  ])('an admission that could not be noted and %s: a copy does not get in offline', async (_, twice) => {
+    failOnce('markUsed')
+    if (twice) failOnce('noteUsed')
+    expect(await checkOnline(store, server(verdict('Valid')), check(1), NOW)).toEqual(verdict('Valid'))
+    expect(await checkOffline(store, check(1), NOW + 60_000)).toMatchObject({
+      result: 'AlreadyUsed',
+      ticket: { id: 'seat-1' },
+      usedAt: iso('19:50'),
+      usedBy: 'Sara',
+    })
+    expect(await store.waiting()).toEqual([])
+    // Noted by now: it does not depend on this tab any more.
+    await checkOffline(store, check(2), NOW)
+    expect((await store.readList(NOW))!.tickets[0]).toMatchObject({ status: 'Used', usedBy: 'Sara' })
+  })
+
+  test.each([false, true])('nor online: its check has another id (note failing again: %s)', async (twice) => {
+    failOnce('markUsed')
+    if (twice) failOnce('noteUsed')
+    const api = server(verdict('Valid'), noAnswer(), verdict('AlreadyUsed'))
+    await checkOnline(store, api, check(1), NOW)
+    await checkOnline(store, api, check(1), NOW).catch(() => undefined)
     await checkOnline(store, api, check(1), NOW)
     expect(api.ids[1]).not.toBe(api.ids[0])
+    expect(api.ids[2]).toBe(api.ids[1])
+  })
+
+  test('the id could not be stored and the answer was lost: online it is asked again with that id', async () => {
+    const stored = await idNow(1)
+    failOnce('scanIdFor')
+    const api = server(noAnswer(), verdict('Valid'))
+    await checkOnline(store, api, check(1), NOW).catch(() => undefined)
+    expect(await checkOnline(store, api, check(1), NOW)).toEqual(verdict('Valid'))
+    expect(api.ids[0]).not.toBe(stored)
+    expect(api.ids[1]).toBe(api.ids[0])
+  })
+
+  test('and offline it is queued with that id, so the server does not see a repeat', async () => {
+    await idNow(1)
+    failOnce('scanIdFor')
+    const api = server(noAnswer())
+    await checkOnline(store, api, check(1), NOW).catch(() => undefined)
+    expect(await checkOffline(store, check(1), NOW)).toMatchObject({ result: 'Valid' })
+    expect((await store.waiting()).map((s) => s.id)).toEqual(api.ids)
+  })
+
+  test('that id ends with the admission: once it is sent, a copy is another scan', async () => {
+    failOnce('scanIdFor')
+    const api = server(noAnswer(), verdict('AlreadyUsed'))
+    await checkOnline(store, api, check(1), NOW).catch(() => undefined)
+    await checkOffline(store, check(1), NOW)
+    const [{ id, scannedAt }] = await store.waiting()
+    const entry = { ticket: null, movieTitle: null, usedAt: null, usedBy: null }
+    await store.settle([{ id, result: 'Admitted', scannedAt, scannedBy: 'Sara', ...entry }])
+    await checkOnline(store, api, check(1), NOW)
+    expect(api.ids[1]).not.toBe(api.ids[0])
+  })
+
+  test('the id could not be stored and the server admits: valid, and noted', async () => {
+    failOnce('scanIdFor')
+    expect(await checkOnline(store, server(verdict('Valid')), check(1), NOW)).toEqual(verdict('Valid'))
+    expect(await checkOffline(store, check(1), NOW)).toMatchObject({ result: 'AlreadyUsed', usedBy: 'Sara' })
+  })
+
+  test('offline, a store that cannot give the id is an error', async () => {
+    failOnce('scanIdFor')
+    await expect(checkOffline(store, check(1), NOW)).rejects.toBeInstanceOf(DoorStoreError)
   })
 })
 
@@ -113,7 +211,7 @@ describe('checkOffline', () => {
   })
 
   test('valid once: stored with the time of the server and who scanned it, then already used', async () => {
-    await store.saveList(await dayList(), -3_600_000, await store.beginList())
+    await save(await dayList(), -3_600_000)
     const phoneClock = NOW + 3_600_000
     expect(await checkOffline(store, check(1), phoneClock)).toMatchObject({ result: 'Valid' })
     const [waiting] = await store.waiting()
@@ -151,7 +249,7 @@ describe('checkOffline', () => {
     const api = server(noAnswer())
     await checkOnline(store, api, check(1), NOW).catch(() => undefined)
     const entry = { status: 'Used', usedAt: iso('19:50'), usedBy: 'Sara', usedScanId: api.ids[0] } as const
-    await store.saveList(await dayList({ tickets: [await ticket(1, entry)] }), 0, await store.beginList())
+    await save(await dayList({ tickets: [await ticket(1, entry)] }))
     expect(await checkOffline(store, check(1), NOW)).toMatchObject({ result: 'Valid' })
     expect(await checkOffline(store, check(1), NOW)).toMatchObject({ result: 'AlreadyUsed' })
   })

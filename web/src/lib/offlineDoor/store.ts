@@ -1,9 +1,12 @@
 import { cinemaDate } from '../door'
 import { codeHash } from './decide'
-import type { DoorTicketList, ListedTicket, OfflineScan, OfflineScanResult, StoredList } from './types'
+import type { DoorConflict, DoorTicketList, ListedTicket, OfflineScan, OfflineScanResult, StoredList } from './types'
 
 /** Whether a ticket was still free for a scan, or else who had used it. */
 export type AdmitResult = { admitted: true } | { admitted: false; usedAt: string | null; usedBy: string | null }
+
+/** The id to check a code with, or who was let in with that ticket when the admission still waits to be sent. */
+export type ScanIdResult = { id: string } | { id: null; usedAt: string; usedBy: string }
 
 /**
  * What the door keeps on the phone, shared by its tabs. Every operation is one transaction that is over when its
@@ -12,51 +15,69 @@ export type AdmitResult = { admitted: true } | { admitted: false; usedAt: string
 export interface DoorStore {
   /**
    * The day's list with this phone's admissions in it: their tickets are used, and they count in the `inside` of their
-   * screening when the server's list did not have them. `null` without a list. One whose last screening has ended is
-   * deleted. `now` is this phone's clock.
+   * screening when the server's list did not have them. `null` without a list, or when its last screening has
+   * ended. `now` is this phone's clock, here and in the other operations.
    */
   readList(now?: number): Promise<StoredList | null>
-  /** To be called just before asking for the list: gives the turn that `saveList` needs. */
-  beginList(): Promise<number>
+  /**
+   * To be called just before asking for the list. Gives the turn that `saveList` needs and the day to ask for: the one
+   * of the list in use until its last screening ends, also after midnight, and `null`, the server's today, without one.
+   */
+  beginList(now?: number): Promise<{ turn: number; date: string | null }>
   /**
    * Stores the list asked for in `turn`, unless one of a later turn is stored or the list was deleted since. It frees
    * what this phone admitted before that turn, which it has if the server did. What waits to be sent is never freed.
+   * A list of another day is refused while the stored one is in use, except for the clock; when it takes its place, the
+   * ids of checks at screenings that it does not have are deleted.
    */
-  saveList(list: DoorTicketList, clockOffset: number, turn: number): Promise<void>
+  saveList(list: DoorTicketList, clockOffset: number, turn: number, now?: number): Promise<void>
   /**
    * Lets somebody in without the server: marks the ticket used and queues the scan to be sent. Not if this phone had let
-   * somebody in with it, or the list says that another scan used it.
+   * somebody in with it, the list says that another scan used it, or the id is no longer the one of `scanIdFor`.
    */
   admit(scan: OfflineScan): Promise<AdmitResult>
   /**
-   * Notes that the server admitted a scan. It is not admitted if this phone had already let somebody in with that very
-   * scan (another tab asked at the same time) or with one that waits to be sent.
+   * Notes that the server admitted a scan. It is not admitted if its id is no longer the one of `scanIdFor`, because
+   * another tab asked with it at the same time and was first, or if somebody was let in with a scan that waits to be sent.
    */
   markUsed(scan: OfflineScan): Promise<AdmitResult>
   /**
-   * The id for checking a code at a screening. It is stored before it is given, and is the same until the scan ends:
-   * with `admit`, `markUsed` or `forgetScanId`.
+   * Like `markUsed` for a scan whose person is already in or whose id could not be stored: its id is not looked at.
    */
-  scanIdFor(code: string, screeningId: string): Promise<string>
+  noteUsed(scan: OfflineScan): Promise<AdmitResult>
+  /**
+   * The id for checking a code at a screening. It is stored before it is given, and is the same until the scan ends:
+   * with `admit`, `markUsed` or `forgetScanId`. `known` is one already used that could not be stored: it takes the place
+   * of the stored one. There is none while an admission of the ticket to that screening waits to be sent: the server
+   * would take it for unused, and then the admission for a repeat.
+   */
+  scanIdFor(code: string, screeningId: string, known?: string): Promise<ScanIdResult>
   forgetScanId(code: string, screeningId: string): Promise<void>
   /** The admissions to send, in the order they were made. */
   waiting(): Promise<OfflineScan[]>
-  /** Stops sending the scans that have a result, whichever it is, and deletes their codes. The others keep waiting. */
-  settle(results: Pick<OfflineScanResult, 'id'>[]): Promise<void>
-  /** Deletes the list, for signing out. What waits to be sent stays. */
+  /**
+   * Stops sending the scans that have a result and deletes their codes. Any result but Admitted is kept as a conflict,
+   * in the same transaction. The scans without a result keep waiting.
+   */
+  settle(results: OfflineScanResult[]): Promise<void>
+  /** The conflicts nobody has closed yet, of any tab and any account, in the order of the admissions. */
+  conflicts(): Promise<DoorConflict[]>
+  /** Closes the conflict of a scan, by its id. */
+  closeConflict(id: string): Promise<void>
+  /** Deletes the list, for signing out. What waits to be sent and the conflicts stay. */
   clearList(): Promise<void>
 }
 
-export const DOOR_TABLES = ['state', 'admissions', 'scanIds'] as const
+export const DOOR_TABLES = ['state', 'admissions', 'scanIds', 'conflicts'] as const
 export type DoorTable = (typeof DOOR_TABLES)[number]
 
 /** A transaction over the tables. Between its operations nothing else may be awaited: IndexedDB would close it. */
 export interface DoorTransaction {
   get<T>(table: DoorTable, key: string): Promise<T | undefined>
   getAll<T>(table: DoorTable): Promise<T[]>
+  getAllKeys(table: DoorTable): Promise<string[]>
   put(table: DoorTable, key: string, value: unknown): Promise<unknown>
   delete(table: DoorTable, key: string): Promise<unknown>
-  clear(table: DoorTable): Promise<unknown>
 }
 
 /** Runs `work` in one transaction and resolves once it is committed. If anything fails, nothing of it is stored. */
@@ -80,6 +101,15 @@ interface AdmissionRow extends Omit<OfflineScan, 'code'> {
   code: string | null
   turn: number
 }
+
+/** Table `conflicts`, by scan id. */
+interface ConflictRow {
+  conflict: DoorConflict
+  turn: number
+}
+
+/** Table `scanIds`: the id under the code hash and the screening. */
+const scanKey = (hash: string, screeningId: string) => `${hash} ${screeningId}`
 
 /** Counts turns in table `state`: `turn` is the last one given, `listTurn` the one of the list stored or deleted. */
 async function nextTurn(tx: DoorTransaction): Promise<number> {
@@ -125,45 +155,69 @@ function withAdmissions({ list, clockOffset }: ListRow, admissions: AdmissionRow
   return { ...list, screenings, tickets, clockOffset }
 }
 
-async function deleteList(tx: DoorTransaction): Promise<void> {
-  await tx.delete('state', 'list')
-  await tx.put('state', 'listTurn', await nextTurn(tx))
-  for (const row of await tx.getAll<AdmissionRow>('admissions')) {
-    if (row.code === null) await tx.delete('admissions', row.codeHash)
-  }
-}
-
 const usedBy = (row: AdmissionRow): AdmitResult => ({
   admitted: false,
   usedAt: row.scannedAt,
   usedBy: row.scannedByName,
 })
 
-const scanKey = (hash: string, screeningId: string) => `${hash} ${screeningId}`
+/** Who used a ticket, for a scan that comes late: this phone, or else what the list says. */
+async function usedEntry(tx: DoorTransaction, hash: string): Promise<AdmitResult> {
+  const own = await tx.get<AdmissionRow>('admissions', hash)
+  if (own) return usedBy(own)
+  const ticket = (await tx.get<ListRow>('state', 'list'))?.list.tickets.find((t) => t.codeHash === hash)
+  return { admitted: false, usedAt: ticket?.usedAt ?? null, usedBy: ticket?.usedBy ?? null }
+}
+
+/** Ends the id of a scan if it still is the one stored for its code, and says so. */
+async function consumeId(tx: DoorTransaction, hash: string, scan: OfflineScan): Promise<boolean> {
+  const key = scanKey(hash, scan.screeningId)
+  if ((await tx.get<string>('scanIds', key)) !== scan.id) return false
+  await tx.delete('scanIds', key)
+  return true
+}
+
+/** Marks the ticket of a scan that the server admitted, unless an admission with it waits to be sent. */
+async function markInside(tx: DoorTransaction, hash: string, scan: OfflineScan): Promise<AdmitResult> {
+  const own = await tx.get<AdmissionRow>('admissions', hash)
+  if (own && own.code !== null) return usedBy(own)
+  const admission: AdmissionRow = { ...scan, code: null, codeHash: hash, turn: await nextTurn(tx) }
+  await tx.put('admissions', hash, admission)
+  return { admitted: true }
+}
 
 /** The rules of the store, over whatever runs its transactions. */
 export function createDoorStore(run: RunTransaction): DoorStore {
   return {
-    async readList(now = Date.now()) {
-      const stored = await run('readonly', async (tx) => {
+    readList: (now = Date.now()) =>
+      run('readonly', async (tx) => {
         const row = await tx.get<ListRow>('state', 'list')
-        return row && { over: isOver(row, now), list: withAdmissions(row, await tx.getAll('admissions')) }
-      })
-      if (!stored?.over) return stored?.list ?? null
-      await run('readwrite', async (tx) => {
+        return row && !isOver(row, now) ? withAdmissions(row, await tx.getAll('admissions')) : null
+      }),
+
+    beginList: (now = Date.now()) =>
+      run('readwrite', async (tx) => {
         const row = await tx.get<ListRow>('state', 'list')
-        if (!row || !isOver(row, now)) return
-        await deleteList(tx)
-        await tx.clear('scanIds')
-      })
-      return null
-    },
+        return { turn: await nextTurn(tx), date: row && !isOver(row, now) ? row.list.date : null }
+      }),
 
-    beginList: () => run('readwrite', nextTurn),
-
-    saveList: (list, clockOffset, turn) =>
+    saveList: (list, clockOffset, turn, now = Date.now()) =>
       run('readwrite', async (tx) => {
         if (turn <= ((await tx.get<number>('state', 'listTurn')) ?? 0)) return
+        const stored = await tx.get<ListRow>('state', 'list')
+        if (stored && stored.list.date !== list.date) {
+          // By the newer difference between the clocks: the stored one may be why the wrong day was asked for.
+          const corrected: ListRow = { ...stored, clockOffset }
+          if (!isOver(corrected, now)) {
+            await tx.put('state', 'list', corrected)
+            return
+          }
+          const screenings = new Set(list.screenings.map((s) => s.id))
+          for (const key of await tx.getAllKeys('scanIds')) {
+            // One of a screening on the new list can be of a check that is waiting for its answer right now.
+            if (!screenings.has(key.slice(key.indexOf(' ') + 1))) await tx.delete('scanIds', key)
+          }
+        }
         await tx.put('state', 'list', { list, clockOffset } satisfies ListRow)
         await tx.put('state', 'listTurn', turn)
         // The browser may have emptied the store since the turn was given: the next ones still have to be later.
@@ -183,33 +237,40 @@ export function createDoorStore(run: RunTransaction): DoorStore {
         if (ticket?.status === 'Used' && ticket.usedScanId !== scan.id) {
           return { admitted: false, usedAt: ticket.usedAt, usedBy: ticket.usedBy }
         }
+        if (!(await consumeId(tx, hash, scan))) return usedEntry(tx, hash)
         const admission: AdmissionRow = { ...scan, code: scan.code.trim(), codeHash: hash, turn: await nextTurn(tx) }
         await tx.put('admissions', hash, admission)
-        await tx.delete('scanIds', scanKey(hash, scan.screeningId))
         return { admitted: true }
       })
     },
 
     async markUsed(scan) {
       const hash = await codeHash(scan.code)
-      return run('readwrite', async (tx): Promise<AdmitResult> => {
-        const own = await tx.get<AdmissionRow>('admissions', hash)
-        await tx.delete('scanIds', scanKey(hash, scan.screeningId))
-        if (own && (own.code !== null || own.id === scan.id)) return usedBy(own)
-        const admission: AdmissionRow = { ...scan, code: null, codeHash: hash, turn: await nextTurn(tx) }
-        await tx.put('admissions', hash, admission)
-        return { admitted: true }
+      return run('readwrite', async (tx) =>
+        (await consumeId(tx, hash, scan)) ? markInside(tx, hash, scan) : usedEntry(tx, hash),
+      )
+    },
+
+    async noteUsed(scan) {
+      const hash = await codeHash(scan.code)
+      return run('readwrite', async (tx) => {
+        await consumeId(tx, hash, scan)
+        return markInside(tx, hash, scan)
       })
     },
 
-    async scanIdFor(code, screeningId) {
-      const key = scanKey(await codeHash(code), screeningId)
-      return run('readwrite', async (tx) => {
-        const known = await tx.get<string>('scanIds', key)
-        if (known) return known
-        const id = newScanId()
-        await tx.put('scanIds', key, id)
-        return id
+    async scanIdFor(code, screeningId, known) {
+      const hash = await codeHash(code)
+      const key = scanKey(hash, screeningId)
+      return run('readwrite', async (tx): Promise<ScanIdResult> => {
+        const own = await tx.get<AdmissionRow>('admissions', hash)
+        if (own && own.code !== null && own.screeningId === screeningId) {
+          return { id: null, usedAt: own.scannedAt, usedBy: own.scannedByName }
+        }
+        const stored = await tx.get<string>('scanIds', key)
+        const id = known ?? stored ?? newScanId()
+        if (id !== stored) await tx.put('scanIds', key, id)
+        return { id }
       })
     },
 
@@ -229,14 +290,46 @@ export function createDoorStore(run: RunTransaction): DoorStore {
 
     settle: (results) =>
       run('readwrite', async (tx) => {
-        const settled = new Set(results.map((result) => result.id))
-        for (const row of await tx.getAll<AdmissionRow>('admissions')) {
-          if (row.code === null || !settled.has(row.id)) continue
+        const resultOf = new Map(results.map((result) => [result.id, result]))
+        const list = (await tx.get<ListRow>('state', 'list'))?.list
+        const rows = await tx.getAll<AdmissionRow>('admissions')
+        for (const row of rows.sort((a, b) => a.turn - b.turn)) {
+          const answer = resultOf.get(row.id)
+          if (row.code === null || !answer) continue
+          const turn = await nextTurn(tx)
           // Still used on this phone until a list asked for after this answer says so itself.
-          await tx.put('admissions', row.codeHash, { ...row, code: null, turn: await nextTurn(tx) })
+          await tx.put('admissions', row.codeHash, { ...row, code: null, turn })
+          const { result } = answer
+          if (result === 'Admitted') continue
+          // The server names no ticket when it does not know the code. The phone may still know which seat it was.
+          const listed = list?.tickets.find((t) => t.codeHash === row.codeHash)
+          const conflict: DoorConflict = {
+            ...answer,
+            result,
+            screeningId: row.screeningId,
+            ticket: answer.ticket ?? (listed ? { id: listed.seatId, row: listed.row, number: listed.number } : null),
+            movieTitle: answer.movieTitle ?? list?.screenings.find((s) => s.id === row.screeningId)?.movieTitle ?? null,
+          }
+          await tx.put('conflicts', row.id, { conflict, turn } satisfies ConflictRow)
         }
       }),
 
-    clearList: () => run('readwrite', deleteList),
+    conflicts: () =>
+      run('readonly', async (tx) =>
+        (await tx.getAll<ConflictRow>('conflicts')).sort((a, b) => a.turn - b.turn).map((row) => row.conflict),
+      ),
+
+    closeConflict: async (id) => {
+      await run('readwrite', (tx) => tx.delete('conflicts', id))
+    },
+
+    clearList: () =>
+      run('readwrite', async (tx) => {
+        await tx.delete('state', 'list')
+        await tx.put('state', 'listTurn', await nextTurn(tx))
+        for (const row of await tx.getAll<AdmissionRow>('admissions')) {
+          if (row.code === null) await tx.delete('admissions', row.codeHash)
+        }
+      }),
   }
 }

@@ -47,10 +47,11 @@ export const doorApi = {
       signal,
     }),
   /**
-   * What the phone needs to check today's tickets by itself. The server says which day is today: a phone whose clock is
-   * wrong would ask for another one.
+   * What the phone needs to check a day's tickets by itself. With `null` the server says which day is today: a phone
+   * whose clock is wrong would ask for another one.
    */
-  tickets: (signal?: AbortSignal) => apiFetch<DoorTicketList>('/api/door/tickets', { signal }),
+  tickets: (date: string | null, signal?: AbortSignal) =>
+    apiFetch<DoorTicketList>(`/api/door/tickets${date ? `?date=${encodeURIComponent(date)}` : ''}`, { signal }),
   /** Sends up to 200 admissions made without the server. Match the results by id: there can be fewer than scans. */
   sendOfflineScans: (scans: OfflineScan[], signal?: AbortSignal) =>
     apiFetch<OfflineScanResult[]>('/api/door/offline-scans', {

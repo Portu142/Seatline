@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { ApiError } from '../api'
+import { ApiError, isNoAnswer } from '../api'
 import { serverNow } from './decide'
 import { memoryStore } from './memoryStore'
 import type { DoorStore } from './store'
-import { downloadList, sendWaiting } from './sync'
-import { at, dayList, iso, scan } from './testKit'
+import { downloadList, SENDER_PATIENCE_MS, sendWaiting } from './sync'
+import { at, dayList, iso, NIGHT, scan, screening } from './testKit'
 import type { DoorTicketList, OfflineScan, OfflineScanResult } from './types'
 
 const resultOf = ({ id, scannedAt }: OfflineScan): OfflineScanResult => ({
@@ -43,7 +43,7 @@ describe('downloadList', () => {
     })
     await downloadList(store, { tickets })
     expect(limit).toHaveBeenCalledWith(30_000)
-    expect(tickets).toHaveBeenCalledWith(limit.mock.results[0].value)
+    expect(tickets).toHaveBeenCalledWith(null, limit.mock.results[0].value)
     const stored = (await store.readList())!
     expect(stored.clockOffset + wrong).toBe(0)
     expect(serverNow(stored, at('20:00') + wrong)).toBe(at('20:00'))
@@ -57,10 +57,50 @@ describe('downloadList', () => {
     const tickets = vi.fn(() => waiting)
     const download = downloadList(store, { tickets })
     await vi.waitFor(() => expect(tickets).toHaveBeenCalled())
-    await store.markUsed(scan(1, 'scan-1'))
+    await store.noteUsed(scan(1, 'scan-1'))
     answer(await dayList({ asOf: iso('19:59') }))
     await download
     expect((await store.readList(at('19:59')))!.tickets[0]).toMatchObject({ status: 'Used', usedScanId: 'scan-1' })
+  })
+
+  test('after midnight it asks for the day in use, and for the new one when its last screening has ended', async () => {
+    const late = screening(NIGHT, '23:00', '23:50', { endsAt: iso('01:10', '2026-12-26') })
+    const days: Record<string, DoorTicketList> = {
+      '2026-12-25': await dayList({ screenings: [late] }),
+      '2026-12-26': await dayList({ date: '2026-12-26' }),
+    }
+    const asked: (string | null)[] = []
+    const download = async (now: number) => {
+      vi.useFakeTimers({ toFake: ['Date'], now })
+      await downloadList(store, {
+        tickets: async (date) => {
+          asked.push(date)
+          return {
+            ...days[date ?? (now < at('00:00', '2026-12-26') ? '2026-12-25' : '2026-12-26')],
+            asOf: new Date(now).toISOString(),
+          }
+        },
+      })
+      return (await store.readList(at('19:45')))!.date
+    }
+    expect(await download(at('23:59'))).toBe('2026-12-25')
+    expect(await download(at('01:09', '2026-12-26'))).toBe('2026-12-25')
+    expect(await download(at('01:10', '2026-12-26'))).toBe('2026-12-26')
+    expect(asked).toEqual([null, '2026-12-25', null])
+  })
+
+  test.each([
+    ['the phone was suspended', 31_000],
+    ['its clock was put back', -3_600_000],
+  ])('a list that arrives when %s is thrown away, as no answer', async (_, passed) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: at('19:42') })
+    const tickets = async () => {
+      vi.setSystemTime(at('19:42') + passed)
+      return dayList()
+    }
+    const failure: unknown = await downloadList(store, { tickets }).catch((e: unknown) => e)
+    expect(isNoAnswer(failure)).toBe(true)
+    expect(await store.readList(at('19:45'))).toBeNull()
   })
 
   test('a failed download keeps the list there was', async () => {
@@ -72,7 +112,11 @@ describe('downloadList', () => {
 
 describe('sendWaiting', () => {
   const admitMany = async (count: number) => {
-    for (let n = 1; n <= count; n++) await store.admit(scan(n, `scan-${n}`))
+    for (let n = 1; n <= count; n++) {
+      const { id, code, screeningId } = scan(n, `scan-${n}`)
+      await store.scanIdFor(code, screeningId, id)
+      await store.admit(scan(n, id))
+    }
   }
 
   test('nothing waiting: nothing is sent', async () => {
@@ -163,5 +207,37 @@ describe('sendWaiting', () => {
     answer()
     expect((await first).results).toHaveLength(1)
     expect(sendOfflineScans).toHaveBeenCalledTimes(1)
+  })
+
+  test('a sender that was suspended with the turn does not stop the others for ever, and its late answer adds nothing', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    await admitMany(1)
+    const answers: (() => void)[] = []
+    const sendOfflineScans = vi.fn(
+      (scans: OfflineScan[]) =>
+        new Promise<OfflineScanResult[]>((resolve) => {
+          answers.push(() => resolve(scans.map((s) => ({ ...resultOf(s), result: 'Repeated' as const }))))
+        }),
+    )
+    const nothing = { results: [], error: null }
+    const suspended = sendWaiting(store, { sendOfflineScans })
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    expect(await sendWaiting(store, { sendOfflineScans })).toEqual(nothing)
+    vi.advanceTimersByTime(SENDER_PATIENCE_MS - 1)
+    expect(await sendWaiting(store, { sendOfflineScans })).toEqual(nothing)
+    vi.advanceTimersByTime(1)
+    const other = sendWaiting(store, { sendOfflineScans })
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    // The same scan with the same id, which the server answers in the same way.
+    expect(sendOfflineScans.mock.calls[1][0]).toEqual(sendOfflineScans.mock.calls[0][0])
+    answers[1]()
+    expect((await other).results).toHaveLength(1)
+    await store.closeConflict('scan-1')
+
+    answers[0]()
+    expect((await suspended).error).toBeNull()
+    expect(await store.conflicts()).toEqual([])
+    expect(await store.waiting()).toEqual([])
+    expect(sendOfflineScans).toHaveBeenCalledTimes(2)
   })
 })

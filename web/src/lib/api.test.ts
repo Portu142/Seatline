@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { ApiError, apiFetch, currentAccessToken, isNoAnswer, refreshSession, tokens, type AuthResponse } from './api'
+import {
+  ApiError,
+  apiFetch,
+  currentAccessToken,
+  isNoAnswer,
+  refreshSession,
+  renewSession,
+  tokens,
+  type AuthResponse,
+} from './api'
 
 function memoryStorage(): Storage {
   const items = new Map<string, string>()
@@ -260,8 +269,9 @@ describe('apiFetch with a signal', () => {
     const result = apiFetch('/api/x', { signal: limit.signal }).catch((e: unknown) => e)
     ;(await next(1)).answer(json({}, 401))
     const renewal = await next(2)
-    expect(renewal).toMatchObject({ path: '/api/auth/refresh', signal: null })
+    expect(renewal.path).toBe('/api/auth/refresh')
     limit.abort(timedOut())
+    expect(renewal.signal?.aborted).toBe(false)
     expect(isNoAnswer(await result)).toBe(true)
 
     renewal.answer(json(pair('2')))
@@ -334,5 +344,69 @@ describe('two tabs', () => {
     expect(sent.map((request) => request.body)).toEqual([{ refreshToken: 'refresh-1' }, { refreshToken: 'refresh-1' }])
     for (const request of sent) request.answer(json({}, 503))
     expect(await Promise.all(renewals)).toEqual([null, null, null])
+  })
+})
+
+describe('the limit of a renewal', () => {
+  const sessionChanges: (AuthResponse | null)[] = []
+  let limit: AbortController
+  beforeEach(() => {
+    limit = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => limit.signal)
+    vi.stubGlobal('localStorage', memoryStorage())
+    sessionChanges.length = 0
+    tokens.subscribe((session) => sessionChanges.push(session))
+    tokens.store(staleSession)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  const kept = () => {
+    expect(tokens.refreshToken).toBe('refresh-1')
+    expect(sessionChanges).toEqual([])
+  }
+
+  // heldFetch fails with a plain AbortError, like the browsers that do not give the reason of the signal.
+  test('after 15 seconds without an answer it gives up, keeps the session, and the next one asks again', async () => {
+    const { next } = heldFetch()
+    const renewal = renewSession()
+    await next(1)
+    expect(AbortSignal.timeout).toHaveBeenCalledWith(15_000)
+    limit.abort(timedOut())
+    expect(await renewal).toEqual({ session: null, unanswered: true })
+    kept()
+
+    limit = new AbortController()
+    const again = renewSession()
+    ;(await next(2)).answer(json(pair('2')))
+    expect((await again).session?.accessToken).toBe('access-2')
+  })
+
+  test('the wait for a tab that holds the turn counts too, and nothing is asked', async () => {
+    let release!: () => void
+    const suspended = navigator.locks.request(
+      'seatline.renewal',
+      () => new Promise<void>((resolve) => (release = resolve)),
+    )
+    await vi.waitFor(() => expect(release).toBeDefined())
+    const { sent } = heldFetch()
+    const renewal = renewSession()
+    await quiet()
+    limit.abort(timedOut())
+    expect(await renewal).toEqual({ session: null, unanswered: true })
+    expect(sent).toHaveLength(0)
+    kept()
+    release()
+    await suspended
+  })
+
+  test('a new session that the browser refuses to store is no session, not a failure', async () => {
+    vi.stubGlobal('fetch', async () => json(pair('2')))
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    expect(await refreshSession()).toBeNull()
+    kept()
   })
 })

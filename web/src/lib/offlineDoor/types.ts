@@ -62,6 +62,12 @@ export interface OfflineScanResult {
   usedBy: string | null
 }
 
+/** An admission that the server could not simply record. The door shows it until somebody closes it. */
+export interface DoorConflict extends Omit<OfflineScanResult, 'result'> {
+  result: Exclude<OfflineScanResult['result'], 'Admitted'>
+  screeningId: string
+}
+
 /** A code with the shape of a ticket that is not on the phone's list, which is of `listAt`. It admits nobody. */
 export interface NotInListVerdict extends Omit<TicketVerdict, 'result' | 'reason'> {
   result: 'NotValid'
