@@ -352,6 +352,21 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
     private Task<List<Guid>> UpcomingScreeningsAsync() => WithDbAsync(db => db.Screenings
         .Where(s => s.StartsAt > demo.Now.AddDays(1)).OrderBy(s => s.StartsAt).Select(s => s.Id).ToListAsync(Ct));
 
+    /// <summary>The first upcoming screening with at least <paramref name="count"/> free seats, and those seats.</summary>
+    private async Task<(Guid Screening, List<Guid> Seats)> ScreeningWithFreeSeatsAsync(int count)
+    {
+        foreach (var screening in await UpcomingScreeningsAsync())
+        {
+            var seats = await FreeSeatsAsync(screening);
+            if (seats.Count >= count)
+            {
+                return (screening, seats);
+            }
+        }
+
+        throw new InvalidOperationException($"No upcoming screening has {count} free seats.");
+    }
+
     // --- What is erased ------------------------------------------------------------------------
 
     [Fact]
@@ -912,8 +927,8 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
     public async Task A_reset_during_purchases_leaves_a_clean_demo()
     {
         const int Buyers = 20;
-        var screening = (await UpcomingScreeningsAsync())[0];
-        var seats = await FreeSeatsAsync(screening);
+        // The demo sells some screenings nearly out, and which one comes first depends on the day.
+        var (screening, seats) = await ScreeningWithFreeSeatsAsync(Buyers);
         var clients = new List<HttpClient>();
         for (var i = 0; i < Buyers; i++)
         {
