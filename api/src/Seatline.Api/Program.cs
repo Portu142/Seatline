@@ -181,6 +181,7 @@ services.AddScoped<RequestLanguage>();
 services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
 services.AddScoped<DoorTickets>();
+services.AddScoped<OfflineScans>();
 services.AddScoped<SalesQueries>();
 services.AddScoped<OverviewQueries>();
 services.AddScoped<SeatSalesQueries>();
@@ -253,6 +254,16 @@ services.AddOptions<RateLimiterOptions>().Configure<IConfiguration, DemoPrivacy>
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = doorScansPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+            }));
+
+    var offlineScansPerMinute = config.GetValue("RateLimiting:OfflineScanRequestsPerMinute", 30);
+    options.AddPolicy(OfflineScans.RateLimitPolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            RateLimitPartitions.ForUser(context, privacy),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = offlineScansPerMinute,
                 Window = TimeSpan.FromMinutes(1),
             }));
 });

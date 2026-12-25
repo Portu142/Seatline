@@ -40,6 +40,7 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `RateLimiting__AuthRequestsPerMinute` | no | Login, register, refresh and demo reset requests per IP per minute (default 20). [Check the client address](#check-the-client-address) on the first deploy: if it is a proxy's, all visitors share the limit |
 | `RateLimiting__HoldRequestsPerMinute` | no | Seat hold, quote, checkout and cancel requests per signed-in user per minute (default 30). In a [public demo](#public-demo) the three demo accounts are counted per account and client address |
 | `RateLimiting__DoorRequestsPerMinute` | no | Door validations per signed-in user per minute (default 120); over it the API answers 429. Demo accounts of a public demo: as above |
+| `RateLimiting__OfflineScanRequestsPerMinute` | no | Sendings of admissions made at the door without a connection, up to 200 in each, per signed-in user per minute (default 30). Demo accounts of a public demo: as above |
 | `Web__BaseUrl` | yes for payments | Public web URL (no trailing slash). Stripe and the simulated payment page send the customer back here |
 | `Stripe__SecretKey` | no | Stripe **test** key (`sk_test_...`). Empty = simulated payments. Any other prefix makes the API refuse to start |
 | `Stripe__WebhookSecret` | if key set | Signing secret (`whsec_...`) of the webhook endpoint below |

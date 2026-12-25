@@ -44,6 +44,12 @@ public static class AdvisoryLocks
     /// </summary>
     public static long HallChanges() => Key("hall-changes", Guid.Empty, Guid.Empty);
 
+    /// <summary>
+    /// One sending of an offline scan at a time, so two that carry the same id cannot both find it unused. Taken before
+    /// any row lock, on a connection that locks nothing else.
+    /// </summary>
+    public static long OfflineScan(Guid scanId) => Key("offline-scan", scanId, Guid.Empty);
+
     /// <summary>One startup backfill of tickets and confirmation emails at a time, across API instances.</summary>
     public static long TicketBackfill() => Key("ticket-backfill", Guid.Empty, Guid.Empty);
 

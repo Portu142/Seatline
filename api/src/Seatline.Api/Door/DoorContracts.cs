@@ -96,6 +96,46 @@ public sealed record DoorTicketDto(
     string? UsedBy,
     Guid? UsedScanId);
 
+/// <summary>
+/// An admission a phone made without a connection. <see cref="Id"/> identifies the scan and is the one its online checks
+/// carried. <see cref="ScannedById"/> and <see cref="ScannedByName"/> are only what the phone says: the account that
+/// sends it is recorded in any case.
+/// </summary>
+public sealed record OfflineScanDto(
+    Guid Id, Guid ScreeningId, string Code, DateTimeOffset ScannedAt, Guid ScannedById, string ScannedByName);
+
+/// <summary>
+/// What became of the scan <see cref="Id"/>; sending it again gives the same answer. <see cref="Result"/> is one of
+/// <see cref="OfflineScanResults"/>. <see cref="ScannedAt"/> is the time recorded, which corrects an impossible one.
+/// <see cref="UsedAt"/> and <see cref="UsedBy"/> are the entry the ticket already had: always with
+/// <see cref="OfflineScanResults.Repeated"/>, sometimes with <see cref="OfflineScanResults.Cancelled"/>.
+/// <see cref="Ticket"/> and <see cref="MovieTitle"/> are null when the code is of no ticket.
+/// </summary>
+public sealed record OfflineScanResultDto(
+    Guid Id,
+    string Result,
+    SeatRefDto? Ticket,
+    string? MovieTitle,
+    DateTimeOffset ScannedAt,
+    string ScannedBy,
+    DateTimeOffset? UsedAt,
+    string? UsedBy);
+
+public static class OfflineScanResults
+{
+    /// <summary>The ticket is used by this scan, now or since an earlier sending or an online check.</summary>
+    public const string Admitted = "Admitted";
+
+    /// <summary>Another scan had used the ticket: it was let in twice.</summary>
+    public const string Repeated = "Repeated";
+
+    /// <summary>It was let in although the ticket or its screening is cancelled.</summary>
+    public const string Cancelled = "Cancelled";
+
+    /// <summary>The server does not accept the scan; nothing changed.</summary>
+    public const string Rejected = "Rejected";
+}
+
 /// <summary>Box office occupancy of a screening; <c>Held</c> counts live holds.</summary>
 public sealed record OccupancyDto(
     Guid ScreeningId,

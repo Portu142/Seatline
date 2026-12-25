@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -12,7 +13,7 @@ namespace Seatline.Api.Controllers;
 [Authorize(Policy = AuthPolicies.Door)]
 [Produces("application/json")]
 public sealed class DoorController(
-    DoorValidation validation, OccupancyQueries occupancy, DoorTickets tickets) : ControllerBase
+    DoorValidation validation, OccupancyQueries occupancy, DoorTickets tickets, OfflineScans offlineScans) : ControllerBase
 {
     /// <summary>Scheduled screenings of a day (default today, cinema time) with sold and inside counts.</summary>
     [HttpGet("screenings")]
@@ -61,5 +62,30 @@ public sealed class DoorController(
         return verdict is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.")
             : verdict;
+    }
+
+    /// <summary>
+    /// Receives the admissions a phone made without a connection, 1 to 200 (validators and admins; any of them can send
+    /// another's). Answers one result per scan, in order: <c>Admitted</c>, <c>Repeated</c>, <c>Cancelled</c> or
+    /// <c>Rejected</c>. Sending the same scans again changes nothing and gives the same results. A scan that could not
+    /// be handled now has no result, and the phone must keep it and send it again.
+    /// </summary>
+    [HttpPost("offline-scans")]
+    [EnableRateLimiting(OfflineScans.RateLimitPolicy)]
+    [ProducesResponseType<OfflineScanResultDto[]>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<IReadOnlyList<OfflineScanResultDto>>> SendOfflineScans(
+        [MinLength(1), MaxLength(OfflineScans.MaxPerSending)] OfflineScanDto[] scans, CancellationToken ct)
+    {
+        if (scans.Any(scan => scan is null))
+        {
+            ModelState.AddModelError(nameof(scans), "A scan must not be null.");
+            return ValidationProblem(ModelState);
+        }
+
+        return Ok(await offlineScans.ReceiveAsync(scans, User.GetUserId(), ct));
     }
 }
