@@ -180,6 +180,7 @@ services.AddHttpContextAccessor();
 services.AddScoped<RequestLanguage>();
 services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
+services.AddScoped<DoorTickets>();
 services.AddScoped<SalesQueries>();
 services.AddScoped<OverviewQueries>();
 services.AddScoped<SeatSalesQueries>();

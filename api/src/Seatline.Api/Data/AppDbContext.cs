@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Seatline.Api.Activity;
 using Seatline.Api.Catalog;
 using Seatline.Api.Demo;
+using Seatline.Api.Door;
 using Seatline.Api.Emails;
 using Seatline.Api.Payments;
 using Seatline.Api.Pricing;
@@ -32,6 +33,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<OrderSeat> OrderSeats => Set<OrderSeat>();
 
     public DbSet<Ticket> Tickets => Set<Ticket>();
+
+    public DbSet<OfflineConflict> OfflineConflicts => Set<OfflineConflict>();
 
     public DbSet<TicketType> TicketTypes => Set<TicketType>();
 
@@ -76,6 +79,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
         ConfigureOrders(builder);
         ConfigureRefunds(builder);
         ConfigureTickets(builder);
+        ConfigureOfflineConflicts(builder);
         ConfigureOutbox(builder);
         ConfigureActivity(builder);
         ConfigureDemo(builder);
@@ -160,6 +164,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             ticket.Property(t => t.Row).HasMaxLength(1).IsRequired();
             ticket.Property(t => t.Status).HasConversion<string>().HasMaxLength(16);
             ticket.Property(t => t.PaidPrice).HasColumnType("numeric(10,2)");
+            ticket.Property(t => t.UsedReportedBy).HasMaxLength(100);
             ticket.HasOne<TicketType>()
                 .WithMany()
                 .HasForeignKey(t => t.TicketTypeId)
@@ -183,6 +188,27 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
                 .WithMany()
                 .HasForeignKey(t => t.RefundId)
                 .OnDelete(DeleteBehavior.NoAction);
+        });
+    }
+
+    private static void ConfigureOfflineConflicts(ModelBuilder builder)
+    {
+        builder.Entity<OfflineConflict>(conflict =>
+        {
+            conflict.ToTable("OfflineConflicts", t => t.HasCheckConstraint(
+                "CK_OfflineConflicts_kind",
+                $"\"Kind\" IN ('{OfflineConflictKinds.Repeated}', '{OfflineConflictKinds.Cancelled}')"));
+            conflict.HasKey(c => c.Id);
+            conflict.Property(c => c.Id).ValueGeneratedNever();
+            conflict.Property(c => c.Kind).HasMaxLength(16).IsRequired();
+            conflict.Property(c => c.ScannedBy).HasMaxLength(100).IsRequired();
+
+            // The only foreign key: a conflict goes with its ticket, and none can be written for a ticket that a demo
+            // reset has just erased. The screening and the account are plain ids, as in the ticket itself.
+            conflict.HasOne<Ticket>()
+                .WithMany()
+                .HasForeignKey(c => c.TicketId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

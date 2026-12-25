@@ -409,11 +409,18 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         await OkAsync(admin.PostAsJsonAsync(
             "/api/admin/counter-sales",
             new CounterSaleRequest(hold.HoldId, [], null, PaymentMethods.Cash, "someone@example.com", null), Ct));
+        await ExecuteAsync(
+            """
+            INSERT INTO "OfflineConflicts" ("Id", "TicketId", "ScreeningId", "Kind", "ScannedAt", "ScannedBy", "SentByUserId", "ReceivedAt")
+                SELECT gen_random_uuid(), "Id", "ScreeningId", 'repeated', now(), 'Sara', gen_random_uuid(), now() FROM "Tickets" LIMIT 1
+            """);
+        Assert.Equal(1, await WithDbAsync(db => db.OfflineConflicts.CountAsync(Ct)));
 
         await Reset.RunNowAsync(Ct);
 
         await AssertCleanDemoAsync();
         Assert.Equal(0, await WithDbAsync(db => db.ActivityEntries.CountAsync(Ct)));
+        Assert.Equal(0, await WithDbAsync(db => db.OfflineConflicts.CountAsync(Ct)));
         Assert.Equal(demo.Now, (await MarkAsync())!.LastResetAt);
         using var again = await SignInAsync("admin@seatline.dev");
         await OkAsync(again.GetAsync("/api/admin/users", Ct));

@@ -3,8 +3,13 @@ using Seatline.Api.Reservations;
 
 namespace Seatline.Api.Door;
 
-/// <summary>A code read at the door for the screening the door is admitting (both required: a missing one is a 400).</summary>
-public sealed record ValidateTicketRequest([Required] Guid? ScreeningId, [Required, MaxLength(256)] string Code);
+/// <summary>
+/// A code read at the door for the screening the door is admitting (both required: a missing one is a 400).
+/// <see cref="ScanId"/> identifies the scan: sent again because the answer was lost, it is admitted again, not "already
+/// used".
+/// </summary>
+public sealed record ValidateTicketRequest(
+    [Required] Guid? ScreeningId, [Required, MaxLength(256)] string Code, Guid? ScanId = null);
 
 /// <summary>
 /// The door's answer. <see cref="Result"/> is one of <see cref="TicketVerdicts"/>; <see cref="Reason"/> (only for
@@ -48,8 +53,8 @@ public static class NotValidReasons
 }
 
 /// <summary>
-/// A scheduled screening on the door's day list: when the door starts admitting it, tickets sold and how many of them
-/// are inside.
+/// A screening on the door's day list: when the door starts admitting it, tickets sold and how many of them are inside.
+/// <see cref="Cancelled"/> ones are only in <see cref="DoorTicketsDto"/>.
 /// </summary>
 public sealed record DoorScreeningDto(
     Guid Id,
@@ -59,7 +64,36 @@ public sealed record DoorScreeningDto(
     DateTimeOffset OpensAt,
     string HallName,
     int Sold,
-    int Inside);
+    int Inside,
+    bool Cancelled);
+
+/// <summary>
+/// What a phone needs to check a day's tickets without a connection. Everything that changed after
+/// <see cref="AsOf"/> (server time) may be missing. It names no customer, order or price.
+/// </summary>
+public sealed record DoorTicketsDto(
+    DateTimeOffset AsOf,
+    DateOnly Date,
+    IReadOnlyList<DoorScreeningDto> Screenings,
+    IReadOnlyList<DoorTicketDto> Tickets);
+
+/// <summary>
+/// A ticket of any status; one of a cancelled screening can still say Valid while its refund is on the way.
+/// <see cref="CodeHash"/> is the lower-case hex SHA-256 of the exact code in its QR, which cannot be made from it.
+/// <see cref="UsedBy"/> is the name of who scanned it and <see cref="UsedScanId"/> the scan, if it had an id.
+/// </summary>
+public sealed record DoorTicketDto(
+    string CodeHash,
+    Guid ScreeningId,
+    Guid SeatId,
+    string Row,
+    int Number,
+    string Status,
+    string TypeName,
+    bool RequiresProof,
+    DateTimeOffset? UsedAt,
+    string? UsedBy,
+    Guid? UsedScanId);
 
 /// <summary>Box office occupancy of a screening; <c>Held</c> counts live holds.</summary>
 public sealed record OccupancyDto(

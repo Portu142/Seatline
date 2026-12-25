@@ -11,7 +11,8 @@ namespace Seatline.Api.Controllers;
 [Route("api/door")]
 [Authorize(Policy = AuthPolicies.Door)]
 [Produces("application/json")]
-public sealed class DoorController(DoorValidation validation, OccupancyQueries occupancy) : ControllerBase
+public sealed class DoorController(
+    DoorValidation validation, OccupancyQueries occupancy, DoorTickets tickets) : ControllerBase
 {
     /// <summary>Scheduled screenings of a day (default today, cinema time) with sold and inside counts.</summary>
     [HttpGet("screenings")]
@@ -22,8 +23,19 @@ public sealed class DoorController(DoorValidation validation, OccupancyQueries o
         Ok(await occupancy.DoorScreeningsAsync(date, ct));
 
     /// <summary>
+    /// What a phone needs to check a day's tickets (default today, cinema time) without a connection: the day's
+    /// screenings, cancelled ones included, and their tickets, each with the hash of its code instead of the code.
+    /// </summary>
+    [HttpGet("tickets")]
+    [ProducesResponseType<DoorTicketsDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<DoorTicketsDto>> Tickets(DateOnly? date, CancellationToken ct) =>
+        await tickets.ListAsync(date, ct);
+
+    /// <summary>
     /// Validates a scanned code for the chosen screening and, if it is a valid ticket of that screening, admits it
-    /// (exactly once). Every verdict is a 200: <c>Valid</c>, <c>AlreadyUsed</c> or <c>NotValid</c> with a reason.
+    /// (exactly once; the same <c>scanId</c> sent again is the same admission). Every verdict is a 200: <c>Valid</c>, <c>AlreadyUsed</c> or <c>NotValid</c> with a reason.
     /// </summary>
     [HttpPost("validate")]
     [EnableRateLimiting(DoorValidation.RateLimitPolicy)]
@@ -34,7 +46,8 @@ public sealed class DoorController(DoorValidation validation, OccupancyQueries o
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<TicketVerdictDto>> Validate(ValidateTicketRequest request, CancellationToken ct)
     {
-        var verdict = await validation.ValidateAsync(request.ScreeningId!.Value, request.Code, User.GetUserId(), ct);
+        var verdict = await validation.ValidateAsync(
+            request.ScreeningId!.Value, request.Code, User.GetUserId(), ct, request.ScanId);
         return verdict is null
             ? Problem(statusCode: StatusCodes.Status404NotFound, title: "Screening not found.")
             : verdict;

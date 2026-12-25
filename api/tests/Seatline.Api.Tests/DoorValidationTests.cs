@@ -102,12 +102,14 @@ public sealed class DoorValidationTests(SeatlineApiFactory factory)
 
     private string CodeOf(Guid ticketId) => factory.Services.GetRequiredService<TicketCodes>().Create(ticketId);
 
-    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, Guid screeningId, string code) =>
-        await client.PostAsJsonAsync("/api/door/validate", new ValidateTicketRequest(screeningId, code), Ct);
+    private static async Task<HttpResponseMessage> PostAsync(
+        HttpClient client, Guid screeningId, string code, Guid? scanId = null) =>
+        await client.PostAsJsonAsync("/api/door/validate", new ValidateTicketRequest(screeningId, code, scanId), Ct);
 
-    private static async Task<TicketVerdictDto> ValidateAsync(HttpClient client, Guid screeningId, string code)
+    private static async Task<TicketVerdictDto> ValidateAsync(
+        HttpClient client, Guid screeningId, string code, Guid? scanId = null)
     {
-        var response = await PostAsync(client, screeningId, code);
+        var response = await PostAsync(client, screeningId, code, scanId);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<TicketVerdictDto>(Ct))!;
     }
@@ -442,5 +444,137 @@ public sealed class DoorValidationTests(SeatlineApiFactory factory)
 
         Assert.Equal("NotValid", verdict.Result);
         Assert.Null(verdict.TicketType);
+    }
+
+    [Fact]
+    public async Task Repeating_a_scan_id_is_the_same_admission_and_any_other_scan_is_already_used()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyTypedAsync(host, screening.Id, ("C1", DefaultTicketTypes.ReducedId)))[0];
+        using var door = await factory.CreateClientAsAsync(Validator);
+        using var admin = await factory.CreateClientAsAsync("admin@seatline.dev");
+        var scan = Guid.NewGuid();
+
+        var first = await ValidateAsync(door, screening.Id, CodeOf(ticket.Id), scan);
+        var stored = await TicketAsync(ticket.Id);
+        var again = await ValidateAsync(admin, screening.Id, CodeOf(ticket.Id), scan);
+        var other = await ValidateAsync(door, screening.Id, CodeOf(ticket.Id), Guid.NewGuid());
+        var without = await ValidateAsync(door, screening.Id, CodeOf(ticket.Id));
+
+        Assert.Equal("Valid", first.Result);
+        Assert.Equal(scan, stored.UsedScanId);
+        Assert.Null(stored.UsedReportedBy);
+        Assert.Equal(first, again);
+        Assert.Equal(new VerdictTicketTypeDto("Reduced", true), again.TicketType);
+        Assert.Equal("AlreadyUsed", other.Result);
+        Assert.Equal("AlreadyUsed", without.Result);
+        Assert.NotNull(other.UsedAt);
+
+        var after = await TicketAsync(ticket.Id);
+        Assert.Equal(stored.UsedAt, after.UsedAt);
+        Assert.Equal(stored.UsedByUserId, after.UsedByUserId);
+        Assert.Equal(scan, after.UsedScanId);
+    }
+
+    [Fact]
+    public async Task A_ticket_used_without_a_scan_id_is_already_used_for_every_scan()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "C2"))[0];
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        Assert.Equal("Valid", (await ValidateAsync(door, screening.Id, CodeOf(ticket.Id))).Result);
+
+        Assert.Null((await TicketAsync(ticket.Id)).UsedScanId);
+        Assert.Equal("AlreadyUsed", (await ValidateAsync(door, screening.Id, CodeOf(ticket.Id))).Result);
+        Assert.Equal("AlreadyUsed", (await ValidateAsync(door, screening.Id, CodeOf(ticket.Id), Guid.NewGuid())).Result);
+    }
+
+    [Fact]
+    public async Task A_scan_id_sent_with_another_ticket_is_another_scan()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var tickets = await BuyAsync(host, screening.Id, "C3", "C4", "C5");
+        using var door = await factory.CreateClientAsAsync(Validator);
+        var scan = Guid.NewGuid();
+        await ValidateAsync(door, screening.Id, CodeOf(tickets[0].Id), scan);
+        await ValidateAsync(door, screening.Id, CodeOf(tickets[2].Id), Guid.NewGuid());
+
+        var fresh = await ValidateAsync(door, screening.Id, CodeOf(tickets[1].Id), scan);
+        var used = await ValidateAsync(door, screening.Id, CodeOf(tickets[2].Id), scan);
+
+        Assert.Equal("Valid", fresh.Result);
+        Assert.Equal(4, fresh.Ticket!.Number);
+        Assert.Equal("AlreadyUsed", used.Result);
+    }
+
+    [Fact]
+    public async Task A_repeated_scan_id_does_not_come_before_cancelled_or_other_screening()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var other = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "C6"))[0];
+        using var door = await factory.CreateClientAsAsync(Validator);
+        var scan = Guid.NewGuid();
+        await ValidateAsync(door, screening.Id, CodeOf(ticket.Id), scan);
+
+        Assert.Equal("other_screening", (await ValidateAsync(door, other.Id, CodeOf(ticket.Id), scan)).Reason);
+        await factory.WithDbAsync(db => db.Tickets.Where(t => t.Id == ticket.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TicketStatus.Cancelled), Ct));
+        Assert.Equal("cancelled", (await ValidateAsync(door, screening.Id, CodeOf(ticket.Id), scan)).Reason);
+    }
+
+    [Fact]
+    public async Task The_same_scan_sent_many_times_at_once_is_valid_every_time_and_counted_once()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "C7"))[0];
+        var staff = (await factory.LoginAsync(Validator)).User.Id;
+        var scan = Guid.NewGuid();
+        var notified = new CountingNotifier();
+
+        var verdicts = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(
+            async () =>
+            {
+                await using var scope = factory.Services.CreateAsyncScope();
+                var validation = ActivatorUtilities.CreateInstance<DoorValidation>(scope.ServiceProvider, notified);
+                return await validation.ValidateAsync(screening.Id, CodeOf(ticket.Id), staff, Ct, scan);
+            },
+            Ct)));
+
+        Assert.All(verdicts, v => Assert.Equal("Valid", v!.Result));
+        Assert.Equal(1, notified.Count);
+    }
+
+    [Fact]
+    public async Task Already_used_names_who_the_phone_reported()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "C8"))[0];
+        using var door = await factory.CreateClientAsAsync(Validator);
+        await ValidateAsync(door, screening.Id, CodeOf(ticket.Id));
+        await factory.WithDbAsync(db => db.Tickets.Where(t => t.Id == ticket.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedReportedBy, "Somebody Else"), Ct));
+
+        Assert.Equal("Somebody Else", (await ValidateAsync(door, screening.Id, CodeOf(ticket.Id))).UsedBy);
+    }
+
+    private sealed class CountingNotifier : IOccupancyNotifier
+    {
+        private int _count;
+
+        public int Count => _count;
+
+        public Task NotifyAsync(Guid screeningId, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _count);
+            return Task.CompletedTask;
+        }
     }
 }
