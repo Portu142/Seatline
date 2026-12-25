@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Seatline.Api.Activity;
@@ -142,6 +143,7 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
         Assert.Equal("cancelled", Assert.Single(await ConflictsAsync(ticket)).Kind);
         var line = Assert.Single(await LinesAsync(ticket));
         Assert.Equal("door.cancelled", line.Action);
+        Assert.False(JsonDocument.Parse(line.Data).RootElement.TryGetProperty("scannedScreening", out _));
         Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(line.Data).RootElement.GetProperty("usedAt").ValueKind);
     }
 
@@ -205,6 +207,7 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
             good with { Id = Guid.NewGuid(), Code = "not-a-ticket" },
             good with { Id = Guid.NewGuid(), Code = "" },
             good with { Id = Guid.NewGuid(), Code = new string('x', 5000) },
+            good with { Id = Guid.NewGuid(), Code = good.Code + new string(' ', 257 - good.Code.Length) }, // too long even so
             good with { Id = Guid.NewGuid(), Code = CodeOf(Guid.NewGuid()) }, // erased by a demo reset
             ScanOf(elsewhere, me) with { ScreeningId = tickets[0].ScreeningId },
             good with { Id = Guid.Empty },
@@ -213,7 +216,7 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
         var results = await SendAsync(door, [bad[0], good, .. bad[1..], last]);
 
         Assert.Equal(
-            ["Rejected", "Admitted", "Rejected", "Rejected", "Rejected", "Rejected", "Rejected", "Admitted"],
+            ["Rejected", "Admitted", "Rejected", "Rejected", "Rejected", "Rejected", "Rejected", "Rejected", "Admitted"],
             results.Select(r => r.Result));
         Assert.Equal([bad[0].Id, good.Id, .. bad[1..].Select(b => b.Id), last.Id], results.Select(r => r.Id));
         Assert.Equal(TicketStatus.Valid, (await TicketAsync(elsewhere)).Status);
@@ -248,6 +251,56 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
         Assert.Equal(3, (await ConflictsAsync([.. tickets])).Count);
         Assert.Equal(3, (await LinesAsync(tickets[0])).Count);
         Assert.Single(await SentForAsync(sara.DisplayName));
+    }
+
+    [Fact]
+    public async Task A_real_ticket_that_is_rejected_is_logged_without_its_code()
+    {
+        var tickets = await BuyAsync("A1", "A2");
+        var me = await MeAsync(Validator);
+        var used = ScanOf(tickets[0], me);
+        await SendAsAsync(me.Id, used);
+        var elsewhere = ScanOf(tickets[1], me) with { ScreeningId = Guid.NewGuid() };
+
+        await SendAsAsync(me.Id, elsewhere, ScanOf(tickets[1], me) with { Id = used.Id });
+
+        foreach (var id in new[] { elsewhere.Id, used.Id })
+        {
+            var entry = Assert.Single(factory.Logs.Entries, e => e.Level == LogLevel.Warning
+                && e.Message.Contains(id.ToString(), StringComparison.Ordinal));
+            Assert.Contains(tickets[1].Id.ToString(), entry.Message, StringComparison.Ordinal);
+            Assert.Contains(me.Id.ToString(), entry.Message, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(factory.Logs.Entries, e => e.Message.Contains(elsewhere.Code, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cancelled_ticket_let_in_at_another_screening_says_where(bool exists)
+    {
+        var ticket = (await BuyAsync("A1"))[0];
+        await CancelAsync(ticket);
+        var other = exists ? (await BuyAsync("A1"))[0] : null;
+        var where = other?.ScreeningId ?? Guid.NewGuid();
+        var me = await MeAsync(Validator);
+
+        var result = Assert.Single(await SendAsAsync(me.Id, ScanOf(ticket, me) with { ScreeningId = where }));
+
+        Assert.Equal("Cancelled", result.Result);
+        var data = JsonDocument.Parse(Assert.Single(await LinesAsync(ticket)).Data).RootElement;
+        var screening = data.GetProperty("scannedScreening");
+        Assert.Equal(where, screening.GetProperty("id").GetGuid());
+        Assert.Equal(other is null ? null : await TitleAsync(other), screening.GetProperty("movieTitle").GetString());
+        if (other is null)
+        {
+            Assert.Equal(JsonValueKind.Null, screening.GetProperty("startsAt").ValueKind);
+        }
+        else
+        {
+            Assert.Equal(await StartsAtAsync(where), screening.GetProperty("startsAt").GetDateTimeOffset());
+        }
     }
 
     // --- The same id -----------------------------------------------------------------------------------
@@ -348,7 +401,7 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
         var sara = (Id: Guid.NewGuid(), DisplayName: $"Sara {Guid.NewGuid():N}");
         OfflineScanDto[] scans = [ScanOf(tickets[0], sara), ScanOf(tickets[1], sara)];
 
-        // Half of them in the other order: the ids are locked in an order of their own.
+        // Half of them in the other order: whichever sending and scan comes first, the others find what it did.
         var results = await AtOnceAsync(10, i => SendAsAsync(me.Id, i % 2 == 0 ? scans : [scans[1], scans[0]]));
 
         Assert.All(results, r => Assert.Equal(["Admitted", "Repeated"], r.Select(x => x.Result).Order()));
@@ -487,6 +540,26 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
         }
     }
 
+    [Fact]
+    public async Task A_very_old_time_is_kept_as_sent_while_the_opening_is_still_to_come()
+    {
+        var tickets = await BuyAsync("A1", "A2");
+        var me = await MeAsync(Validator);
+        var now = (await StartsAtAsync(tickets[0].ScreeningId)).AddDays(-1);
+        OfflineScanDto[] scans =
+        [
+            ScanOf(tickets[0], me) with { ScannedAt = now.AddYears(-20) },
+            ScanOf(tickets[1], me) with { ScannedAt = default },
+        ];
+
+        var results = await SendAsync(now, 45, me.Id, scans);
+
+        Assert.Equal(["Admitted", "Admitted"], results.Select(r => r.Result));
+        Assert.Equal(scans.Select(s => s.ScannedAt), results.Select(r => r.ScannedAt));
+        Assert.Equal(scans[0].ScannedAt, (await TicketAsync(tickets[0])).UsedAt);
+        Assert.Equal(results, await SendAsync(now, 45, me.Id, scans));
+    }
+
     // --- Sent by somebody else --------------------------------------------------------------------------
 
     [Fact]
@@ -605,13 +678,92 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task One_scan_without_an_answer_from_the_database_does_not_stop_the_others_but_two_in_a_row_do()
+    {
+        var tickets = await BuyAsync("A1", "A2", "A3", "A4");
+        var me = await MeAsync(Validator);
+        OfflineScanDto[] scans = [.. tickets.Select(t => ScanOf(t, me))];
+        static Exception Timeout() => new Npgsql.NpgsqlException("Failed on purpose.", new TimeoutException());
+
+        var one = await SendThroughAsync(new FailOn("UPDATE \"Tickets\"", times: 1, Timeout), me.Id, scans[..2]);
+        var gone = new FailOn("UPDATE \"Tickets\"", int.MaxValue, Timeout);
+        var failure = await Record.ExceptionAsync(() => SendThroughAsync(gone, me.Id, [scans[0], .. scans[2..]]));
+
+        Assert.Equal(scans[1].Id, Assert.Single(one).Id);
+        Assert.NotNull(failure);
+        Assert.Equal(2, gone.Failed);
+        Assert.All(await SendAsAsync(me.Id, scans), r => Assert.Equal("Admitted", r.Result));
+    }
+
+    [Fact]
+    public async Task Scans_sent_for_somebody_are_named_in_the_log_when_their_line_cannot_be_saved()
+    {
+        var tickets = await BuyAsync("A1", "A2");
+        var me = await MeAsync(Validator);
+        var sara = (Id: Guid.NewGuid(), DisplayName: $"Sara {Guid.NewGuid():N}");
+        OfflineScanDto[] scans = [.. tickets.Select(t => ScanOf(t, sara))];
+
+        var results = await SendThroughAsync(new FailOn("INSERT INTO \"ActivityEntries\""), me.Id, scans);
+
+        Assert.Equal(["Admitted", "Admitted"], results.Select(r => r.Result));
+        Assert.Empty(await SentForAsync(sara.DisplayName));
+        Assert.Single(factory.Logs.Entries, e => e.Level == LogLevel.Error
+            && scans.All(s => e.Message.Contains(s.Id.ToString(), StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Four_sendings_at_a_time_and_the_next_one_waits_until_it_is_its_turn_or_hangs_up()
+    {
+        var tickets = await BuyAsync("A1", "A2", "A3", "A4", "A5");
+        var me = await MeAsync(Validator);
+        var gate = new GateNotifier();
+        using var request = new CancellationTokenSource();
+        async Task<string> Send(Ticket ticket, CancellationToken ct)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            return (await ActivatorUtilities.CreateInstance<OfflineScans>(scope.ServiceProvider, gate)
+                .ReceiveAsync([ScanOf(ticket, me)], me.Id, ct)).Single().Result;
+        }
+
+        var four = tickets.Take(4).Select(t => Send(t, Ct)).ToArray();
+        try
+        {
+            await gate.WaitForAsync(4);
+            var fifth = Send(tickets[4], request.Token);
+            await Task.Delay(500, Ct);
+            Assert.False(fifth.IsCompleted);
+            Assert.Equal(4, gate.Entered);
+            Assert.Equal(TicketStatus.Valid, (await TicketAsync(tickets[4])).Status);
+
+            await request.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fifth);
+        }
+        finally
+        {
+            gate.Open();
+        }
+
+        Assert.All(await Task.WhenAll(four), r => Assert.Equal("Admitted", r));
+
+        // Every turn was given back: more sendings than turns still go through, one after the other.
+        for (var i = 0; i < 5; i++)
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => SendThroughAsync(
+                new FailOn("UPDATE \"Tickets\""), me.Id, ScanOf(tickets[4], me)));
+        }
+
+        Assert.Equal("Admitted", await Send(tickets[4], Ct).WaitAsync(TimeSpan.FromSeconds(20), Ct));
+    }
+
+    [Fact]
     public async Task A_deadlock_is_tried_again()
     {
         var ticket = (await BuyAsync("A1"))[0];
         var me = await MeAsync(Validator);
 
         var results = await SendThroughAsync(
-            new FailOn("UPDATE \"Tickets\"", times: 1, sqlState: "40P01"), me.Id, ScanOf(ticket, me));
+            new FailOn("UPDATE \"Tickets\"", times: 1,
+                () => new Npgsql.PostgresException("Failed on purpose.", "ERROR", "ERROR", "40P01")), me.Id, ScanOf(ticket, me));
 
         Assert.Equal("Admitted", Assert.Single(results).Result);
         Assert.Equal(TicketStatus.Used, (await TicketAsync(ticket)).Status);
@@ -931,10 +1083,36 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
         }
     }
 
-    /// <summary>Fails the statements that contain <paramref name="sql"/>, the first <paramref name="times"/> of them.</summary>
-    private sealed class FailOn(string sql, int times = int.MaxValue, string? sqlState = null) : DbCommandInterceptor
+    /// <summary>Holds every sending that gets as far as notifying, its connections included, until it is opened.</summary>
+    private sealed class GateNotifier : IOccupancyNotifier
     {
-        private int _failed;
+        private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _entered;
+
+        public int Entered => _entered;
+
+        public void Open() => _open.TrySetResult();
+
+        public Task NotifyAsync(Guid screeningId, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _entered);
+            return _open.Task;
+        }
+
+        public async Task WaitForAsync(int count)
+        {
+            for (var i = 0; _entered < count; i++)
+            {
+                Assert.True(i < 500, $"{_entered} of {count} sendings got here.");
+                await Task.Delay(20, Ct);
+            }
+        }
+    }
+
+    /// <summary>Fails the statements that contain <paramref name="sql"/>, the first <paramref name="times"/> of them.</summary>
+    private sealed class FailOn(string sql, int times = int.MaxValue, Func<Exception>? failure = null) : DbCommandInterceptor
+    {
+        public int Failed { get; private set; }
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command,
@@ -942,12 +1120,10 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
             InterceptionResult<DbDataReader> result,
             CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains(sql, StringComparison.Ordinal) && _failed < times)
+            if (command.CommandText.Contains(sql, StringComparison.Ordinal) && Failed < times)
             {
-                _failed++;
-                throw sqlState is null
-                    ? new InvalidOperationException("Failed on purpose.")
-                    : new Npgsql.PostgresException("Failed on purpose.", "ERROR", "ERROR", sqlState);
+                Failed++;
+                throw failure?.Invoke() ?? new InvalidOperationException("Failed on purpose.");
             }
 
             return ValueTask.FromResult(result);

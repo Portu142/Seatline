@@ -66,9 +66,10 @@ public sealed class DoorController(
 
     /// <summary>
     /// Receives the admissions a phone made without a connection, 1 to 200 (validators and admins; any of them can send
-    /// another's). Answers one result per scan, in order: <c>Admitted</c>, <c>Repeated</c>, <c>Cancelled</c> or
-    /// <c>Rejected</c>. Sending the same scans again changes nothing and gives the same results. A scan that could not
-    /// be handled now has no result, and the phone must keep it and send it again.
+    /// another's). Answers their results in order: <c>Admitted</c>, <c>Repeated</c>, <c>Cancelled</c> or
+    /// <c>Rejected</c>. A 200 can have fewer results than scans: one that could not be handled now has none, and the
+    /// phone must keep it and send it again. Match them by id. If none could be handled it is a 500. Sending the same
+    /// scans again changes nothing and gives the same results.
     /// </summary>
     [HttpPost("offline-scans")]
     [EnableRateLimiting(OfflineScans.RateLimitPolicy)]

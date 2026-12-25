@@ -105,7 +105,8 @@ public sealed record OfflineScanDto(
     Guid Id, Guid ScreeningId, string Code, DateTimeOffset ScannedAt, Guid ScannedById, string ScannedByName);
 
 /// <summary>
-/// What became of the scan <see cref="Id"/>; sending it again gives the same answer. <see cref="Result"/> is one of
+/// What became of the scan <see cref="Id"/>; sending it again gives the same answer. A scan that could not be handled
+/// has none, so match them by id: only a scan with a result is settled. <see cref="Result"/> is one of
 /// <see cref="OfflineScanResults"/>. <see cref="ScannedAt"/> is the time recorded, which corrects an impossible one.
 /// <see cref="UsedAt"/> and <see cref="UsedBy"/> are the entry the ticket already had: always with
 /// <see cref="OfflineScanResults.Repeated"/>, sometimes with <see cref="OfflineScanResults.Cancelled"/>.

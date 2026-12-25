@@ -35,19 +35,45 @@ public sealed class OfflineScans(
     public const int MaxPerSending = 200;
 
     private const int MaxAttempts = 3;
+    private const int MaxConnectionFailuresInARow = 2;
+
+    /// <summary>The longest code an online check takes.</summary>
+    private const int MaxCodeLength = 256;
+
     private const int MaxNameLength = 100;
 
     /// <summary>Stands for somebody else whose name the phone did not give.</summary>
     private const string Unnamed = "?";
 
+    /// <summary>
+    /// Sendings at a time in this process. Each holds a connection while it needs another, so without a limit many at
+    /// once could take the whole pool and wait for each other.
+    /// </summary>
+    private static readonly SemaphoreSlim Turns = new(4, 4);
+
     /// <summary>What a scan came to; <see cref="Recorded"/> when this sending is the one that wrote it.</summary>
     private sealed record Outcome(OfflineScanResultDto Result, Guid? AdmittedTo = null, bool Recorded = false);
 
     /// <summary>
-    /// One result per scan, in order. A scan that fails unexpectedly is left out, so the phone keeps it and sends it
-    /// again; when none could be handled the failure is thrown. If the phone hangs up it stops between two scans.
+    /// The results in the order of the scans. A scan that fails unexpectedly is left out, so there can be fewer results
+    /// than scans, and the phone keeps it and sends it again; when none could be handled the failure is thrown. If the
+    /// phone hangs up it stops between two scans.
     /// </summary>
     public async Task<IReadOnlyList<OfflineScanResultDto>> ReceiveAsync(
+        IReadOnlyList<OfflineScanDto> scans, Guid senderId, CancellationToken ct)
+    {
+        await Turns.WaitAsync(ct);
+        try
+        {
+            return await ReceiveInTurnAsync(scans, senderId, ct);
+        }
+        finally
+        {
+            Turns.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<OfflineScanResultDto>> ReceiveInTurnAsync(
         IReadOnlyList<OfflineScanDto> scans, Guid senderId, CancellationToken ct)
     {
         var ids = scans.Select(s => s.Id).Distinct().ToArray();
@@ -67,8 +93,9 @@ public sealed class OfflineScans(
 
         var results = new List<OfflineScanResultDto>(scans.Count);
         var admittedTo = new HashSet<Guid>();
-        var sentFor = new Dictionary<(Guid Id, string Name), int>();
+        var sentFor = new Dictionary<(Guid Id, string Name), List<Guid>>();
         Exception? failure = null;
+        var connectionFailures = 0;
         try
         {
             foreach (var scan in scans)
@@ -84,14 +111,19 @@ public sealed class OfflineScans(
                 {
                     logger.LogError(e, "Receiving the offline scan {ScanId} failed.", scan.Id);
                     failure = e;
-                    if (IsConnectionFailure(e))
+
+                    // One can be a ticket that something else keeps locked. Two in a row are taken for a database that
+                    // is gone: the next ones would fail too, each after its own wait.
+                    connectionFailures = IsConnectionFailure(e) ? connectionFailures + 1 : 0;
+                    if (connectionFailures == MaxConnectionFailuresInARow)
                     {
-                        break; // the next ones would fail too, each after its own wait
+                        break;
                     }
 
                     continue;
                 }
 
+                connectionFailures = 0;
                 results.Add(outcome.Result);
                 if (outcome.AdmittedTo is { } screeningId)
                 {
@@ -102,7 +134,12 @@ public sealed class OfflineScans(
                 if (outcome.Recorded && reportedBy is not null)
                 {
                     var person = (scan.ScannedById, reportedBy);
-                    sentFor[person] = sentFor.GetValueOrDefault(person) + 1;
+                    if (!sentFor.TryGetValue(person, out var recorded))
+                    {
+                        sentFor[person] = recorded = [];
+                    }
+
+                    recorded.Add(scan.Id);
                 }
             }
         }
@@ -134,7 +171,7 @@ public sealed class OfflineScans(
         OfflineScanDto scan, ActivityActor sender, string? reportedBy, HashSet<Guid> used)
     {
         // An all-zero id is a missing one: it could not be told from the next.
-        if (scan.Id == Guid.Empty || !codes.TryVerify(scan.Code.Trim(), out var ticketId))
+        if (scan.Id == Guid.Empty || scan.Code.Length > MaxCodeLength || !codes.TryVerify(scan.Code.Trim(), out var ticketId))
         {
             return Rejected(scan, reportedBy ?? sender.Name);
         }
@@ -208,14 +245,14 @@ public sealed class OfflineScans(
 
         if (known is not null || used.Contains(scan.Id))
         {
-            return new Outcome(Result(OfflineScanResults.Rejected, scan.ScannedAt, scannedBy));
+            return RejectedTicket("its id belongs to another scan");
         }
 
         // The same order as an online check: cancelled, other screening, already used.
         var cancelled = ticket.Status == TicketStatus.Cancelled || screening.Status == ScreeningStatus.Cancelled;
         if (!cancelled && !ofThisScreening)
         {
-            return new Outcome(Result(OfflineScanResults.Rejected, scan.ScannedAt, scannedBy));
+            return RejectedTicket("the ticket is of another screening");
         }
 
         var now = clock.GetUtcNow();
@@ -236,6 +273,30 @@ public sealed class OfflineScans(
                 Result(OfflineScanResults.Admitted, scannedAt, scannedBy), ticket.ScreeningId, Recorded: true);
         }
 
+        var line = new Dictionary<string, object?>
+        {
+            ["row"] = ticket.Row,
+            ["number"] = ticket.Number,
+            ["scannedAt"] = scannedAt,
+            ["scannedBy"] = scannedBy,
+            ["usedAt"] = ticket.UsedAt,
+            ["usedBy"] = usedBy,
+        };
+        if (!ofThisScreening)
+        {
+            // Where the person was let in. The phone says which, so it may be none.
+            var scanned = await db.Screenings.AsNoTracking()
+                .Where(s => s.Id == scan.ScreeningId)
+                .Select(s => new { s.Movie.Title, s.StartsAt })
+                .SingleOrDefaultAsync(CancellationToken.None);
+            line["scannedScreening"] = new
+            {
+                id = scan.ScreeningId,
+                movieTitle = scanned?.Title,
+                startsAt = scanned?.StartsAt,
+            };
+        }
+
         var kind = cancelled ? OfflineConflictKinds.Cancelled : OfflineConflictKinds.Repeated;
         db.OfflineConflicts.Add(new OfflineConflict
         {
@@ -254,10 +315,19 @@ public sealed class OfflineScans(
             cancelled ? ActivityActions.DoorCancelled : ActivityActions.DoorRepeated,
             ticket.ScreeningId,
             screening.Title,
-            new { row = ticket.Row, number = ticket.Number, scannedAt, scannedBy, usedAt = ticket.UsedAt, usedBy },
+            line,
             now);
         await SaveAsync();
         return new Outcome(Result(ResultOf(kind), scannedAt, scannedBy, withEntry: true), Recorded: true);
+
+        // Somebody may be inside with this ticket and nothing else says so: the log is its only trace.
+        Outcome RejectedTicket(string reason)
+        {
+            logger.LogWarning(
+                "Offline scan {ScanId} of ticket {TicketId}, sent by {StaffUserId}, rejected: {Reason}.",
+                scan.Id, ticket.Id, sender.Id, reason);
+            return new Outcome(Result(OfflineScanResults.Rejected, scan.ScannedAt, scannedBy));
+        }
 
         async Task SaveAsync()
         {
@@ -320,9 +390,10 @@ public sealed class OfflineScans(
 
     /// <summary>
     /// One line per person whose scans this sending recorded. They are committed already and each names that person, so
-    /// failing to write the summary does not fail the sending.
+    /// failing to write the summary does not fail the sending: the log then names the scans. Known limit: if the process
+    /// dies between the scans and this, the summary is lost, since sending them again records nothing new.
     /// </summary>
-    private async Task LogSentForAsync(ActivityActor sender, Dictionary<(Guid Id, string Name), int> sentFor)
+    private async Task LogSentForAsync(ActivityActor sender, Dictionary<(Guid Id, string Name), List<Guid>> sentFor)
     {
         if (sentFor.Count == 0)
         {
@@ -332,16 +403,20 @@ public sealed class OfflineScans(
         try
         {
             var now = clock.GetUtcNow();
-            foreach (var ((_, name), count) in sentFor)
+            foreach (var ((_, name), recorded) in sentFor)
             {
-                ActivityLog.Add(db, sender, ActivityActions.DoorSentFor, null, name, new { count }, now);
+                ActivityLog.Add(db, sender, ActivityActions.DoorSentFor, null, name, new { count = recorded.Count }, now);
             }
 
             await db.SaveChangesAsync(CancellationToken.None);
         }
         catch (Exception e)
         {
-            logger.LogError(e, "Logging the offline scans sent by {StaffUserId} for others failed.", sender.Id);
+            logger.LogError(
+                e,
+                "The activity line of the offline scans sent by {StaffUserId} for others was not saved. Scans: {ScanIds}.",
+                sender.Id,
+                string.Join(", ", sentFor.Values.SelectMany(recorded => recorded)));
         }
     }
 
