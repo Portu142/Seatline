@@ -255,6 +255,49 @@ public sealed class AuthTests(SeatlineApiFactory factory)
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Signing_out_with_a_reused_token_ends_every_session(bool thiefRenewedAgain)
+    {
+        await using var api = NewClockedHost();
+        var first = await api.RegisterAsync();
+        await api.LoginAsync(first.User.Email);
+        var owner = await api.RefreshAsync(first);
+        var thief = await api.RefreshAsync(first);
+        if (thiefRenewedAgain)
+        {
+            await api.RefreshAsync(thief); // the replacement of the owner's token is used, still within its grace
+        }
+        else
+        {
+            api.Clock.Advance(TimeSpan.FromSeconds(61));
+        }
+
+        await api.LogoutAsync(owner);
+
+        Assert.Empty(await UsableTokensAsync(first.User.Id));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Signing_out_twice_does_not_end_the_other_sessions(bool renewalWasLost)
+    {
+        await using var api = NewClockedHost();
+        var first = await api.RegisterAsync();
+        var otherDevice = await api.LoginAsync(first.User.Email);
+        if (renewalWasLost)
+        {
+            await api.RefreshAsync(first);
+        }
+
+        await api.LogoutAsync(first);
+        await api.LogoutAsync(first);
+
+        Assert.Equal([Hash(otherDevice.RefreshToken)], await UsableTokensAsync(first.User.Id));
+    }
+
+    [Theory]
     [InlineData("deactivated")]
     [InlineData("locked")]
     [InlineData("closed")]

@@ -249,7 +249,7 @@ public sealed class SessionTests(SeatlineApiFactory factory)
         await using var transaction = await db.Database.BeginTransactionAsync(Ct);
         await scope.ServiceProvider.GetRequiredService<TokenService>().CloseSessionsAsync(userId, Ct);
 
-        // The refresh still sees the token, then waits on the row the closing has deleted and not yet committed.
+        // The refresh still sees the token, then waits on the user row, which the closing has updated and not committed.
         var refresh = RefreshAsync(auth.RefreshToken);
         await WaitForABlockedQueryAsync();
         await transaction.CommitAsync(Ct);

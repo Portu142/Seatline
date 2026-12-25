@@ -441,6 +441,37 @@ public sealed class DemoVisitorTests(DemoResetFixture demo) : IClassFixture<Demo
         await AssertRefusedAsync(client, other);
     }
 
+    [Fact]
+    public async Task A_repeated_renewal_of_a_demo_account_works_and_signs_nobody_else_out()
+    {
+        using var client = demo.Host.CreateClient(); // its clock stands still, so the repeat is within the grace
+        var first = await TokensAsync(client, AdminEmail, SeatlineApiFactory.DemoPassword);
+        var other = await TokensAsync(client, AdminEmail, SeatlineApiFactory.DemoPassword);
+        await RefreshAsync(client, first);
+
+        var repeated = await RefreshAsync(client, first);
+
+        await RefreshAsync(client, repeated);
+        await RefreshAsync(client, other);
+    }
+
+    [Fact]
+    public async Task Signing_out_of_a_demo_account_with_a_reused_token_signs_nobody_else_out()
+    {
+        var (host, clock) = ClockedHost(publicDemo: true);
+        await using var _ = host;
+        using var client = host.CreateClient();
+        var first = await TokensAsync(client, AdminEmail, SeatlineApiFactory.DemoPassword);
+        var other = await TokensAsync(client, AdminEmail, SeatlineApiFactory.DemoPassword);
+        await RefreshAsync(client, first);
+        clock.Advance(PastTheGrace);
+
+        var logout = await client.PostAsJsonAsync("/api/auth/logout", new RefreshRequest(first.RefreshToken), Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        await RefreshAsync(client, other);
+    }
+
     [Theory]
     [InlineData("customer@seatline.dev")]
     [InlineData(AdminEmail)]

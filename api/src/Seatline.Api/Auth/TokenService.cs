@@ -58,37 +58,26 @@ public sealed class TokenService(
         // Read after the wait for the lock, so it is never earlier than what the other renewal wrote.
         var now = clock.GetUtcNow();
         var mayRenew = !(user.LockoutEnd > now) && user.DeactivatedAt is null;
-        RefreshToken? superseded = null;
-
-        if (stored.RevokedAt is not null)
+        var (use, usable) = await ClassifyAsync(stored, now, ct);
+        if (use is TokenUse.SignedOut or TokenUse.Reused || (use is TokenUse.Repeat && !mayRenew))
         {
-            superseded = mayRenew ? await UnusedReplacementAsync(stored, now, ct) : null;
-            if (superseded is null)
-            {
-                if (!privacy.IsSharedAccount(user.Email))
-                {
-                    await RevokeAllAsync(user.Id, now, ct);
-                    await transaction.CommitAsync(ct);
-                }
-
-                return null;
-            }
+            await CloseReusedAsync(user, now, ct);
+            await transaction.CommitAsync(ct);
+            return null;
         }
-        else if (!mayRenew || stored.ExpiresAt <= now)
+
+        if (!mayRenew || (use is TokenUse.First && stored.ExpiresAt <= now))
         {
             return null;
         }
 
         var (newToken, newEntity) = NewRefreshToken(user.Id, now);
         db.RefreshTokens.Add(newEntity);
-        if (superseded is not null)
-        {
-            superseded.RevokedAt = now;
-            superseded.ReplacedByTokenHash = newEntity.TokenHash;
-        }
 
-        // A repeated renewal keeps the time of the first one: repeating it does not extend the grace.
-        stored.RevokedAt ??= now;
+        // The presented token or, in a repeated renewal, its replacement. The presented one then keeps the time of its
+        // first renewal: repeating it does not extend the grace.
+        usable!.RevokedAt = now;
+        usable.ReplacedByTokenHash = newEntity.TokenHash;
         stored.ReplacedByTokenHash = newEntity.TokenHash;
         await db.SaveChangesAsync(ct);
         await RecordLastSeenAsync(user.Id, now, ct);
@@ -101,24 +90,31 @@ public sealed class TokenService(
 
     /// <summary>
     /// Revokes a single refresh token (logout). If it could still repeat its renewal, the replacement is revoked too:
-    /// the device that signs out may never have received it. Unknown tokens are ignored.
+    /// the device that signs out may never have received it. A rotated token past that point counts as theft, as in
+    /// <see cref="RefreshAsync"/>: somebody else may hold the session that replaced it. Unknown tokens and those already
+    /// signed out are ignored.
     /// </summary>
     public async Task RevokeAsync(string refreshToken, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        if (await LockAsync(refreshToken, ct) is not var (_, stored))
+        if (await LockAsync(refreshToken, ct) is not var (user, stored))
         {
             return;
         }
 
         var now = clock.GetUtcNow();
-        var usable = stored.RevokedAt is null ? stored : await UnusedReplacementAsync(stored, now, ct);
-        if (usable is not null)
+        var (use, usable) = await ClassifyAsync(stored, now, ct);
+        if (use is TokenUse.Reused)
+        {
+            await CloseReusedAsync(user, now, ct);
+        }
+        else if (usable is not null)
         {
             usable.RevokedAt = now;
             await db.SaveChangesAsync(ct);
-            await transaction.CommitAsync(ct);
         }
+
+        await transaction.CommitAsync(ct);
     }
 
     /// <summary>
@@ -192,20 +188,62 @@ public sealed class TokenService(
         return user is null || token is null ? null : (user, token);
     }
 
-    /// <summary>
-    /// The replacement of a rotated token, while the token may still repeat its renewal. Null when the token was revoked
-    /// without one, too long ago, or when the replacement has been used, revoked or deleted.
-    /// </summary>
-    private async Task<RefreshToken?> UnusedReplacementAsync(
-        RefreshToken rotated, DateTimeOffset now, CancellationToken ct)
+    /// <summary>What presenting a refresh token means, whether to renew or to sign out.</summary>
+    private enum TokenUse
     {
-        if (rotated.ReplacedByTokenHash is not { } hash || now - rotated.RevokedAt > RenewalGrace)
+        /// <summary>It has not been revoked; it may have expired.</summary>
+        First,
+
+        /// <summary>It was rotated within <see cref="RenewalGrace"/> and its replacement has not been used.</summary>
+        Repeat,
+
+        /// <summary>It, or the replacement it could still ask for again, was revoked without being rotated.</summary>
+        SignedOut,
+
+        /// <summary>It was rotated too long ago, or its replacement has been used.</summary>
+        Reused,
+    }
+
+    /// <summary>
+    /// Classifies a locked token. <c>Usable</c> is the unrevoked token of its session: itself or, for a repeat, its
+    /// replacement.
+    /// </summary>
+    private async Task<(TokenUse Use, RefreshToken? Usable)> ClassifyAsync(
+        RefreshToken token, DateTimeOffset now, CancellationToken ct)
+    {
+        if (token.RevokedAt is null)
         {
-            return null;
+            return (TokenUse.First, token);
+        }
+
+        if (token.ReplacedByTokenHash is not { } hash)
+        {
+            return (TokenUse.SignedOut, null);
+        }
+
+        if (now - token.RevokedAt > RenewalGrace)
+        {
+            return (TokenUse.Reused, null);
         }
 
         var replacement = await db.RefreshTokens.SingleOrDefaultAsync(t => t.TokenHash == hash, ct);
-        return replacement?.IsActive(now) == true ? replacement : null;
+        if (replacement?.IsActive(now) == true)
+        {
+            return (TokenUse.Repeat, replacement);
+        }
+
+        return (replacement is { RevokedAt: not null, ReplacedByTokenHash: null }
+            ? TokenUse.SignedOut
+            : TokenUse.Reused, null);
+    }
+
+    /// <summary>The answer to theft: revokes every refresh token of the person, unless visitors share the account.</summary>
+    private async Task CloseReusedAsync(AppUser user, DateTimeOffset now, CancellationToken ct)
+    {
+        if (!privacy.IsSharedAccount(user.Email))
+        {
+            await RevokeAllAsync(user.Id, now, ct);
+        }
     }
 
     private Task RecordLastSeenAsync(Guid userId, DateTimeOffset now, CancellationToken ct) =>
