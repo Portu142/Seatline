@@ -1,12 +1,12 @@
-import { isNoAnswer } from '../api'
-import { doorApi } from '../door'
+import { isNoAnswer, tokens } from '../api'
+import { cinemaDate, doorApi } from '../door'
 import { timeLimit } from '../timeLimit'
-import { checkOffline, checkOnline, whoDecides, type Decider, type DoorCheck } from './check'
+import { CHECK_LIMIT_MS, checkOffline, checkOnline, whoDecides, type Decider, type DoorCheck } from './check'
 import { serverNow } from './decide'
 import type { DoorStore } from './store'
 import { storeHealth } from './storeHealth'
-import { downloadList, sendWaiting, TRANSFER_LIMIT_MS } from './sync'
-import { DoorStoreError, type DoorConflict, type LocalVerdict, type OfflineScan, type StoredList } from './types'
+import { downloadList, sendWaiting } from './sync'
+import type { DoorConflict, LocalVerdict, OfflineScan, StoredList } from './types'
 
 /** How often the list is asked for while the page is visible. */
 export const LIST_EVERY_MS = 60_000
@@ -63,7 +63,7 @@ export interface DoorSession {
   forgetList(): Promise<void>
 }
 
-type DoorServer = Pick<typeof doorApi, 'validate' | 'tickets' | 'sendOfflineScans'>
+type DoorServer = Pick<typeof doorApi, 'screenings' | 'validate' | 'tickets' | 'sendOfflineScans'>
 
 /** The door at work on this page: who decides, the list, what waits to be sent and when the server is tried again. */
 export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi): DoorSession {
@@ -88,7 +88,12 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   let findings = 0
 
   let started = false
+  /** Another tab signed out: nothing else is asked for or stored here until the page opens again. */
+  let ended = false
+  /** The server has answered something since the page opened. */
+  let heard = false
   let running: Promise<void> | null = null
+  let giveUp = new AbortController()
   let again = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let dueAt = Infinity
@@ -113,12 +118,13 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     }
   }
 
-  const schedule = () => {
+  /** `since` is when the last try began, so that one that took long does not put the next one off. */
+  const schedule = (since = Date.now()) => {
     if (!started || running) return
     const calm = state.connected && state.waiting.length === 0 && !health.failing()
     // A hidden page is not at work. It asks for the list when it is seen again.
     if (calm && document.hidden) return
-    const next = Date.now() + (calm ? LIST_EVERY_MS : RETRY_EVERY_MS)
+    const next = calm ? Date.now() + LIST_EVERY_MS : Math.max(Date.now(), since + RETRY_EVERY_MS)
     if (next >= dueAt) return
     clearTimeout(timer)
     dueAt = next
@@ -136,35 +142,55 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     schedule()
   }
 
-  const download = async () => {
+  /**
+   * Whether the server answers, found out in the time of a check: what is sent or downloaded afterwards can take much
+   * longer to fail.
+   */
+  const reach = async (signal: AbortSignal): Promise<boolean> => {
+    const before = findings
+    try {
+      await api.screenings(cinemaDate(new Date()), timeLimit(CHECK_LIMIT_MS, signal))
+    } catch (error) {
+      if (signal.aborted) return false
+      if (isNoAnswer(error)) {
+        if (findings !== before) return state.connected
+        disconnect(error)
+        return false
+      }
+    }
+    heard = true
+    return findings === before || state.connected
+  }
+
+  const download = async (signal: AbortSignal) => {
     listAskedAt = Date.now()
     const before = findings
     try {
-      try {
-        await downloadList(store, api)
-      } catch (error) {
-        if (!(error instanceof DoorStoreError)) throw error
-        // The store failed, which says nothing of the connection.
-        if (state.connected) return
-        await api.tickets(null, timeLimit(TRANSFER_LIMIT_MS))
-      }
-      if (findings === before) publish({ connected: true })
+      await downloadList(store, api, signal)
+      heard = true
     } catch (error) {
-      if (findings !== before) return
-      if (isNoAnswer(error)) disconnect(error)
-      else publish({ connected: true })
+      if (!signal.aborted && findings === before && isNoAnswer(error)) disconnect(error)
     }
   }
 
-  const work = async () => {
+  const work = async (signal: AbortSignal) => {
+    // What the phone has is shown before asking for anything: an answer can take long, or never come.
+    publish(await look())
     // Only something stored tells that a failing store works again.
     if (health.failing()) await store.beginList().catch(() => undefined)
     const before = await store.waiting().catch(() => [])
+    const wasConnected = state.connected
     if (before.length > 0) publish({ sending: true, waiting: before })
-    const { results, error } = await sendWaiting(store, api)
-    const listDue = Math.abs(Date.now() - listAskedAt) >= LIST_EVERY_MS
-    if (!state.connected || results.length > 0 || listDue) await download()
 
+    const sure = wasConnected && heard && before.length === 0
+    if (!sure && !(await reach(signal))) return
+    const found = findings
+    const { results, error } = await sendWaiting(store, api, signal)
+    if (signal.aborted) return
+    if (isNoAnswer(error) && !(await reach(signal))) return
+
+    // The connection and what is left are said together: until now the phone has decided.
+    const connected = state.connected || findings === found
     const seen = await look()
     const waiting = seen.waiting ?? state.waiting
     const left = before.filter((scan) => waiting.some(({ id }) => id === scan.id))
@@ -172,9 +198,9 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     const allSent = results.length > 0 && waiting.length === 0
     publish({
       ...seen,
-      prepared: true,
+      connected,
       sending: false,
-      unsent: state.connected && left.length > 0 && (tried || untouched),
+      unsent: connected && left.length > 0 && (tried || untouched),
       allSent: allSent || (state.allSent && waiting.length === 0),
     })
     untouched = left.length > 0 && !tried
@@ -182,24 +208,49 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
       clearTimeout(sentTimer)
       sentTimer = setTimeout(() => publish({ allSent: false }), ALL_SENT_MS)
     }
+
+    const listDue = Math.abs(Date.now() - listAskedAt) >= LIST_EVERY_MS
+    if (!wasConnected || results.length > 0 || listDue) await download(signal)
+  }
+
+  const finish = async (signal: AbortSignal) => {
+    const seen = await look()
+    const waiting = seen.waiting ?? state.waiting
+    publish({
+      ...seen,
+      sending: false,
+      allSent: state.allSent && waiting.length === 0,
+      // One that was given up is followed by another.
+      prepared: state.prepared || !signal.aborted,
+    })
   }
 
   const run = (): Promise<void> => {
     unschedule()
-    running ??= work().finally(() => {
-      running = null
-      if (again && started) {
-        again = false
-        void run()
-      } else schedule()
-    })
+    if (ended) return Promise.resolve()
+    if (running) return running
+    const since = Date.now()
+    giveUp = new AbortController()
+    const { signal } = giveUp
+    running = work(signal)
+      .then(() => finish(signal))
+      .finally(() => {
+        running = null
+        if (again && started) {
+          again = false
+          void run()
+        } else schedule(since)
+      })
     return running
   }
 
   const catchUp = () => {
     listAskedAt = -Infinity
     // The one under way may be waiting for an answer that the lost connection took with it.
-    if (running) again = true
+    if (running) {
+      again = true
+      giveUp.abort(new DOMException('Starting again.', 'AbortError'))
+    }
     return run()
   }
 
@@ -207,6 +258,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     try {
       const verdict = await checkOnline(store, api, check, state.list ? serverNow(state.list) : Date.now())
       findings += 1
+      heard = true
       return verdict
     } catch (error) {
       findings += 1
@@ -239,12 +291,17 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
       return await decideHere(one)
     } finally {
       // The guest does not wait for the counters.
-      if (decider === 'phone' || health.failing()) void look().then(publish).then(schedule)
+      if (decider === 'phone' || health.failing())
+        void look()
+          .then(publish)
+          .then(() => schedule())
     }
   }
 
   const start = () => {
     started = true
+    ended = false
+    heard = false
     const now = () => void catchUp()
     const onVisibility = () => {
       if (document.hidden) return
@@ -255,14 +312,29 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     // The browser can be wrong about it, so it is only a reason to look.
     window.addEventListener('offline', now)
     document.addEventListener('visibilitychange', onVisibility)
-    void catchUp()
-    return () => {
+    const stop = () => {
       started = false
       unschedule()
+      stopListening()
       window.removeEventListener('online', now)
       window.removeEventListener('offline', now)
       document.removeEventListener('visibilitychange', onVisibility)
     }
+    const stopListening = tokens.onSignedOutElsewhere(() => {
+      stop()
+      ended = true
+      giveUp.abort(new DOMException('Signed out in another tab.', 'AbortError'))
+      // The other tab deletes it too, but a list on its way here could have been stored after that. If somebody has
+      // signed in since, which a tab that was asleep learns late, the list is theirs.
+      if (tokens.refreshToken === null) void forgetList().catch(() => undefined)
+    })
+    void catchUp()
+    return stop
+  }
+
+  const forgetList = async () => {
+    await store.clearList()
+    publish({ list: null, prepared: false })
   }
 
   return {
@@ -279,9 +351,6 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
       await store.closeConflict(scanId)
       publish(await look())
     },
-    forgetList: async () => {
-      await store.clearList()
-      publish({ list: null, prepared: false })
-    },
+    forgetList,
   }
 }

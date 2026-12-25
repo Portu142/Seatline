@@ -50,6 +50,7 @@ export interface OfflineDoorCopy {
   screeningGone: string
   tooMany: string
   conflictHeading: string
+  conflictButton: string
   conflicts: [repeated: string, cancelled: string, rejected: string]
   close: string
   signOut: string
@@ -459,13 +460,71 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
     expect(statuses()).toContain(copy.conflictHeading)
     await open()
     expect(shown()).toEqual(all)
-    const first = [...kit.container.querySelectorAll<HTMLElement>('li button')][0]
-    act(() => first.click())
+    const buttons = () => [...kit.container.querySelectorAll<HTMLElement>('li button')]
+    act(() => buttons()[0].click())
     await settle()
     expect(shown()).toEqual(all.slice(1))
-    expect(document.activeElement?.tagName).toBe('H2')
+    expect(document.activeElement).toBe(buttons()[0])
     await open()
     expect(shown()).toEqual(all.slice(1))
+    act(() => buttons()[1].click())
+    await settle()
+    expect(document.activeElement).toBe(buttons()[0])
+    act(() => buttons()[0].click())
+    await settle()
+    expect(shown()).toEqual([])
+    expect(document.activeElement).not.toBe(document.body)
+    expect(kit.container.querySelector('section[aria-label]')?.hasAttribute('hidden')).toBe(true)
+  })
+
+  const withConflicts = async (kept: DoorStore = store) => {
+    await open(person('Sara'), kept)
+    down()
+    await letIn(1)
+    await letIn(2)
+    await letIn(4)
+    up()
+    api.sendOfflineScans.mockImplementation(async (scans: OfflineScan[]) =>
+      scans.map((s) => resultOf(s, { result: 'Repeated' })),
+    )
+    await pass(RETRY_EVERY_MS)
+  }
+  const tick = () => kit.container.querySelector('path[d^="M4 12.5"]')
+
+  test('conflicts are announced at the top, with a way to them and without a tick', async () => {
+    const scroll = vi.fn()
+    HTMLElement.prototype.scrollIntoView = scroll
+    await open()
+    expect(tick()).not.toBeNull()
+    await withConflicts()
+    expect(statuses()).toContain(copy.allSent)
+    expect(statuses()).toContain(copy.conflictHeading)
+    expect(tick()).toBeNull()
+    const toList = button(kit.container, copy.conflictButton)
+    expect(toList.compareDocumentPosition(kit.container.querySelector('select')!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    expect(toList.className).toContain('min-h-11')
+    act(() => toList.click())
+    expect(document.activeElement?.tagName).toBe('H2')
+    expect(scroll.mock.contexts.at(-1)).toBe(document.activeElement)
+    await pass(RETRY_EVERY_MS)
+    expect(statuses()).toContain(copy.ready)
+    expect(tick()).toBeNull()
+  })
+
+  test('a conflict that cannot be closed says so next to it', async () => {
+    const stuck: DoorStore = {
+      ...store,
+      closeConflict: async () => {
+        throw new DoorStoreError('no space')
+      },
+    }
+    await withConflicts(stuck)
+    const items = () => [...kit.container.querySelectorAll('li')]
+    act(() => items()[1].querySelector('button')!.click())
+    await settle()
+    expect(items().map((item) => item.querySelector('[role=alert]') !== null)).toEqual([false, true, false])
   })
 
   test('the camera filter works as online: a code held in view is checked once, and again after a failure', async () => {
@@ -496,13 +555,72 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
     await read(codeOf(1))
     expect(alerts()).toContain(copy.errorWithoutList)
     // The next try of the camera leaves the error in place, so that it is not read out again.
+    const check = vi.spyOn(thisPhone.session, 'check')
+    await read(codeOf(1))
+    expect(check).not.toHaveBeenCalled()
+    await pass(2_000)
     act(() => camera.read(codeOf(1), Date.now()))
     expect(alerts()).toContain(copy.errorWithoutList)
     await settle()
+    expect(check).toHaveBeenCalledTimes(1)
+    await read(codeOf(2))
+    expect(check).toHaveBeenCalledTimes(2)
     up()
     await pass(RETRY_EVERY_MS)
     await read(codeOf(1))
     expect(verdict()).toBe(copy.valid)
+  })
+
+  test('a code held in view behind a verdict that stays is not sent again when it is tapped away', async () => {
+    await open()
+    down()
+    const check = vi.spyOn(thisPhone.session, 'check')
+    const read = async () => {
+      act(() => camera.read(codeOf(99), Date.now()))
+      await settle()
+    }
+    await read()
+    for (let i = 0; i < 5; i++) {
+      await pass(2_000)
+      await read()
+    }
+    expect(verdict()).toBe(copy.notInList)
+    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    await read()
+    expect(verdict()).toBeNull()
+    expect(check).toHaveBeenCalledTimes(1)
+  })
+
+  test('an error is brought into view', async () => {
+    const scroll = vi.fn()
+    HTMLElement.prototype.scrollIntoView = scroll
+    await open()
+    api.validate.mockRejectedValueOnce(new ApiError(429, 'slow down'))
+    await check(codeOf(1))
+    expect((scroll.mock.contexts.at(-1) as HTMLElement).getAttribute('role')).toBe('alert')
+  })
+
+  test('when the browser is online again the screenings are asked for', async () => {
+    await open()
+    act(() => void window.dispatchEvent(new Event('offline')))
+    await settle()
+    const refetched = vi.fn()
+    kit.client.getQueryCache().subscribe(({ query, type }) => {
+      if (type === 'updated' && query.state.fetchStatus === 'fetching') refetched()
+    })
+    await kit.client.invalidateQueries({ refetchType: 'none' })
+    expect(refetched).not.toHaveBeenCalled()
+    act(() => void window.dispatchEvent(new Event('online')))
+    await settle()
+    expect(refetched).toHaveBeenCalled()
+  })
+
+  test('on a network that hangs, the page has everything it needs at once', async () => {
+    await open()
+    for (const request of Object.values(api)) request.mockReturnValue(new Promise(() => {}))
+    await open()
+    expect(kit.container.querySelector('select')?.value).toBe(EVENING)
+    expect(field(kit.container, copy.codeField)).toBeTruthy()
   })
 
   const signedInAt = async (user: User, logout: () => Promise<void>) => {
@@ -544,6 +662,8 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
     expect(dialog()?.textContent).toContain(copy.signOutBody)
     act(() => button(dialog()!, copy.stay).click())
     expect(dialog()).toBeNull()
+    // The menu that had the button is closed, so the focus goes to the one that opens it.
+    expect(document.activeElement?.hasAttribute('aria-expanded')).toBe(true)
     expect(logout).not.toHaveBeenCalled()
     expect(await store.readList()).not.toBeNull()
 
@@ -555,6 +675,19 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
     expect(dialog()).toBeNull()
     expect(await store.readList()).toBeNull()
     expect(await store.waiting()).toHaveLength(2)
+  })
+
+  test('if the phone cannot be read, what the page knows is waiting is enough to ask', async () => {
+    withDialogs()
+    await open()
+    down()
+    await letIn(1)
+    await letIn(2)
+    vi.spyOn(thisPhone.session, 'waiting').mockRejectedValue(new DoorStoreError('no'))
+    const logout = vi.fn(async () => {})
+    await signedInAt(person('Sara'), logout)
+    expect(kit.container.querySelector('dialog')?.textContent).toContain(copy.signOutBody)
+    expect(logout).not.toHaveBeenCalled()
   })
 
   test('for a customer signing out is as before, whatever waits on the phone', async () => {

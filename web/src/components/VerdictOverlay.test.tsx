@@ -71,4 +71,20 @@ describe('VerdictOverlay', () => {
     expect(onDone).toHaveBeenCalledTimes(closed)
     vi.useRealTimers()
   })
+
+  test('the one that waits for a tap says so in full contrast, and Escape closes it', () => {
+    const onDone = vi.fn()
+    const verdict: LocalVerdict = {
+      ...valid(null),
+      result: 'NotValid',
+      reason: 'not_in_list',
+      listAt: '2026-12-24T18:42:00Z',
+    }
+    act(() => root.render(<VerdictOverlay verdict={verdict} onDone={onDone} />))
+    const tap = [...container.querySelectorAll('p')].find((p) => p.textContent === t.door.dismiss)!
+    expect(tap.className).toContain('text-xl')
+    expect(tap.className).not.toContain('opacity')
+    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
 })

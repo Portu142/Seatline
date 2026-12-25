@@ -10,7 +10,7 @@ vi.mock('../../i18n', async (importOriginal) => {
 })
 
 const { activityApi } = await import('../../lib/activity')
-const { button, click, mountAdmin } = await import('./adminTestKit')
+const { button, click, mountAdmin, until } = await import('./adminTestKit')
 const { ActivityPage } = await import('./ActivityPage')
 
 const base = { actorId: 'u1', actorName: 'Daniel Ruiz', subjectId: 's1' }
@@ -59,7 +59,7 @@ test('the activity tab speaks Spanish: sentences, euro format and changes', asyn
       </MemoryRouter>,
     )
   })
-  await vi.waitFor(() => expect(kit.container.textContent).toContain('Dune'))
+  await until(() => expect(kit.container.textContent).toContain('Dune'))
   const text = kit.container.textContent ?? ''
   expect(kit.container.querySelector('h2')!.textContent).toBe('Actividad')
   expect(text).toContain(

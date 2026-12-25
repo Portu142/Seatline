@@ -81,7 +81,10 @@ export function VerdictOverlay({ verdict, onDone }: Props) {
           </p>
         )}
       </div>
-      <p aria-hidden="true" className="pointer-events-none text-sm font-medium opacity-80">
+      <p
+        aria-hidden="true"
+        className={`pointer-events-none ${view.stays ? 'text-xl font-semibold' : 'text-sm font-medium opacity-80'}`}
+      >
         {t.door.dismiss}
       </p>
       {!view.stays && (

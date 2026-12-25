@@ -386,7 +386,7 @@ export const es: Messages = {
       preparing: 'Preparando este móvil para trabajar sin conexión…',
       notReady: (missing: string) => `Aún no puede trabajar sin conexión. Falta: ${missing}.`,
       missing: { storage: 'espacio para guardar datos', list: 'la lista de hoy' },
-      withList: (time: string) => `Sin conexión: decide este móvil, con la lista de las ${time}.`,
+      withList: 'Sin conexión: decide este móvil.',
       withoutList: 'Sin conexión. Este móvil no tiene la lista de hoy y no puede comprobar entradas.',
       withoutStore: 'Sin conexión. Este móvil no puede guardar datos ni comprobar entradas.',
       cannotSave: 'Este móvil no puede guardar datos. Si se va la conexión, no podrá comprobar entradas.',
@@ -409,7 +409,8 @@ export const es: Messages = {
       once: (entry: Pick<DoorEntry, 'time' | 'name'>) => `La validó ${letIn(entry)}.`,
       twice: (first: Pick<DoorEntry, 'time' | 'name'>, second: Pick<DoorEntry, 'time' | 'name'>) =>
         `La validó ${letIn(first)} y ${letIn(second)}.`,
-      rejected: 'Seatline no reconoce esta entrada.',
+      rejected: 'Seatline no tiene esta entrada para esta sesión.',
+      review: (n: number) => `${n} por revisar`,
       unknownTicket: 'Entrada desconocida',
       close: 'Entendido',
       closeOne: (what: string) => `Entendido: ${what}`,

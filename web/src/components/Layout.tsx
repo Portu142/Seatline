@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { useAuth } from '../auth/useAuth'
 import { t } from '../i18n'
+import { loadPhone } from '../lib/offlineDoor/phone'
 import { DemoStrip } from './DemoStrip'
 import { Logo } from './Logo'
 import { MobileMenu } from './MobileMenu'
@@ -13,10 +14,6 @@ const navLink = ({ isActive }: { isActive: boolean }) =>
   `relative py-1 text-sm font-medium whitespace-nowrap transition-colors after:absolute after:inset-x-0 after:-bottom-0.5 after:h-0.5 after:origin-left after:bg-ink after:transition-transform after:duration-300 after:ease-out ${
     isActive ? 'text-ink after:scale-x-100' : 'text-ink-soft after:scale-x-0 hover:text-ink'
   }`
-
-/** What the door keeps on this phone. Only the staff load it, and the sign-out goes on without it. */
-const loadPhone = () =>
-  import('../lib/offlineDoor/thisPhone').then(({ thisPhone }) => thisPhone.session).catch(() => null)
 
 export function Layout() {
   const { user, hasRole, logout } = useAuth()
@@ -40,8 +37,9 @@ export function Layout() {
   }
 
   const askToSignOut = async () => {
-    // A phone that cannot say what it has keeps it all the same.
-    const scans = (await (await loadPhone())?.waiting().catch(() => null)) ?? []
+    const session = await loadPhone()
+    // If the phone cannot be read now, what the page last saw in it.
+    const scans = (await session?.waiting().catch(() => session.state().waiting)) ?? []
     if (scans.length > 0) setWaiting(scans.length)
     else await signOut()
   }

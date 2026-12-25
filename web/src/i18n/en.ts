@@ -424,7 +424,7 @@ export const en = {
       preparing: 'Getting this phone ready to work offline…',
       notReady: (missing: string) => `Not ready to work offline yet. Missing: ${missing}.`,
       missing: { storage: 'space to save data', list: 'today’s list' },
-      withList: (time: string) => `Offline: this phone decides, with the list of ${time}.`,
+      withList: 'Offline: this phone decides.',
       withoutList: 'Offline. This phone has no list for today, so it can’t check tickets.',
       withoutStore: 'Offline. This phone can’t save data, so it can’t check tickets.',
       cannotSave: 'This phone can’t save data. It won’t check tickets without a connection.',
@@ -447,7 +447,8 @@ export const en = {
       once: (entry: Pick<DoorEntry, 'time' | 'name'>) => `Let in ${letIn(entry)}.`,
       twice: (first: Pick<DoorEntry, 'time' | 'name'>, second: Pick<DoorEntry, 'time' | 'name'>) =>
         `Let in ${letIn(first)} and ${letIn(second)}.`,
-      rejected: 'Seatline doesn’t recognise this ticket.',
+      rejected: 'Seatline has no record of this ticket for this screening.',
+      review: (n: number) => `${n} to check`,
       unknownTicket: 'Unknown ticket',
       close: 'Got it',
       closeOne: (what: string) => `Got it: ${what}`,

@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { t } from '../i18n'
 import { formatCinemaTime, formatShortDate } from '../lib/dates'
 import { cinemaDate } from '../lib/door'
 import type { DoorConflict } from '../lib/offlineDoor/types'
 
 interface Props {
+  /** Where the notice at the top of the page leads. */
+  headingRef: RefObject<HTMLHeadingElement | null>
   conflicts: DoorConflict[]
   /** Rejects when the phone could not note it, and then the conflict stays. */
   onClose: (scanId: string) => Promise<void>
@@ -27,59 +29,75 @@ function entriesOf({ scannedAt, scannedBy, usedAt, usedBy }: DoorConflict): stri
 }
 
 /** The admissions made without a connection that the server could not simply record, until the staff close them. */
-export function DoorConflicts({ conflicts, onClose }: Props) {
-  const headingRef = useRef<HTMLHeadingElement>(null)
-  const [failed, setFailed] = useState(false)
+export function DoorConflicts({ headingRef, conflicts, onClose }: Props) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const closing = useRef<{ id: string; index: number } | null>(null)
+  const [failedId, setFailedId] = useState<string | null>(null)
 
-  const close = async (id: string) => {
-    setFailed(false)
+  const close = async (id: string, index: number) => {
+    setFailedId(null)
+    closing.current = { id, index }
     try {
       await onClose(id)
-      // The button that had the focus is gone. Without conflicts left the heading goes too, and there is nothing to read.
-      headingRef.current?.focus()
     } catch {
-      setFailed(true)
+      closing.current = null
+      setFailedId(id)
     }
   }
 
+  // The button that had the focus is gone with its conflict. The one that takes its place gets it, or the last one.
+  useEffect(() => {
+    if (!closing.current || conflicts.some(({ id }) => id === closing.current?.id)) return
+    const buttons = rootRef.current?.querySelectorAll<HTMLElement>('li button')
+    const next = buttons?.[Math.min(closing.current.index, buttons.length - 1)]
+    closing.current = null
+    ;(next ?? rootRef.current)?.focus({ preventScroll: true })
+    next?.scrollIntoView?.({ block: 'nearest' })
+  }, [conflicts])
+
+  const heading = conflicts.length > 0 ? t.door.conflicts.heading(conflicts.length) : ''
   return (
-    <section aria-label={t.door.conflicts.label} hidden={conflicts.length === 0} className="mt-6">
-      <div role="status">
-        {conflicts.length > 0 && (
-          <h2 ref={headingRef} tabIndex={-1} className="font-display text-2xl">
-            {t.door.conflicts.heading(conflicts.length)}
-          </h2>
-        )}
-      </div>
-      {failed && (
-        <p role="alert" className="mt-2 alert">
-          {t.door.conflicts.closeFailed}
-        </p>
-      )}
-      <ul className="mt-2 divide-y divide-rule border-y border-rule">
-        {conflicts.map((conflict) => {
-          const seat = conflict.ticket && t.door.seat(conflict.ticket.row, conflict.ticket.number)
-          const what = [conflict.movieTitle, seat].filter(Boolean).join(' · ') || t.door.conflicts.unknownTicket
-          return (
-            <li key={conflict.id} className="flex items-center gap-3 py-3">
-              <div className="min-w-0 flex-1 text-sm">
-                <p className="text-base font-semibold">{t.door.conflicts.results[conflict.result]}</p>
-                <p className="font-medium">{what}</p>
-                <p className="text-ink-soft">{entriesOf(conflict)}</p>
-                {conflict.result === 'Rejected' && <p className="text-ink-soft">{t.door.conflicts.rejected}</p>}
-              </div>
-              <button
-                type="button"
-                onClick={() => void close(conflict.id)}
-                aria-label={t.door.conflicts.closeOne(what)}
-                className="btn-secondary min-h-11 shrink-0"
-              >
-                {t.door.conflicts.close}
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-    </section>
+    <div ref={rootRef} tabIndex={-1} className="outline-none">
+      {/* Always in the page: what appears together with its region is not read out. */}
+      <p role="status" className="sr-only">
+        {heading}
+      </p>
+      <section aria-label={t.door.conflicts.label} hidden={conflicts.length === 0} className="mt-6">
+        <h2 ref={headingRef} tabIndex={-1} className="scroll-mt-4 font-display text-2xl">
+          {heading}
+        </h2>
+        <ul className="mt-2 divide-y divide-rule border-y border-rule">
+          {conflicts.map((conflict, index) => {
+            const seat = conflict.ticket && t.door.seat(conflict.ticket.row, conflict.ticket.number)
+            const what = [conflict.movieTitle, seat].filter(Boolean).join(' · ') || t.door.conflicts.unknownTicket
+            return (
+              <li key={conflict.id} className="py-3">
+                <div className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1 text-sm">
+                    <p className="text-base font-semibold">{t.door.conflicts.results[conflict.result]}</p>
+                    <p className="font-medium">{what}</p>
+                    <p className="text-ink-soft">{entriesOf(conflict)}</p>
+                    {conflict.result === 'Rejected' && <p className="text-ink-soft">{t.door.conflicts.rejected}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void close(conflict.id, index)}
+                    aria-label={t.door.conflicts.closeOne(what)}
+                    className="btn-secondary min-h-11 shrink-0"
+                  >
+                    {t.door.conflicts.close}
+                  </button>
+                </div>
+                {failedId === conflict.id && (
+                  <p role="alert" className="mt-2 alert">
+                    {t.door.conflicts.closeFailed}
+                  </p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </section>
+    </div>
   )
 }

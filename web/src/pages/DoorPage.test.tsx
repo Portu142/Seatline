@@ -33,6 +33,7 @@ beforeEach(() => {
   // Only the choice of the screening is tested here: the phone has no list and none arrives.
   thisPhone.session = createDoorSession(memoryStore())
   vi.spyOn(doorApi, 'tickets').mockReturnValue(new Promise(() => {}))
+  vi.spyOn(doorApi, 'screenings').mockReturnValue(new Promise(() => {}))
   kit = mountAdmin()
 })
 afterEach(() => {

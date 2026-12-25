@@ -1,7 +1,8 @@
+import { DOOR_DATABASE } from './phone'
 import { createDoorStore, DOOR_TABLES, type DoorStore, type DoorTransaction, type RunTransaction } from './store'
 import { DoorStoreError } from './types'
 
-export const DOOR_DATABASE = 'seatline-door'
+export { DOOR_DATABASE }
 const VERSION = 1
 
 /** Opening takes milliseconds, but it can hang (Safari does at times), and the queue at the door cannot wait for it. */

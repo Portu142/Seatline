@@ -20,6 +20,9 @@ import { useOccupancyUpdates } from '../lib/useOccupancyUpdates'
 
 const CLOCK_TICK_MS = 60_000
 
+/** After an error, how long the camera waits to send the same code again while it stays in view. */
+const RETRY_PAUSE_MS = 2_000
+
 interface Shown {
   /** Bumped per verdict so two verdicts in a row each get a fresh overlay and timer. */
   key: number
@@ -77,6 +80,8 @@ function Door({ staff }: { staff: User }) {
     queryFn: () => doorApi.screenings(day),
     // Without a connection it has to fail, not wait for one.
     networkMode: 'always',
+    // With that mode it would not be asked for when the connection returns.
+    refetchOnReconnect: true,
   })
 
   // While the phone decides, the day and its counters are those of its own list, which has its admissions.
@@ -127,8 +132,8 @@ function Door({ staff }: { staff: User }) {
         refetchCounters()
       } else {
         // No verdict came back (network or server error): let the camera retry the same code without moving it
-        // away. A 429 keeps the filter, so a code held in view does not hammer the rate limit.
-        if (!(failure instanceof ApiError) || failure.status >= 500) shouldProcess.reset()
+        // away, after a pause. A 429 keeps the filter, so a code held in view does not hammer the rate limit.
+        if (!(failure instanceof ApiError) || failure.status >= 500) shouldProcess.retryAt(Date.now() + RETRY_PAUSE_MS)
         setError(checkError(failure, session.state().storeFailed))
       }
     },
@@ -139,6 +144,12 @@ function Door({ staff }: { staff: User }) {
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [error])
+
+  const conflictsRef = useRef<HTMLHeadingElement>(null)
+  const review = () => {
+    conflictsRef.current?.scrollIntoView?.({ block: 'start' })
+    conflictsRef.current?.focus({ preventScroll: true })
+  }
 
   const busy = shown !== null || validate.isPending
 
@@ -175,7 +186,7 @@ function Door({ staff }: { staff: User }) {
         {t.door.title}
       </h1>
 
-      <DoorConnection state={state} staffId={staff.id} onSend={() => void session.catchUp()} />
+      <DoorConnection state={state} staffId={staff.id} onSend={() => void session.catchUp()} onReview={review} />
 
       {screenings.isPending && !kept && (
         <p role="status" className="text-ink-soft">
@@ -261,7 +272,7 @@ function Door({ staff }: { staff: User }) {
         </p>
       )}
 
-      <DoorConflicts conflicts={state.conflicts} onClose={session.closeConflict} />
+      <DoorConflicts headingRef={conflictsRef} conflicts={state.conflicts} onClose={session.closeConflict} />
 
       {shown && <VerdictOverlay key={shown.key} verdict={shown.verdict} onDone={onVerdictDone} />}
     </section>

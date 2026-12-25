@@ -20,12 +20,16 @@ export const SENDER_PATIENCE_MS = 60_000
  * It throws a TimeoutError if the answer took longer than the limit by the clock: the phone was suspended meanwhile, or
  * its clock was changed, and the difference with the server's could not be known.
  */
-export async function downloadList(store: DoorStore, api: Pick<typeof doorApi, 'tickets'>): Promise<void> {
+export async function downloadList(
+  store: DoorStore,
+  api: Pick<typeof doorApi, 'tickets'>,
+  giveUp?: AbortSignal,
+): Promise<void> {
   await storePending(store)
   const forgetKnown = beforeList(store)
   const { turn, date } = await store.beginList()
   const askedAt = Date.now()
-  const list = await api.tickets(date, timeLimit(TRANSFER_LIMIT_MS))
+  const list = await api.tickets(date, timeLimit(TRANSFER_LIMIT_MS, giveUp))
   const answeredAt = Date.now()
   if (Math.abs(answeredAt - askedAt) > TRANSFER_LIMIT_MS) {
     throw new DOMException('The list took too long to arrive.', 'TimeoutError')
@@ -48,16 +52,22 @@ export interface Sending {
  * if another is at it, this does nothing, unless it has been at one group for `SENDER_PATIENCE_MS`. Two that send the
  * same scans at once do no harm: the server answers a scan it already has with the same result, and `settle` takes each
  * off only once.
+ * `giveUp` can come at any moment, even with the scans already at the server: without their results they stay here, and
+ * the next sending has the same ids, which the server knows.
  * `DoorStore.conflicts` has what the door must show; `results` are those of this call only.
  */
-export async function sendWaiting(store: DoorStore, api: Pick<typeof doorApi, 'sendOfflineScans'>): Promise<Sending> {
+export async function sendWaiting(
+  store: DoorStore,
+  api: Pick<typeof doorApi, 'sendOfflineScans'>,
+  giveUp?: AbortSignal,
+): Promise<Sending> {
   const sending: Sending = { results: [], error: null }
   const tried = new Set<string>()
   const sendGroup = async (): Promise<boolean> => {
     const group = (await store.waiting()).filter((scan) => !tried.has(scan.id)).slice(0, MAX_PER_SENDING)
     if (group.length === 0) return false
     for (const scan of group) tried.add(scan.id)
-    const results = await api.sendOfflineScans(group, timeLimit(TRANSFER_LIMIT_MS))
+    const results = await api.sendOfflineScans(group, timeLimit(TRANSFER_LIMIT_MS, giveUp))
     await store.settle(results)
     forgetSettled(store, results)
     sending.results.push(...results)
