@@ -1,6 +1,6 @@
 # Block 13: checking tickets at the door without a connection
 
-Status: draft, waiting for Portu's approval. Date: 2026-12-25. Size: medium, one plan.
+Status: approved by Portu. Date: 2026-12-25. Size: medium, one plan.
 
 ## Why
 
@@ -80,7 +80,7 @@ Items marked *(call)* are my decisions; the rest was agreed in the conversation.
 ### Signing out and leaving the phone
 
 - Signing out deletes the list. If admissions are waiting, it warns first: they stay on the phone, and it says so to the next person who signs in to the door there.
-- **Proposed, for Portu to confirm:** any door account can send the admissions waiting on that phone: "3 admissions by Sara are waiting. Send". The server records who sent them, and the original name as reported by the phone. The other way, only Sara can send them, loses them if her account is closed or changes role.
+- Any door account can send the admissions waiting on that phone: "3 admissions by Sara are waiting. Send". The server records who sent them, and the original name as reported by the phone. Chosen by Portu over letting only Sara send them, which loses them if her account is closed or changes role.
 - The list is deleted once its day's last screening has ended. Another account that signs in gets its own.
 
 ## Privacy and security
