@@ -9,6 +9,7 @@ import { ApiError } from '../lib/api'
 import { formatTime } from '../lib/dates'
 import { cinemaDate, createDuplicateFilter, defaultScreening, doorApi, doorKeys, type TicketVerdict } from '../lib/door'
 import { hallName } from '../lib/hallNames'
+import { newScanId } from '../lib/offlineDoor/store'
 import { useOccupancyUpdates } from '../lib/useOccupancyUpdates'
 
 const CLOCK_TICK_MS = 60_000
@@ -61,7 +62,7 @@ export function DoorPage() {
 
   const validate = useMutation({
     mutationFn: ({ screeningId, value }: { screeningId: string; value: string; manual: boolean }) =>
-      doorApi.validate(screeningId, value),
+      doorApi.validate(screeningId, value, newScanId()),
     onSuccess: (verdict, { manual }) => {
       verdictCount.current += 1
       setShown({ key: verdictCount.current, verdict, manual })

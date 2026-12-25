@@ -2,6 +2,7 @@ import { t } from '../i18n'
 import { apiFetch } from './api'
 import { formatDay, formatTime, localDate } from './dates'
 import { hallName } from './hallNames'
+import type { DoorTicketList, OfflineScan, OfflineScanResult } from './offlineDoor/types'
 
 export type VerdictResult = 'Valid' | 'AlreadyUsed' | 'NotValid'
 export type NotValidReason = 'forged' | 'unknown' | 'cancelled' | 'other_screening' | 'not_open_yet'
@@ -38,10 +39,24 @@ export const doorApi = {
   /** The day's screenings; without a date the API uses today in the cinema's time zone. */
   screenings: (date?: string) =>
     apiFetch<DoorScreening[]>(`/api/door/screenings${date ? `?date=${encodeURIComponent(date)}` : ''}`),
-  validate: (screeningId: string, code: string) =>
+  /** `scanId` identifies this scan: asked again with it, because the answer was lost, the server admits it again. */
+  validate: (screeningId: string, code: string, scanId: string, signal?: AbortSignal) =>
     apiFetch<TicketVerdict>('/api/door/validate', {
       method: 'POST',
-      body: JSON.stringify({ screeningId, code }),
+      body: JSON.stringify({ screeningId, code, scanId }),
+      signal,
+    }),
+  /**
+   * What the phone needs to check today's tickets by itself. The server says which day is today: a phone whose clock is
+   * wrong would ask for another one.
+   */
+  tickets: (signal?: AbortSignal) => apiFetch<DoorTicketList>('/api/door/tickets', { signal }),
+  /** Sends up to 200 admissions made without the server. Match the results by id: there can be fewer than scans. */
+  sendOfflineScans: (scans: OfflineScan[], signal?: AbortSignal) =>
+    apiFetch<OfflineScanResult[]>('/api/door/offline-scans', {
+      method: 'POST',
+      body: JSON.stringify(scans),
+      signal,
     }),
 }
 
