@@ -1,7 +1,7 @@
 import type { doorApi } from '../door'
 import { ifFree } from '../locks'
 import { timeLimit } from '../timeLimit'
-import { noteAdmissions } from './scanIdentity'
+import { beforeList, forgetSettled, storePending } from './scanIdentity'
 import type { DoorStore } from './store'
 import type { OfflineScanResult } from './types'
 
@@ -21,7 +21,8 @@ export const SENDER_PATIENCE_MS = 60_000
  * its clock was changed, and the difference with the server's could not be known.
  */
 export async function downloadList(store: DoorStore, api: Pick<typeof doorApi, 'tickets'>): Promise<void> {
-  await noteAdmissions(store)
+  await storePending(store)
+  const forgetKnown = beforeList(store)
   const { turn, date } = await store.beginList()
   const askedAt = Date.now()
   const list = await api.tickets(date, timeLimit(TRANSFER_LIMIT_MS))
@@ -32,6 +33,7 @@ export async function downloadList(store: DoorStore, api: Pick<typeof doorApi, '
   // The server read its clock somewhere between the two: the middle is wrong by half of the wait at most.
   const clockOffset = Math.round(Date.parse(list.asOf) - (askedAt + answeredAt) / 2)
   await store.saveList(list, clockOffset, turn)
+  await forgetKnown(list)
 }
 
 /** What a sending achieved. With an `error` it stopped there, and what has no result still waits. */
@@ -43,8 +45,9 @@ export interface Sending {
 /**
  * Sends the waiting admissions in order, in groups of 200. A scan leaves the phone only with a result of its own. One
  * that comes back without it waits for the next call, and the first error ends this one. Only one tab sends at a time:
- * if another is at it, this does nothing, unless it has been at one group for `SENDER_PATIENCE_MS`. Two that send the same scans at once
- * do no harm: the server answers a scan it already has with the same result, and `settle` takes each off only once.
+ * if another is at it, this does nothing, unless it has been at one group for `SENDER_PATIENCE_MS`. Two that send the
+ * same scans at once do no harm: the server answers a scan it already has with the same result, and `settle` takes each
+ * off only once.
  * `DoorStore.conflicts` has what the door must show; `results` are those of this call only.
  */
 export async function sendWaiting(store: DoorStore, api: Pick<typeof doorApi, 'sendOfflineScans'>): Promise<Sending> {
@@ -56,6 +59,7 @@ export async function sendWaiting(store: DoorStore, api: Pick<typeof doorApi, 's
     for (const scan of group) tried.add(scan.id)
     const results = await api.sendOfflineScans(group, timeLimit(TRANSFER_LIMIT_MS))
     await store.settle(results)
+    forgetSettled(store, results)
     sending.results.push(...results)
     return true
   }

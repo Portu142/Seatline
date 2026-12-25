@@ -271,7 +271,7 @@ describe('apiFetch with a signal', () => {
     const renewal = await next(2)
     expect(renewal.path).toBe('/api/auth/refresh')
     limit.abort(timedOut())
-    expect(renewal.signal).toBeNull()
+    expect(renewal.signal?.aborted).toBe(false)
     expect(isNoAnswer(await result)).toBe(true)
 
     renewal.answer(json(pair('2')))
@@ -349,10 +349,13 @@ describe('two tabs', () => {
 
 describe('how long to wait for a renewal', () => {
   const sessionChanges: (AuthResponse | null)[] = []
+  /** The wait of the door. `requestLimit` is the one of the request itself. */
   let limit: AbortController
+  let requestLimit: AbortController
   beforeEach(() => {
     limit = new AbortController()
-    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => limit.signal)
+    requestLimit = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => (ms === 90_000 ? requestLimit : limit).signal)
     vi.stubGlobal('localStorage', memoryStorage())
     sessionChanges.length = 0
     tokens.subscribe((session) => sessionChanges.push(session))
@@ -375,7 +378,7 @@ describe('how long to wait for a renewal', () => {
     limit.abort(timedOut())
     expect(await door).toEqual({ session: null, unanswered: true })
     kept()
-    expect(request.signal).toBeNull()
+    expect(request.signal?.aborted).toBe(false)
 
     request.answer(json(pair('2')))
     expect((await page)?.accessToken).toBe('access-2')
@@ -390,7 +393,7 @@ describe('how long to wait for a renewal', () => {
     const result = apiFetch('/api/door/x', { signal: own.signal }).catch((error: unknown) => error)
     ;(await next(1)).answer(json({}, 401))
     const renewal = await next(2)
-    expect(vi.mocked(AbortSignal.timeout).mock.calls).toEqual([[15_000]])
+    expect(vi.mocked(AbortSignal.timeout).mock.calls).toEqual([[15_000], [90_000]])
     limit.abort(timedOut())
     const failure = await result
     expect(failure).toMatchObject({ status: 401 })
@@ -403,12 +406,12 @@ describe('how long to wait for a renewal', () => {
     expect(sent).toHaveLength(3)
   })
 
-  test('a request of another page has no limit for it', async () => {
+  test('a request of another page waits for as long as the renewal takes', async () => {
     const { next } = heldFetch()
     const result = apiFetch('/api/x')
     ;(await next(1)).answer(json({}, 401))
     const renewal = await next(2)
-    expect(AbortSignal.timeout).not.toHaveBeenCalled()
+    expect(vi.mocked(AbortSignal.timeout).mock.calls).toEqual([[90_000]])
     renewal.answer(json(pair('2')))
     ;(await next(3)).answer(json({ ok: true }))
     expect(await result).toEqual({ ok: true })
@@ -427,10 +430,29 @@ describe('how long to wait for a renewal', () => {
     limit.abort(timedOut())
     expect(await door).toEqual({ session: null, unanswered: true })
     expect(sent).toHaveLength(0)
+    // The limit of the request does not count the wait for the turn.
+    expect(AbortSignal.timeout).not.toHaveBeenCalled()
     release()
     await holder
     ;(await next(1)).answer(json(pair('2')))
     await vi.waitFor(() => expect(tokens.refreshToken).toBe('refresh-2'))
+  })
+
+  // heldFetch fails with a plain AbortError, like the browsers that do not give the reason of the signal.
+  test('a request that hangs is given up after 90 seconds, by everybody, and the next one asks again', async () => {
+    const { next } = heldFetch()
+    const page = renewSession()
+    const door = renewSession(limit.signal)
+    await next(1)
+    requestLimit.abort(timedOut())
+    expect(await page).toEqual({ session: null, unanswered: true })
+    expect(await door).toEqual({ session: null, unanswered: true })
+    kept()
+
+    requestLimit = new AbortController()
+    const again = renewSession()
+    ;(await next(2)).answer(json(pair('2')))
+    expect((await again).session?.accessToken).toBe('access-2')
   })
 
   test('a new session that the browser refuses to store is no session, not a failure', async () => {

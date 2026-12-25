@@ -126,7 +126,8 @@ export function idbStore(name: string = DOOR_DATABASE): DoorStore {
 
   const run: RunTransaction = async (mode, work) => {
     if (!globalThis.indexedDB || !globalThis.crypto?.subtle) {
-      throw new DoorStoreError('This page cannot keep the door list: it is not secure or the browser has no IndexedDB.')
+      const why = 'This page cannot keep the door list: it is not secure or the browser has no IndexedDB.'
+      throw new DoorStoreError(why, undefined, true)
     }
     let begun: Awaited<ReturnType<typeof begin>> | null = null
     try {

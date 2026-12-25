@@ -13,8 +13,6 @@ export interface ScanIdOptions {
    * know, or this phone has let somebody in with the ticket since.
    */
   known?: string
-  /** An id that let somebody in without being ended here: if it is the stored one, there is another. */
-  spent?: string
 }
 
 /** The id to check a code with, or who was let in with that ticket when the admission still waits to be sent. */
@@ -55,7 +53,7 @@ export interface DoorStore {
   markUsed(scan: OfflineScan): Promise<AdmitResult>
   /**
    * Like `markUsed`, all in one transaction, for scans whose person is already in or whose id could not be stored: their
-   * ids are not looked at.
+   * ids are not looked at. It does not take the place of a later admission of the ticket.
    */
   noteUsed(scans: OfflineScan[]): Promise<AdmitResult[]>
   /**
@@ -64,6 +62,8 @@ export interface DoorStore {
    * would take it for unused, and then the admission for a repeat.
    */
   scanIdFor(code: string, screeningId: string, options?: ScanIdOptions): Promise<ScanIdResult>
+  /** Notes that the server may know these ids, if they still are the stored ones. */
+  markSent(scans: Pick<OfflineScan, 'id' | 'code' | 'screeningId'>[]): Promise<void>
   forgetScanId(code: string, screeningId: string): Promise<void>
   /** The admissions to send, in the order they were made. */
   waiting(): Promise<OfflineScan[]>
@@ -281,13 +281,17 @@ export function createDoorStore(run: RunTransaction): DoorStore {
         const results: AdmitResult[] = []
         for (const { scan, hash } of hashed) {
           await consumeId(tx, hash, scan)
-          results.push(await markInside(tx, hash, scan))
+          const own = await tx.get<AdmissionRow>('admissions', hash)
+          // Both times are of this phone and by the server's clock. The same scan noted twice counts from the first time.
+          const later =
+            own?.code === null && (own.id === scan.id || Date.parse(own.scannedAt) > Date.parse(scan.scannedAt))
+          results.push(later ? { admitted: true } : await markInside(tx, hash, scan))
         }
         return results
       })
     },
 
-    async scanIdFor(code, screeningId, { sending = false, known, spent } = {}) {
+    async scanIdFor(code, screeningId, { sending = false, known } = {}) {
       const hash = await codeHash(code)
       const key = scanKey(hash, screeningId)
       return run('readwrite', async (tx): Promise<ScanIdResult> => {
@@ -295,14 +299,24 @@ export function createDoorStore(run: RunTransaction): DoorStore {
         if (own && own.code !== null && own.screeningId === screeningId) {
           return { id: null, usedAt: own.scannedAt, usedBy: own.scannedByName }
         }
-        const row = await tx.get<ScanIdRow>('scanIds', key)
-        const stored = row && row.id !== spent ? row : null
+        const stored = await tx.get<ScanIdRow>('scanIds', key)
         let next: ScanIdRow
         if (stored?.sent) next = stored
         else if (known && !own) next = { id: known, sent: true }
         else next = { id: stored?.id ?? newScanId(), sent: sending }
         if (next !== stored) await tx.put('scanIds', key, next)
         return { id: next.id }
+      })
+    },
+
+    async markSent(scans) {
+      const keyed = await Promise.all(
+        scans.map(async ({ id, code, screeningId }) => ({ id, key: scanKey(await codeHash(code), screeningId) })),
+      )
+      await run('readwrite', async (tx) => {
+        for (const { id, key } of keyed) {
+          if ((await tx.get<ScanIdRow>('scanIds', key))?.id === id) await tx.put('scanIds', key, { id, sent: true })
+        }
       })
     },
 

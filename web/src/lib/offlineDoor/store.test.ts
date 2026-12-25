@@ -22,6 +22,7 @@ describe('a phone that cannot store', () => {
     store.waiting(),
     store.settle([]),
     store.noteUsed([scan(1, 'scan-1')]),
+    store.markSent([scan(1, 'scan-1')]),
     store.conflicts(),
     store.closeConflict('scan-1'),
     store.clearList(),

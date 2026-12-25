@@ -80,8 +80,12 @@ export interface NotInListVerdict extends Omit<TicketVerdict, 'result' | 'reason
  * time. Nothing was stored.
  */
 export class DoorStoreError extends Error {
-  constructor(message: string, cause?: unknown) {
+  /** This page can never store anything, so nothing of the door waits in it either. */
+  readonly unsupported: boolean
+
+  constructor(message: string, cause?: unknown, unsupported = false) {
     super(message, { cause })
+    this.unsupported = unsupported
     this.name = 'DoorStoreError'
   }
 }

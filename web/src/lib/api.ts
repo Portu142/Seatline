@@ -131,6 +131,9 @@ export interface Renewal {
   unanswered: boolean
 }
 
+/** How long the request of a renewal can take, for everybody: more than a sleeping server needs to start. */
+export const RENEWAL_LIMIT_MS = 90_000
+
 /** How long the door waits for a renewal before it decides by itself. */
 export const DOOR_RENEWAL_WAIT_MS = 15_000
 
@@ -140,7 +143,8 @@ export const DOOR_RENEWAL_WAIT_MS = 15_000
  * the session, so a flaky connection (e.g. a hub reconnecting as a phone wakes up) never logs staff out.
  *
  * A `patience` ends the wait of this caller, as a renewal without an answer. The renewal goes on, and so do the callers
- * without one: a server that is starting can take a while, and nobody must look signed out for it.
+ * without one, up to `RENEWAL_LIMIT_MS` for the request: a server that is starting can take a while, and nobody must look
+ * signed out for it.
  */
 export async function renewSession(patience?: AbortSignal): Promise<Renewal> {
   if (!tokens.refreshToken) return { session: null, unanswered: false }
@@ -171,10 +175,12 @@ async function renewStoredToken(): Promise<Renewal> {
 
     let session: AuthResponse | null = null
     let failure: unknown = null
+    const limit = timeLimit(RENEWAL_LIMIT_MS)
     try {
       session = await rawRequest<AuthResponse>('/api/auth/refresh', {
         method: 'POST',
         body: JSON.stringify({ refreshToken }),
+        signal: limit,
       })
     } catch (error) {
       failure = error
@@ -195,7 +201,8 @@ async function renewStoredToken(): Promise<Renewal> {
       tokens.clear()
       onSessionChange(null)
     }
-    return { session: null, unanswered: isNoAnswer(failure) }
+    // Some browsers fail with a plain AbortError instead of the reason of the signal.
+    return { session: null, unanswered: limit.aborted || isNoAnswer(failure) }
   }
 }
 
