@@ -2,7 +2,7 @@ import type { User } from '../api'
 import type { doorApi, TicketVerdict } from '../door'
 import { timeLimit } from '../timeLimit'
 import { decide, serverNow } from './decide'
-import { endScan, rememberAdmission, startScan } from './scanIdentity'
+import { endScan, noteAdmissions, rememberAdmission, rememberSent, startScan } from './scanIdentity'
 import type { AdmitResult, DoorStore } from './store'
 import type { LocalVerdict } from './types'
 
@@ -31,16 +31,31 @@ function unlessUsed<T extends LocalVerdict>(verdict: T, result: AdmitResult): T 
 export async function checkOnline(
   store: DoorStore,
   api: Pick<typeof doorApi, 'validate'>,
+  check: DoorCheck,
+  now: number,
+): Promise<TicketVerdict> {
+  try {
+    return await askServer(store, api, check, now)
+  } finally {
+    // The admissions of other codes that could not be noted: nobody at the door waits for them.
+    void noteAdmissions(store)
+  }
+}
+
+async function askServer(
+  store: DoorStore,
+  api: Pick<typeof doorApi, 'validate'>,
   { code: text, screeningId, staff }: DoorCheck,
   now: number,
 ): Promise<TicketVerdict> {
   const code = text.trim()
-  const started = await startScan(store, code, screeningId)
+  const started = await startScan(store, code, screeningId, true)
   if (started.id === null) {
     const { usedAt, usedBy } = started
     return { result: 'AlreadyUsed', reason: null, ticket: null, usedAt, usedBy, otherScreening: null }
   }
-  const { id, failure } = started
+  const { id, stored } = started
+  if (!stored) rememberSent(store, code, screeningId, id)
   const verdict = await api.validate(screeningId, code, id, timeLimit(CHECK_LIMIT_MS))
   endScan(store, code, screeningId)
 
@@ -58,7 +73,8 @@ export async function checkOnline(
     scannedByName: staff.displayName,
   }
   try {
-    return unlessUsed(verdict, await (failure ? store.noteUsed(scan) : store.markUsed(scan)))
+    const result = stored ? await store.markUsed(scan) : (await store.noteUsed([scan]))[0]
+    return unlessUsed(verdict, result)
   } catch (error) {
     // The server has the admission, so the person goes in. It is noted at the next operation.
     console.warn('An admission is not noted on this phone yet.', error)
@@ -74,8 +90,20 @@ export async function checkOnline(
  */
 export async function checkOffline(
   store: DoorStore,
-  { code: text, screeningId, staff }: DoorCheck,
+  check: DoorCheck,
   now: number = Date.now(),
+): Promise<LocalVerdict | null> {
+  try {
+    return await decideHere(store, check, now)
+  } finally {
+    void noteAdmissions(store)
+  }
+}
+
+async function decideHere(
+  store: DoorStore,
+  { code: text, screeningId, staff }: DoorCheck,
+  now: number,
 ): Promise<LocalVerdict | null> {
   const code = text.trim()
   const list = await store.readList(now)
@@ -84,7 +112,7 @@ export async function checkOffline(
   const verdict = await decide(list, code, screeningId, at)
   if (verdict.result === 'NotValid') return verdict
 
-  const started = await startScan(store, code, screeningId)
+  const started = await startScan(store, code, screeningId, false)
   if (started.id === null) return unlessUsed(verdict, { admitted: false, ...started })
   const { id, failure, unnoted } = started
   if (failure) throw failure
@@ -97,5 +125,7 @@ export async function checkOffline(
   if (own.result !== 'Valid') return own
   const scannedAt = new Date(at).toISOString()
   const scan = { id, screeningId, code, scannedAt, scannedById: staff.id, scannedByName: staff.displayName }
-  return unlessUsed(own, await store.admit(scan))
+  const result = await store.admit(scan)
+  endScan(store, code, screeningId)
+  return unlessUsed(own, result)
 }

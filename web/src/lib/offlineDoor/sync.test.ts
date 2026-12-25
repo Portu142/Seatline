@@ -57,7 +57,7 @@ describe('downloadList', () => {
     const tickets = vi.fn(() => waiting)
     const download = downloadList(store, { tickets })
     await vi.waitFor(() => expect(tickets).toHaveBeenCalled())
-    await store.noteUsed(scan(1, 'scan-1'))
+    await store.noteUsed([scan(1, 'scan-1')])
     answer(await dayList({ asOf: iso('19:59') }))
     await download
     expect((await store.readList(at('19:59')))!.tickets[0]).toMatchObject({ status: 'Used', usedScanId: 'scan-1' })
@@ -114,7 +114,7 @@ describe('sendWaiting', () => {
   const admitMany = async (count: number) => {
     for (let n = 1; n <= count; n++) {
       const { id, code, screeningId } = scan(n, `scan-${n}`)
-      await store.scanIdFor(code, screeningId, id)
+      await store.scanIdFor(code, screeningId, { known: id })
       await store.admit(scan(n, id))
     }
   }
@@ -239,5 +239,30 @@ describe('sendWaiting', () => {
     expect(await store.conflicts()).toEqual([])
     expect(await store.waiting()).toEqual([])
     expect(sendOfflineScans).toHaveBeenCalledTimes(2)
+  })
+
+  test('a long sending of slow groups is never taken for a suspended one', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    await admitMany(801)
+    const answers: (() => void)[] = []
+    const slow = vi.fn(
+      (scans: OfflineScan[]) =>
+        new Promise<OfflineScanResult[]>((resolve) => answers.push(() => resolve(scans.map(resultOf)))),
+    )
+    const sending = sendWaiting(store, { sendOfflineScans: slow })
+    const other = vi.fn(async (scans: OfflineScan[]) => scans.map(resultOf))
+    // Another tab: its own copy of the module, with the same locks.
+    vi.resetModules()
+    const otherTab = await import('./sync')
+    for (let group = 1; group <= 5; group++) {
+      await vi.waitFor(() => expect(answers).toHaveLength(group))
+      for (let i = 0; i < 3; i++) {
+        await otherTab.sendWaiting(store, { sendOfflineScans: other })
+        vi.advanceTimersByTime(9_000)
+      }
+      answers[group - 1]()
+    }
+    expect((await sending).results).toHaveLength(801)
+    expect(other).not.toHaveBeenCalled()
   })
 })

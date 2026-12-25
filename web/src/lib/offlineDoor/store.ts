@@ -5,6 +5,18 @@ import type { DoorConflict, DoorTicketList, ListedTicket, OfflineScan, OfflineSc
 /** Whether a ticket was still free for a scan, or else who had used it. */
 export type AdmitResult = { admitted: true } | { admitted: false; usedAt: string | null; usedBy: string | null }
 
+export interface ScanIdOptions {
+  /** The server is about to be asked with the id, and from then on it may know it. */
+  sending?: boolean
+  /**
+   * An id the server was asked with and that could not be stored. It is taken unless the store has one the server may
+   * know, or this phone has let somebody in with the ticket since.
+   */
+  known?: string
+  /** An id that let somebody in without being ended here: if it is the stored one, there is another. */
+  spent?: string
+}
+
 /** The id to check a code with, or who was let in with that ticket when the admission still waits to be sent. */
 export type ScanIdResult = { id: string } | { id: null; usedAt: string; usedBy: string }
 
@@ -42,16 +54,16 @@ export interface DoorStore {
    */
   markUsed(scan: OfflineScan): Promise<AdmitResult>
   /**
-   * Like `markUsed` for a scan whose person is already in or whose id could not be stored: its id is not looked at.
+   * Like `markUsed`, all in one transaction, for scans whose person is already in or whose id could not be stored: their
+   * ids are not looked at.
    */
-  noteUsed(scan: OfflineScan): Promise<AdmitResult>
+  noteUsed(scans: OfflineScan[]): Promise<AdmitResult[]>
   /**
    * The id for checking a code at a screening. It is stored before it is given, and is the same until the scan ends:
-   * with `admit`, `markUsed` or `forgetScanId`. `known` is one already used that could not be stored: it takes the place
-   * of the stored one. There is none while an admission of the ticket to that screening waits to be sent: the server
+   * with `admit`, `markUsed` or `forgetScanId`. There is none while an admission of the ticket to that screening waits to be sent: the server
    * would take it for unused, and then the admission for a repeat.
    */
-  scanIdFor(code: string, screeningId: string, known?: string): Promise<ScanIdResult>
+  scanIdFor(code: string, screeningId: string, options?: ScanIdOptions): Promise<ScanIdResult>
   forgetScanId(code: string, screeningId: string): Promise<void>
   /** The admissions to send, in the order they were made. */
   waiting(): Promise<OfflineScan[]>
@@ -108,10 +120,18 @@ interface ConflictRow {
   turn: number
 }
 
-/** Table `scanIds`: the id under the code hash and the screening. */
+/** Table `scanIds`, by code hash and screening. `sent`: the server may know the id, so no other can take its place. */
+interface ScanIdRow {
+  id: string
+  sent: boolean
+}
+
 const scanKey = (hash: string, screeningId: string) => `${hash} ${screeningId}`
 
-/** Counts turns in table `state`: `turn` is the last one given, `listTurn` the one of the list stored or deleted. */
+/**
+ * Counts turns in table `state`: `turn` is the last one given and `listTurn` the one of the list stored or deleted. Its
+ * other key, `day`, is the day of the last list stored, and stays when that is deleted.
+ */
 async function nextTurn(tx: DoorTransaction): Promise<number> {
   const turn = ((await tx.get<number>('state', 'turn')) ?? 0) + 1
   await tx.put('state', 'turn', turn)
@@ -172,7 +192,7 @@ async function usedEntry(tx: DoorTransaction, hash: string): Promise<AdmitResult
 /** Ends the id of a scan if it still is the one stored for its code, and says so. */
 async function consumeId(tx: DoorTransaction, hash: string, scan: OfflineScan): Promise<boolean> {
   const key = scanKey(hash, scan.screeningId)
-  if ((await tx.get<string>('scanIds', key)) !== scan.id) return false
+  if ((await tx.get<ScanIdRow>('scanIds', key))?.id !== scan.id) return false
   await tx.delete('scanIds', key)
   return true
 }
@@ -212,12 +232,16 @@ export function createDoorStore(run: RunTransaction): DoorStore {
             await tx.put('state', 'list', corrected)
             return
           }
+        }
+        const day = await tx.get<string>('state', 'day')
+        if (day && day !== list.date) {
           const screenings = new Set(list.screenings.map((s) => s.id))
           for (const key of await tx.getAllKeys('scanIds')) {
             // One of a screening on the new list can be of a check that is waiting for its answer right now.
             if (!screenings.has(key.slice(key.indexOf(' ') + 1))) await tx.delete('scanIds', key)
           }
         }
+        await tx.put('state', 'day', list.date)
         await tx.put('state', 'list', { list, clockOffset } satisfies ListRow)
         await tx.put('state', 'listTurn', turn)
         // The browser may have emptied the store since the turn was given: the next ones still have to be later.
@@ -251,15 +275,19 @@ export function createDoorStore(run: RunTransaction): DoorStore {
       )
     },
 
-    async noteUsed(scan) {
-      const hash = await codeHash(scan.code)
+    async noteUsed(scans) {
+      const hashed = await Promise.all(scans.map(async (scan) => ({ scan, hash: await codeHash(scan.code) })))
       return run('readwrite', async (tx) => {
-        await consumeId(tx, hash, scan)
-        return markInside(tx, hash, scan)
+        const results: AdmitResult[] = []
+        for (const { scan, hash } of hashed) {
+          await consumeId(tx, hash, scan)
+          results.push(await markInside(tx, hash, scan))
+        }
+        return results
       })
     },
 
-    async scanIdFor(code, screeningId, known) {
+    async scanIdFor(code, screeningId, { sending = false, known, spent } = {}) {
       const hash = await codeHash(code)
       const key = scanKey(hash, screeningId)
       return run('readwrite', async (tx): Promise<ScanIdResult> => {
@@ -267,10 +295,14 @@ export function createDoorStore(run: RunTransaction): DoorStore {
         if (own && own.code !== null && own.screeningId === screeningId) {
           return { id: null, usedAt: own.scannedAt, usedBy: own.scannedByName }
         }
-        const stored = await tx.get<string>('scanIds', key)
-        const id = known ?? stored ?? newScanId()
-        if (id !== stored) await tx.put('scanIds', key, id)
-        return { id }
+        const row = await tx.get<ScanIdRow>('scanIds', key)
+        const stored = row && row.id !== spent ? row : null
+        let next: ScanIdRow
+        if (stored?.sent) next = stored
+        else if (known && !own) next = { id: known, sent: true }
+        else next = { id: stored?.id ?? newScanId(), sent: sending }
+        if (next !== stored) await tx.put('scanIds', key, next)
+        return { id: next.id }
       })
     },
 

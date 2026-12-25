@@ -11,7 +11,7 @@ export const MAX_PER_SENDING = 200
 /** The list and a sending take longer than a check: the first is large and the second is one transaction per scan. */
 export const TRANSFER_LIMIT_MS = 30_000
 
-/** A tab that sends for longer than this is taken for a suspended one: each group has a limit of half of it. */
+/** A tab at the same group for longer than this is taken for a suspended one: a group has half of it to be answered. */
 export const SENDER_PATIENCE_MS = 60_000
 
 /**
@@ -43,30 +43,27 @@ export interface Sending {
 /**
  * Sends the waiting admissions in order, in groups of 200. A scan leaves the phone only with a result of its own. One
  * that comes back without it waits for the next call, and the first error ends this one. Only one tab sends at a time:
- * if another is at it, this does nothing, unless it has been for `SENDER_PATIENCE_MS`. Two that send the same scans at once
+ * if another is at it, this does nothing, unless it has been at one group for `SENDER_PATIENCE_MS`. Two that send the same scans at once
  * do no harm: the server answers a scan it already has with the same result, and `settle` takes each off only once.
  * `DoorStore.conflicts` has what the door must show; `results` are those of this call only.
  */
 export async function sendWaiting(store: DoorStore, api: Pick<typeof doorApi, 'sendOfflineScans'>): Promise<Sending> {
   const sending: Sending = { results: [], error: null }
-  await ifFree(
-    'seatline.offline-scans',
-    async () => {
-      const tried = new Set<string>()
-      try {
-        for (;;) {
-          const group = (await store.waiting()).filter((scan) => !tried.has(scan.id)).slice(0, MAX_PER_SENDING)
-          if (group.length === 0) return
-          for (const scan of group) tried.add(scan.id)
-          const results = await api.sendOfflineScans(group, timeLimit(TRANSFER_LIMIT_MS))
-          await store.settle(results)
-          sending.results.push(...results)
-        }
-      } catch (error) {
-        sending.error = error
-      }
-    },
-    SENDER_PATIENCE_MS,
-  )
+  const tried = new Set<string>()
+  const sendGroup = async (): Promise<boolean> => {
+    const group = (await store.waiting()).filter((scan) => !tried.has(scan.id)).slice(0, MAX_PER_SENDING)
+    if (group.length === 0) return false
+    for (const scan of group) tried.add(scan.id)
+    const results = await api.sendOfflineScans(group, timeLimit(TRANSFER_LIMIT_MS))
+    await store.settle(results)
+    sending.results.push(...results)
+    return true
+  }
+  try {
+    // The turn is taken for each group, so the others can tell a long sending from a suspended tab.
+    while (await ifFree('seatline.offline-scans', sendGroup, SENDER_PATIENCE_MS));
+  } catch (error) {
+    sending.error = error
+  }
   return sending
 }

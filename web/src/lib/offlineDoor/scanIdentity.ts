@@ -2,55 +2,69 @@ import { newScanId, type DoorStore } from './store'
 import type { OfflineScan } from './types'
 
 /**
- * What this tab knows of its scans because the store failed when it had to be written. A reload, or a check of the same
- * ticket in another tab before the note is stored, does not have it. In that small gap a copy of a ticket whose
- * admission could not be noted would be taken for the same scan, and let in.
+ * What this tab knows of its scans, for when the store fails. A reload, or a check of the same ticket in another tab
+ * before the note is stored, does not have it. In that small gap a copy of a ticket whose admission could not be noted
+ * would be taken for the same scan, and let in.
  */
-interface Unstored {
-  /** Ids already used for a check that has no verdict yet. */
-  ids: Map<string, string>
-  /** Scans that the server admitted: their ids are spent. */
+interface Remembered {
+  /**
+   * The last id given for a code and a screening, until there is a verdict. While the store works it is the one to say
+   * which id it is; this one is for when it fails. `stored`: the store has had it, so if it no longer does the id has
+   * ended, maybe in another tab.
+   */
+  ids: Map<string, { id: string; stored: boolean }>
+  /** Scans that the server admitted and could not be noted: their ids are spent. */
   admissions: Map<string, OfflineScan>
 }
 
-const unstoredOf = new WeakMap<DoorStore, Unstored>()
+const rememberedOf = new WeakMap<DoorStore, Remembered>()
 
-function unstored(store: DoorStore): Unstored {
-  let found = unstoredOf.get(store)
-  if (!found) unstoredOf.set(store, (found = { ids: new Map(), admissions: new Map() }))
+function remembered(store: DoorStore): Remembered {
+  let found = rememberedOf.get(store)
+  if (!found) rememberedOf.set(store, (found = { ids: new Map(), admissions: new Map() }))
   return found
 }
 
 const keyOf = (code: string, screeningId: string) => `${screeningId} ${code}`
 
-/** Tries again to store the admissions that could not be noted. */
-export async function noteAdmissions(store: DoorStore): Promise<void> {
-  const { admissions } = unstored(store)
-  for (const [key, scan] of admissions) {
-    try {
-      await store.noteUsed(scan)
-    } catch {
-      return
-    }
-    if (admissions.get(key) === scan) admissions.delete(key)
+/** Tries again to store admissions that could not be noted: all of them, or that of one check. It never rejects. */
+export async function noteAdmissions(store: DoorStore, only?: { code: string; screeningId: string }): Promise<void> {
+  const { admissions } = remembered(store)
+  const key = only && keyOf(only.code, only.screeningId)
+  const scans = [...admissions].filter(([k]) => key === undefined || k === key)
+  if (scans.length === 0) return
+  try {
+    await store.noteUsed(scans.map(([, scan]) => scan))
+  } catch {
+    return
   }
+  for (const [k, scan] of scans) if (admissions.get(k) === scan) admissions.delete(k)
 }
 
 /** Keeps an admission of the server that could not be stored, for `noteAdmissions`. */
 export function rememberAdmission(store: DoorStore, scan: OfflineScan): void {
-  unstored(store).admissions.set(keyOf(scan.code, scan.screeningId), scan)
+  remembered(store).admissions.set(keyOf(scan.code, scan.screeningId), scan)
 }
 
-/** To be called with a verdict of the server: the next check of the code is another scan. */
+/** To be called just before asking the server with an id that could not be stored. */
+export function rememberSent(store: DoorStore, code: string, screeningId: string, id: string): void {
+  const { ids } = remembered(store)
+  const key = keyOf(code, screeningId)
+  if (ids.get(key)?.id !== id) ids.set(key, { id, stored: false })
+}
+
+/** To be called with a verdict of the server, or once the phone has decided: the next check of the code is another scan. */
 export function endScan(store: DoorStore, code: string, screeningId: string): void {
-  unstored(store).ids.delete(keyOf(code, screeningId))
+  remembered(store).ids.delete(keyOf(code, screeningId))
 }
 
 /** The scan to check a code with, or who had already been let in with it. */
 export type StartedScan =
   | {
       id: string
-      /** Why the id is only in memory, or `null` if it is stored. */
+      /** Whether the store has, or has had, the id: then it also says if it has ended. */
+      stored: boolean
+      /** Why the store could not give the id now, or `null`. */
       failure: unknown
       /** The admission of this code that the server gave and could not be noted, if there is one. */
       unnoted: OfflineScan | null
@@ -58,23 +72,30 @@ export type StartedScan =
   | { id: null; usedAt: string; usedBy: string }
 
 /**
- * The one way to get the id of a scan, online and offline. The same id is given until there is a verdict, also when the
- * store failed in between, and never one that already let somebody in.
+ * The one way to get the id of a scan, online (`sending`) and offline. The same id is given until there is a verdict, also
+ * when the store failed in between, and never one that already let somebody in, as far as this tab can know.
  */
-export async function startScan(store: DoorStore, code: string, screeningId: string): Promise<StartedScan> {
-  await noteAdmissions(store)
-  const { ids, admissions } = unstored(store)
+export async function startScan(
+  store: DoorStore,
+  code: string,
+  screeningId: string,
+  sending: boolean,
+): Promise<StartedScan> {
+  await noteAdmissions(store, { code, screeningId })
+  const { ids, admissions } = remembered(store)
   const key = keyOf(code, screeningId)
   const unnoted = admissions.get(key) ?? null
+  const last = ids.get(key)
   try {
-    let scan = await store.scanIdFor(code, screeningId, ids.get(key))
-    // The note that would have ended this id could not be stored.
-    if (unnoted && scan.id === unnoted.id) scan = await store.scanIdFor(code, screeningId, newScanId())
-    ids.delete(key)
-    return scan.id === null ? scan : { id: scan.id, failure: null, unnoted }
+    const known = last && !last.stored ? last.id : undefined
+    const scan = await store.scanIdFor(code, screeningId, { sending, known, spent: unnoted?.id })
+    if (scan.id === null) {
+      ids.delete(key)
+      return scan
+    }
+    ids.set(key, { id: scan.id, stored: true })
+    return { id: scan.id, stored: true, failure: null, unnoted }
   } catch (failure) {
-    const id = ids.get(key) ?? newScanId()
-    ids.set(key, id)
-    return { id, failure, unnoted }
+    return { id: last?.id ?? newScanId(), stored: last?.stored ?? false, failure, unnoted }
   }
 }

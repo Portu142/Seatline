@@ -21,7 +21,7 @@ describe('a phone that cannot store', () => {
     store.forgetScanId(codeOf(1), EVENING),
     store.waiting(),
     store.settle([]),
-    store.noteUsed(scan(1, 'scan-1')),
+    store.noteUsed([scan(1, 'scan-1')]),
     store.conflicts(),
     store.closeConflict('scan-1'),
     store.clearList(),
@@ -99,7 +99,7 @@ test('memoryStore refuses to write in a read-only transaction, like IndexedDB', 
 test('an admission whose transaction fails leaves nothing behind', async () => {
   const phone = memoryStore()
   await phone.saveList(await dayList(), 0, (await phone.beginList()).turn)
-  await phone.scanIdFor(codeOf(1), EVENING, 'scan-1')
+  await phone.scanIdFor(codeOf(1), EVENING, { known: 'scan-1' })
   let writes = 0
   // Marks the ticket and then fails, before the end of the transaction.
   const failing = createDoorStore(((mode, work) =>
@@ -136,8 +136,8 @@ test('the code of a ticket is kept only while its admission waits', async () => 
   const everything = () =>
     phone.run('readonly', async (tx) => JSON.stringify(await Promise.all(DOOR_TABLES.map((table) => tx.getAll(table)))))
   await phone.saveList(await dayList(), 0, (await phone.beginList()).turn)
-  await phone.scanIdFor(codeOf(1), EVENING, 'scan-1')
-  await phone.noteUsed(scan(2, 'scan-2'))
+  await phone.scanIdFor(codeOf(1), EVENING, { known: 'scan-1' })
+  await phone.noteUsed([scan(2, 'scan-2')])
   expect(await everything()).not.toContain('SL1.')
   const waiting: OfflineScan = scan(1, 'scan-1')
   await phone.admit(waiting)

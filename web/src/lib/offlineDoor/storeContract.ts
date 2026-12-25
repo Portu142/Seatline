@@ -31,11 +31,11 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
     store.saveList(list, clockOffset, (await store.beginList(now)).turn, now)
   /** A scan as the checks do it: its id is stored first. */
   const admit = async (store: DoorStore, by: OfflineScan) => {
-    await store.scanIdFor(by.code, by.screeningId, by.id)
+    await store.scanIdFor(by.code, by.screeningId, { known: by.id })
     return store.admit(by)
   }
   const markUsed = async (store: DoorStore, by: OfflineScan) => {
-    await store.scanIdFor(by.code, by.screeningId, by.id)
+    await store.scanIdFor(by.code, by.screeningId, { known: by.id })
     return store.markUsed(by)
   }
 
@@ -183,7 +183,7 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
       const openTab = await openPhone()
       const [one, two] = [openTab(), openTab()]
       await save(one, await dayList())
-      await one.scanIdFor(codeOf(1), EVENING, 'scan-1')
+      await one.scanIdFor(codeOf(1), EVENING, { known: 'scan-1' })
       const results = await Promise.all([one.admit(scan(1, 'scan-1')), two.admit(scan(1, 'scan-1'))])
       expect(results.filter((r) => r.admitted)).toHaveLength(1)
       expect(await two.waiting()).toHaveLength(1)
@@ -195,6 +195,7 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
       await save(store, await dayList({ tickets: [await ticket(1, entry)] }))
       expect(await admit(store, scan(1, 'scan-2'))).toEqual({ admitted: false, usedAt: iso('19:30'), usedBy: 'Leo' })
       expect(await store.waiting()).toEqual([])
+      await store.forgetScanId(codeOf(1), EVENING)
       expect(await admit(store, scan(1, 'scan-1'))).toEqual({ admitted: true })
     })
 
@@ -282,7 +283,7 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
       const store = (await openPhone())()
       const nobody = { admitted: false, usedAt: null, usedBy: null }
       expect(await store.admit(scan(1, 'scan-1'))).toEqual(nobody)
-      await store.scanIdFor(codeOf(1), EVENING, 'scan-2')
+      await store.scanIdFor(codeOf(1), EVENING, { known: 'scan-2' })
       expect(await store.markUsed(scan(1, 'scan-1'))).toEqual(nobody)
       expect(await store.admit(scan(1, 'scan-1'))).toEqual(nobody)
       expect(await store.waiting()).toEqual([])
@@ -293,24 +294,25 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
       const store = (await openPhone())()
       await admit(store, scan(1, 'scan-1'))
       expect(await store.markUsed(scan(1, 'scan-2'))).toEqual(used(scan(1, 'scan-1')))
-      expect(await store.noteUsed(scan(1, 'scan-2'))).toEqual(used(scan(1, 'scan-1')))
+      expect(await store.noteUsed([scan(1, 'scan-2')])).toEqual([used(scan(1, 'scan-1'))])
       expect(await store.waiting()).toEqual([scan(1, 'scan-1')])
     })
 
     test('a ticket admitted again by the server, with another scan, goes in', async () => {
       const store = (await openPhone())()
       await markUsed(store, scan(1, 'scan-1'))
-      expect(await markUsed(store, scan(1, 'scan-2'))).toEqual({ admitted: true })
+      const { id } = await store.scanIdFor(codeOf(1), EVENING)
+      expect(await store.markUsed(scan(1, id!))).toEqual({ admitted: true })
     })
 
     test('one noted late is used whatever its id is now, and ends only its own id', async () => {
       const store = (await openPhone())()
       await save(store, await dayList())
-      await store.scanIdFor(codeOf(1), EVENING, 'scan-2')
-      expect(await store.noteUsed(scan(1, 'scan-1'))).toEqual({ admitted: true })
+      await store.scanIdFor(codeOf(1), EVENING, { known: 'scan-2' })
+      expect(await store.noteUsed([scan(1, 'scan-1')])).toEqual([{ admitted: true }])
       expect((await ticketIn(store, 1)).usedScanId).toBe('scan-1')
       expect(await store.scanIdFor(codeOf(1), EVENING)).toEqual({ id: 'scan-2' })
-      await store.noteUsed(scan(1, 'scan-2'))
+      await store.noteUsed([scan(1, 'scan-2')])
       expect((await store.scanIdFor(codeOf(1), EVENING)).id === 'scan-2').toBe(false)
     })
   })
@@ -332,11 +334,43 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
       expect(await idFor(store, 1, NIGHT)).toBe(others[0])
     })
 
-    test('one that was only in memory takes the place of the stored one', async () => {
+    test('one that could not be stored is taken, but not over one that the server may know', async () => {
       const store = (await openPhone())()
-      await idFor(store, 1)
-      expect(await store.scanIdFor(codeOf(1), EVENING, 'in-memory')).toEqual({ id: 'in-memory' })
+      const withKnown = (n: number) => store.scanIdFor(codeOf(n), EVENING, { known: 'in-memory' })
+      expect(await withKnown(1)).toEqual({ id: 'in-memory' })
       expect(await idFor(store, 1)).toBe('in-memory')
+      // Stored by a check that never asked the server.
+      await idFor(store, 2)
+      expect(await withKnown(2)).toEqual({ id: 'in-memory' })
+      const { id: sent } = await store.scanIdFor(codeOf(3), EVENING, { sending: true })
+      expect(await withKnown(3)).toEqual({ id: sent })
+      // Stored first and sent later.
+      const later = await idFor(store, 4)
+      await store.scanIdFor(codeOf(4), EVENING, { sending: true })
+      expect(await withKnown(4)).toEqual({ id: later })
+    })
+
+    test('nor once this phone has let somebody in with the ticket', async () => {
+      const store = (await openPhone())()
+      await markUsed(store, scan(1, 'scan-1'))
+      expect((await store.scanIdFor(codeOf(1), EVENING, { known: 'in-memory' })).id === 'in-memory').toBe(false)
+    })
+
+    test('a spent one is not given again, although it is stored', async () => {
+      const store = (await openPhone())()
+      const { id } = await store.scanIdFor(codeOf(1), EVENING, { sending: true })
+      const next = await store.scanIdFor(codeOf(1), EVENING, { spent: id! })
+      expect(next.id === id).toBe(false)
+      expect(await store.scanIdFor(codeOf(1), EVENING, { spent: id! })).toEqual(next)
+    })
+
+    test("those of the day before go with the new day's list, also when somebody signed out in between", async () => {
+      const store = (await openPhone())()
+      await save(store, await dayList())
+      const id = await idFor(store, 1)
+      await store.clearList()
+      await save(store, await dayList({ date: '2026-12-26', screenings: [], tickets: [] }))
+      expect((await idFor(store, 1)) === id).toBe(false)
     })
 
     test('two tabs asking at once get the same one', async () => {
@@ -358,7 +392,7 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
       await store.admit(scan(1, id))
       const already = { id: null, usedAt: iso('19:50'), usedBy: 'Sara' }
       expect(await store.scanIdFor(codeOf(1), EVENING)).toEqual(already)
-      expect(await store.scanIdFor(codeOf(1), EVENING, 'in-memory')).toEqual(already)
+      expect(await store.scanIdFor(codeOf(1), EVENING, { known: 'in-memory' })).toEqual(already)
       expect((await store.scanIdFor(codeOf(1), NIGHT)).id === null).toBe(false)
       await store.settle([result(id)])
       const next = await idFor(store, 1)

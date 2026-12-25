@@ -131,22 +131,28 @@ export interface Renewal {
   unanswered: boolean
 }
 
-/** What a renewal may take, the wait for other tabs included. The API accepts the same token again for 60 seconds. */
-const RENEWAL_LIMIT_MS = 15_000
+/** How long the door waits for a renewal before it decides by itself. */
+export const DOOR_RENEWAL_WAIT_MS = 15_000
 
 /**
  * Exchanges the stored refresh token for a new pair. Concurrent callers share one request, and the tabs of a browser
  * renew one at a time. Only a refresh token the API rejects (400/401) signs out; a network failure or server error keeps
- * the session, so a flaky connection (e.g. a hub reconnecting as a phone wakes up) never logs staff out. The same goes
- * for one that is not over in 15 seconds, because of the server or of another tab that holds the turn.
+ * the session, so a flaky connection (e.g. a hub reconnecting as a phone wakes up) never logs staff out.
+ *
+ * A `patience` ends the wait of this caller, as a renewal without an answer. The renewal goes on, and so do the callers
+ * without one: a server that is starting can take a while, and nobody must look signed out for it.
  */
-export function renewSession(): Promise<Renewal> {
-  if (!tokens.refreshToken) return Promise.resolve({ session: null, unanswered: false })
+export async function renewSession(patience?: AbortSignal): Promise<Renewal> {
+  if (!tokens.refreshToken) return { session: null, unanswered: false }
 
-  renewalInFlight ??= renewWithin(timeLimit(RENEWAL_LIMIT_MS)).finally(() => {
-    renewalInFlight = null
-  })
-  return renewalInFlight
+  renewalInFlight ??= inTurn('seatline.renewal', renewStoredToken)
+    // The browser refused to store the new session.
+    .catch((): Renewal => ({ session: null, unanswered: false }))
+    .finally(() => {
+      renewalInFlight = null
+    })
+  const renewal = renewalInFlight
+  return untilAborted(() => renewal, patience).catch((): Renewal => ({ session: null, unanswered: true }))
 }
 
 /** The session after renewing it (see `renewSession`), or `null` whatever the reason there is none. */
@@ -154,20 +160,11 @@ export async function refreshSession(): Promise<AuthResponse | null> {
   return (await renewSession()).session
 }
 
-async function renewWithin(limit: AbortSignal): Promise<Renewal> {
-  try {
-    return await inTurn('seatline.renewal', () => renewStoredToken(limit), limit)
-  } catch {
-    // The turn did not come in time, or the new session cannot be stored.
-    return { session: null, unanswered: limit.aborted }
-  }
-}
-
 /**
  * Renews the token stored now: another tab may have renewed it while this one waited its turn. If it changes again
  * before the answer, the answer is of a session that is no longer this browser's and is dropped.
  */
-async function renewStoredToken(limit: AbortSignal): Promise<Renewal> {
+async function renewStoredToken(): Promise<Renewal> {
   for (;;) {
     const refreshToken = tokens.refreshToken
     if (!refreshToken) return { session: null, unanswered: false }
@@ -178,7 +175,6 @@ async function renewStoredToken(limit: AbortSignal): Promise<Renewal> {
       session = await rawRequest<AuthResponse>('/api/auth/refresh', {
         method: 'POST',
         body: JSON.stringify({ refreshToken }),
-        signal: limit,
       })
     } catch (error) {
       failure = error
@@ -199,9 +195,7 @@ async function renewStoredToken(limit: AbortSignal): Promise<Renewal> {
       tokens.clear()
       onSessionChange(null)
     }
-    // Some browsers fail with a plain AbortError whatever the reason of the signal.
-    const gaveUp = limit.aborted && !(failure instanceof ApiError)
-    return { session: null, unanswered: gaveUp || isNoAnswer(failure) }
+    return { session: null, unanswered: isNoAnswer(failure) }
   }
 }
 
@@ -234,14 +228,18 @@ function untilAborted<T>(work: () => Promise<T>, signal?: AbortSignal | null): P
 
 /**
  * Runs an authenticated request, retrying once with a refreshed access token on 401. When there is none the 401 is
- * thrown, and it says whether that was for lack of an answer (see `isNoAnswer`).
+ * thrown, and it says whether that was for lack of an answer (see `isNoAnswer`). Only the door gives a `signal`: it has
+ * its own list to decide with, so it does not wait for a renewal as long as the other pages do.
  */
 async function withRefresh<T>(send: (token: string | null) => Promise<T>, signal?: AbortSignal | null): Promise<T> {
   try {
     return await send(accessToken)
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401 || !tokens.refreshToken) throw error
-    const { session, unanswered } = await untilAborted(renewSession, signal)
+    const { session, unanswered } = await untilAborted(
+      () => renewSession(signal ? timeLimit(DOOR_RENEWAL_WAIT_MS) : undefined),
+      signal,
+    )
     if (!session) {
       error.renewalUnanswered = unanswered
       throw error
