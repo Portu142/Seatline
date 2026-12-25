@@ -68,8 +68,9 @@ public sealed record DoorScreeningDto(
     bool Cancelled);
 
 /// <summary>
-/// What a phone needs to check a day's tickets without a connection. Everything that changed after
-/// <see cref="AsOf"/> (server time) may be missing. It names no customer, order or price.
+/// What a phone needs to check a day's tickets without a connection. Whatever changed after
+/// <see cref="AsOf"/> (server time) may be missing, and so may an admission timed shortly before it: its time is set
+/// before it is saved. The next list has it. It names no customer, order or price.
 /// </summary>
 public sealed record DoorTicketsDto(
     DateTimeOffset AsOf,

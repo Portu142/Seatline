@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -306,6 +307,27 @@ public sealed class DoorTicketsTests(SeatlineApiFactory factory)
         Assert.Equal(3, forOne);
         Assert.Equal(forOne, commands.Count - forOne);
         Assert.Equal(start.AddMinutes(forOne), large.AsOf);
+    }
+
+    [Theory]
+    [InlineData("/api/door/tickets")]
+    [InlineData("/api/door/screenings")]
+    public async Task The_first_and_last_day_of_the_calendar_are_400_and_the_ones_beside_them_are_not(string url)
+    {
+        using var admin = await factory.CreateClientAsAsync(Admin);
+
+        foreach (var day in new[] { "0001-01-01", "9999-12-31" })
+        {
+            var response = await admin.GetAsync($"{url}?date={day}", Ct);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var problem = (await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(Ct))!;
+            Assert.Equal("date", Assert.Single(problem.Errors).Key);
+        }
+
+        foreach (var day in new[] { "0001-01-02", "9999-12-30" })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"{url}?date={day}", Ct)).StatusCode);
+        }
     }
 
     /// <summary>Counts the queries, and lets a minute pass at each of them.</summary>

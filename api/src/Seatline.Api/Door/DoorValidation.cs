@@ -87,12 +87,11 @@ public sealed class DoorValidation(
 
         if (accepted == 1)
         {
-            // Committed (the update ran on its own).
-            var verdict = await AdmittedAsync(ticketId, ct);
+            // Committed (the update ran on its own): from here on it no longer matters whether the phone still listens.
             logger.LogInformation(
                 "Ticket {TicketId} admitted to screening {ScreeningId} by {StaffUserId}.", ticketId, screeningId, staffUserId);
             await NotifyOccupancyAsync(screeningId);
-            return verdict;
+            return await AdmittedAsync(ticketId, CancellationToken.None);
         }
 
         var spanish = language.Spanish;

@@ -1,13 +1,17 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Seatline.Api.Catalog;
+using Seatline.Api.Data;
 using Seatline.Api.Door;
 using Seatline.Api.Payments;
 using Seatline.Api.Pricing;
@@ -563,6 +567,111 @@ public sealed class DoorValidationTests(SeatlineApiFactory factory)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedReportedBy, "Somebody Else"), Ct));
 
         Assert.Equal("Somebody Else", (await ValidateAsync(door, screening.Id, CodeOf(ticket.Id))).UsedBy);
+    }
+
+    [Fact]
+    public async Task An_admission_is_logged_and_notified_when_the_phone_hangs_up_right_after_it()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "D1"))[0];
+        var staff = (await factory.LoginAsync(Validator)).User.Id;
+        using var request = new CancellationTokenSource();
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(factory.ConnectionString).AddInterceptors(new HangUpAfterUpdate(request)).Options);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var notified = new CountingNotifier();
+        var validation = ActivatorUtilities.CreateInstance<DoorValidation>(scope.ServiceProvider, db, notified);
+
+        var failure = await Record.ExceptionAsync(
+            () => validation.ValidateAsync(screening.Id, CodeOf(ticket.Id), staff, request.Token));
+
+        Assert.True(request.IsCancellationRequested);
+        Assert.Equal(TicketStatus.Used, (await TicketAsync(ticket.Id)).Status);
+        Assert.Equal(1, notified.Count);
+        Assert.Single(factory.Logs.Entries, e => e.Message.Contains($"Ticket {ticket.Id} admitted", StringComparison.Ordinal));
+        Assert.Null(failure);
+    }
+
+    [Fact]
+    public async Task A_repeated_scan_id_stays_valid_when_the_screening_is_moved_later()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var tickets = await BuyAsync(host, screening.Id, "D2", "D3");
+        var staff = (await factory.LoginAsync(Validator)).User.Id;
+        await using var scope = factory.Services.CreateAsyncScope();
+        var validation = ActivatorUtilities.CreateInstance<DoorValidation>(
+            scope.ServiceProvider,
+            new FakeTimeProvider(screening.StartsAt.AddMinutes(-45)),
+            Options.Create(new ScreeningOptions { DoorOpensMinutesBefore = 45 }));
+        var scan = Guid.NewGuid();
+        Assert.Equal("Valid", (await validation.ValidateAsync(screening.Id, CodeOf(tickets[0].Id), staff, Ct, scan))!.Result);
+
+        await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id).ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.StartsAt, x => x.StartsAt.AddHours(2)).SetProperty(x => x.EndsAt, x => x.EndsAt.AddHours(2)),
+            Ct));
+
+        var again = await validation.ValidateAsync(screening.Id, CodeOf(tickets[0].Id), staff, Ct, scan);
+        var another = await validation.ValidateAsync(screening.Id, CodeOf(tickets[1].Id), staff, Ct, Guid.NewGuid());
+        Assert.Equal("Valid", again!.Result);
+        Assert.Equal("not_open_yet", another!.Reason); // the door is closed again for everybody else
+    }
+
+    [Fact]
+    public async Task A_repeated_scan_id_of_a_cancelled_screening_is_404()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "D4"))[0];
+        using var door = await factory.CreateClientAsAsync(Validator);
+        var scan = Guid.NewGuid();
+        Assert.Equal("Valid", (await ValidateAsync(door, screening.Id, CodeOf(ticket.Id), scan)).Result);
+
+        // Set directly and restored, for the same reason as in Cancelled_or_unknown_screening_is_404.
+        await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Cancelled), Ct));
+        try
+        {
+            var again = await PostAsync(door, screening.Id, CodeOf(ticket.Id), scan);
+            Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        }
+        finally
+        {
+            await factory.WithDbAsync(db => db.Screenings.Where(s => s.Id == screening.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, ScreeningStatus.Scheduled)));
+        }
+    }
+
+    [Fact]
+    public async Task An_all_zero_scan_id_is_400_and_admits_nobody()
+    {
+        using var host = NewHost();
+        var screening = await NewScreeningAsync();
+        var ticket = (await BuyAsync(host, screening.Id, "D5"))[0];
+        using var door = await factory.CreateClientAsAsync(Validator);
+
+        var response = await PostAsync(door, screening.Id, CodeOf(ticket.Id), Guid.Empty);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = (await response.Content.ReadFromJsonAsync<ValidationProblemDetails>(Ct))!;
+        Assert.Equal("ScanId", Assert.Single(problem.Errors).Key);
+        Assert.Equal(TicketStatus.Valid, (await TicketAsync(ticket.Id)).Status);
+    }
+
+    /// <summary>Aborts the request once the update that admits the ticket is committed.</summary>
+    private sealed class HangUpAfterUpdate(CancellationTokenSource request) : DbCommandInterceptor
+    {
+        public override async ValueTask<int> NonQueryExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.StartsWith("UPDATE \"Tickets\"", StringComparison.Ordinal))
+            {
+                await request.CancelAsync();
+            }
+
+            return result;
+        }
     }
 
     private sealed class CountingNotifier : IOccupancyNotifier

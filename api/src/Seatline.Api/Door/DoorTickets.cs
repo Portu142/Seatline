@@ -16,7 +16,8 @@ public sealed class DoorTickets(
 {
     public async Task<DoorTicketsDto> ListAsync(DateOnly? date, CancellationToken ct)
     {
-        // Read before anything else: whatever changes while the list is read is then newer than the list.
+        // Read before anything else, so a scan that starts while the list is read is newer than the list. One timed just
+        // before this and committed after the tickets are read is missing here; the next list has it.
         var asOf = clock.GetUtcNow();
         var day = date ?? occupancy.DayOf(asOf);
         var screenings = await occupancy.DoorDayAsync(day, asOf, scheduledOnly: false, ct);
