@@ -5,9 +5,11 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Seatline.Api.Activity;
 using Seatline.Api.Auth;
 using Seatline.Api.Catalog;
@@ -393,6 +395,20 @@ public sealed class DemoVisitorTests(DemoResetFixture demo) : IClassFixture<Demo
         return (await response.Content.ReadFromJsonAsync<AuthResponse>(Ct))!;
     }
 
+    /// <summary>
+    /// A host whose clock the test moves. The one of the class must stand still: tokens issued ahead of the real time
+    /// are not valid yet.
+    /// </summary>
+    private (WebApplicationFactory<Program> Host, FakeTimeProvider Clock) ClockedHost(bool publicDemo)
+    {
+        var clock = new FakeTimeProvider(demo.Now);
+        var host = Host(publicDemo).WithWebHostBuilder(builder => builder.ConfigureTestServices(
+            services => services.AddSingleton<TimeProvider>(clock)));
+        return (host, clock);
+    }
+
+    private static readonly TimeSpan PastTheGrace = TimeSpan.FromSeconds(61);
+
     private static async Task AssertRefusedAsync(HttpClient client, AuthResponse session)
     {
         var response = await client.PostAsJsonAsync("/api/auth/refresh", new RefreshRequest(session.RefreshToken), Ct);
@@ -405,10 +421,13 @@ public sealed class DemoVisitorTests(DemoResetFixture demo) : IClassFixture<Demo
     [InlineData(AdminEmail)]
     public async Task A_reused_token_of_a_demo_account_signs_nobody_else_out(string email)
     {
-        using var client = demo.Host.CreateClient();
+        var (host, clock) = ClockedHost(publicDemo: true);
+        await using var _ = host;
+        using var client = host.CreateClient();
         var first = await TokensAsync(client, email, SeatlineApiFactory.DemoPassword);
         var other = await TokensAsync(client, email, SeatlineApiFactory.DemoPassword);
         var rotated = await RefreshAsync(client, first);
+        clock.Advance(PastTheGrace);
 
         await AssertRefusedAsync(client, first);
 
@@ -417,6 +436,7 @@ public sealed class DemoVisitorTests(DemoResetFixture demo) : IClassFixture<Demo
         await RefreshAsync(client, other);
         await RefreshAsync(client, later);
         await RefreshAsync(client, rotated);
+        clock.Advance(PastTheGrace);
         await AssertRefusedAsync(client, first);
         await AssertRefusedAsync(client, other);
     }
@@ -444,7 +464,9 @@ public sealed class DemoVisitorTests(DemoResetFixture demo) : IClassFixture<Demo
     public async Task A_reused_token_of_any_other_account_or_with_the_mode_off_ends_every_session(
         bool publicDemo, string? demoAccount)
     {
-        using var client = Host(publicDemo).CreateClient();
+        var (host, clock) = ClockedHost(publicDemo);
+        await using var _ = host;
+        using var client = host.CreateClient();
         var email = demoAccount ?? $"theft{Guid.NewGuid():N}@gmail.com";
         var password = demoAccount is null ? Password : SeatlineApiFactory.DemoPassword;
         if (demoAccount is null)
@@ -455,6 +477,7 @@ public sealed class DemoVisitorTests(DemoResetFixture demo) : IClassFixture<Demo
         var first = await TokensAsync(client, email, password);
         var other = await TokensAsync(client, email, password);
         var rotated = await RefreshAsync(client, first);
+        clock.Advance(PastTheGrace);
 
         await AssertRefusedAsync(client, first);
 

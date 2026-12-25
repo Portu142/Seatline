@@ -20,6 +20,9 @@ public sealed class TokenService(
     DemoPrivacy privacy,
     TimeProvider clock)
 {
+    /// <summary>How long after a renewal the same token may repeat it, in case the answer never arrived.</summary>
+    private static readonly TimeSpan RenewalGrace = TimeSpan.FromSeconds(60);
+
     private readonly JwtOptions _jwt = jwtOptions.Value;
 
     /// <summary>Issues a fresh access token + refresh token pair for the user.</summary>
@@ -37,70 +40,84 @@ public sealed class TokenService(
     }
 
     /// <summary>
-    /// Exchanges a refresh token for a new pair (rotation). Presenting a token that was already
-    /// rotated is treated as theft: every active refresh token of that user is revoked. A demo account of a public demo
-    /// is the exception: its sessions belong to different visitors, so only the reused token is refused.
+    /// Exchanges a refresh token for a new pair (rotation). A token that was already rotated is accepted again for
+    /// <see cref="RenewalGrace"/> while its replacement has not been used, because the answer that carried it may have
+    /// been lost; the new pair then supersedes that replacement, so one usable token is left. Presenting it at any
+    /// other time, or one revoked in any other way, is treated as theft: every active refresh token of that user is
+    /// revoked. A demo account of a public demo is the exception: its sessions belong to different visitors, so only
+    /// the reused token is refused.
     /// </summary>
     public async Task<AuthResponse?> RefreshAsync(string refreshToken, CancellationToken ct)
     {
-        var now = clock.GetUtcNow();
-        var hash = Hash(refreshToken);
-
-        var stored = await db.RefreshTokens
-            .Include(t => t.User)
-            .SingleOrDefaultAsync(t => t.TokenHash == hash, ct);
-
-        if (stored is null)
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (await LockAsync(refreshToken, ct) is not var (user, stored))
         {
             return null;
         }
+
+        // Read after the wait for the lock, so it is never earlier than what the other renewal wrote.
+        var now = clock.GetUtcNow();
+        var mayRenew = !(user.LockoutEnd > now) && user.DeactivatedAt is null;
+        RefreshToken? superseded = null;
 
         if (stored.RevokedAt is not null)
         {
-            if (!privacy.IsSharedAccount(stored.User.Email))
+            superseded = mayRenew ? await UnusedReplacementAsync(stored, now, ct) : null;
+            if (superseded is null)
             {
-                await RevokeAllAsync(stored.UserId, now, ct);
+                if (!privacy.IsSharedAccount(user.Email))
+                {
+                    await RevokeAllAsync(user.Id, now, ct);
+                    await transaction.CommitAsync(ct);
+                }
+
+                return null;
             }
-
-            return null;
         }
-
-        if (stored.ExpiresAt <= now || stored.User.LockoutEnd > now || stored.User.DeactivatedAt is not null)
+        else if (!mayRenew || stored.ExpiresAt <= now)
         {
             return null;
         }
 
-        var (newToken, newEntity) = NewRefreshToken(stored.UserId, now);
-        stored.RevokedAt = now;
-        stored.ReplacedByTokenHash = newEntity.TokenHash;
+        var (newToken, newEntity) = NewRefreshToken(user.Id, now);
         db.RefreshTokens.Add(newEntity);
-        try
+        if (superseded is not null)
         {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            // The sessions were closed, and this token deleted, while it was being rotated.
-            return null;
+            superseded.RevokedAt = now;
+            superseded.ReplacedByTokenHash = newEntity.TokenHash;
         }
 
-        await RecordLastSeenAsync(stored.UserId, now, ct);
+        // A repeated renewal keeps the time of the first one: repeating it does not extend the grace.
+        stored.RevokedAt ??= now;
+        stored.ReplacedByTokenHash = newEntity.TokenHash;
+        await db.SaveChangesAsync(ct);
+        await RecordLastSeenAsync(user.Id, now, ct);
 
-        // stored.User was loaded before the roles: a change in between yields a rejected token, never an old role
-        // with the new session version.
-        var roles = await userManager.GetRolesAsync(stored.User);
-        return BuildResponse(stored.User, roles, now, newToken, newEntity.ExpiresAt);
+        // The roles match the session version: whoever changes them also closes the sessions, which waits for the lock.
+        var roles = await userManager.GetRolesAsync(user);
+        await transaction.CommitAsync(ct);
+        return BuildResponse(user, roles, now, newToken, newEntity.ExpiresAt);
     }
 
-    /// <summary>Revokes a single refresh token (logout). Unknown tokens are ignored.</summary>
+    /// <summary>
+    /// Revokes a single refresh token (logout). If it could still repeat its renewal, the replacement is revoked too:
+    /// the device that signs out may never have received it. Unknown tokens are ignored.
+    /// </summary>
     public async Task RevokeAsync(string refreshToken, CancellationToken ct)
     {
-        var hash = Hash(refreshToken);
-        var stored = await db.RefreshTokens.SingleOrDefaultAsync(t => t.TokenHash == hash, ct);
-        if (stored is { RevokedAt: null })
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (await LockAsync(refreshToken, ct) is not var (_, stored))
         {
-            stored.RevokedAt = clock.GetUtcNow();
+            return;
+        }
+
+        var now = clock.GetUtcNow();
+        var usable = stored.RevokedAt is null ? stored : await UnusedReplacementAsync(stored, now, ct);
+        if (usable is not null)
+        {
+            usable.RevokedAt = now;
             await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
     }
 
@@ -143,6 +160,52 @@ public sealed class TokenService(
             property.OriginalValue = value;
             property.CurrentValue = value;
         }
+    }
+
+    /// <summary>
+    /// Locks the account of a refresh token and reads both as they are once the lock is held; null when either is gone.
+    /// Must run inside a transaction. The lock is on the user row, not the token's, because
+    /// <see cref="CloseSessionsAsync"/> also starts there: a renewal then either ends before the closing, which deletes
+    /// the token it created, or waits for it and finds its own token deleted. Every revocation or deletion of the tokens
+    /// of an account happens under that one lock, so two of them cannot deadlock either. NO KEY UPDATE lets rows that
+    /// reference the user, like orders, be inserted meanwhile.
+    /// </summary>
+    private async Task<(AppUser User, RefreshToken Token)?> LockAsync(string refreshToken, CancellationToken ct)
+    {
+        var hash = Hash(refreshToken);
+        var userId = await db.RefreshTokens
+            .Where(t => t.TokenHash == hash)
+            .Select(t => (Guid?)t.UserId)
+            .SingleOrDefaultAsync(ct);
+        if (userId is null)
+        {
+            return null;
+        }
+
+        // Not tracked: an instance loaded earlier in the request would come back with its old values.
+        var user = (await db.Users
+                .FromSql($"""SELECT * FROM "AspNetUsers" WHERE "Id" = {userId} FOR NO KEY UPDATE""")
+                .AsNoTracking()
+                .ToListAsync(ct))
+            .SingleOrDefault();
+        var token = await db.RefreshTokens.SingleOrDefaultAsync(t => t.TokenHash == hash, ct);
+        return user is null || token is null ? null : (user, token);
+    }
+
+    /// <summary>
+    /// The replacement of a rotated token, while the token may still repeat its renewal. Null when the token was revoked
+    /// without one, too long ago, or when the replacement has been used, revoked or deleted.
+    /// </summary>
+    private async Task<RefreshToken?> UnusedReplacementAsync(
+        RefreshToken rotated, DateTimeOffset now, CancellationToken ct)
+    {
+        if (rotated.ReplacedByTokenHash is not { } hash || now - rotated.RevokedAt > RenewalGrace)
+        {
+            return null;
+        }
+
+        var replacement = await db.RefreshTokens.SingleOrDefaultAsync(t => t.TokenHash == hash, ct);
+        return replacement?.IsActive(now) == true ? replacement : null;
     }
 
     private Task RecordLastSeenAsync(Guid userId, DateTimeOffset now, CancellationToken ct) =>
