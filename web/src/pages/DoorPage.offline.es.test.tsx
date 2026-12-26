@@ -32,6 +32,8 @@ describeOfflineDoor(
     listOf: 'Lista de las 19:42.',
     preparing: 'Preparando este móvil para trabajar sin conexión…',
     notReady: 'Aún no puede trabajar sin conexión. Falta: la lista de hoy.',
+    notSaved: 'Aún no puede trabajar sin conexión. Falta: esta página y el lector de la cámara.',
+    noReader: 'Aún no puede trabajar sin conexión. Falta: el lector de la cámara.',
     offline: 'Sin conexión: decide este móvil.',
     offlineWithoutList: 'Sin conexión. Este móvil no tiene la lista de hoy y no puede comprobar entradas.',
     offlineWithoutStore: 'Sin conexión. Este móvil no puede guardar datos ni comprobar entradas.',

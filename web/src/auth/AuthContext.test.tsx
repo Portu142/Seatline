@@ -52,7 +52,7 @@ test('a session that the server refuses takes the list off the phone, and leaves
 
 test('a server that does not answer does not', async () => {
   answer(503)
-  await until(() => expect(kit.container.textContent).toBe('anonymous'))
+  await until(() => expect(kit.container.textContent).toBe('offline'))
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(await list()).not.toBeNull()
 })

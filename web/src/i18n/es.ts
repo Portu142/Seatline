@@ -284,6 +284,11 @@ export const es: Messages = {
       validator: 'Escanea entradas en la puerta',
     },
   },
+  connection: {
+    offline: 'Sin conexión. Esta página no funciona sin ella.',
+    title: 'No se ha podido abrir esta página',
+    body: 'Necesita conexión con Seatline. Comprueba la tuya y vuelve a probar.',
+  },
   auth: {
     restoring: 'Recuperando tu sesión…',
     staffOnly: 'Esta zona es solo para el personal',
@@ -385,7 +390,12 @@ export const es: Messages = {
       listOf: (time: string) => `Lista de las ${time}.`,
       preparing: 'Preparando este móvil para trabajar sin conexión…',
       notReady: (missing: string) => `Aún no puede trabajar sin conexión. Falta: ${missing}.`,
-      missing: { storage: 'espacio para guardar datos', list: 'la lista de hoy' },
+      missing: {
+        storage: 'espacio para guardar datos',
+        list: 'la lista de hoy',
+        page: 'esta página',
+        reader: 'el lector de la cámara',
+      },
       withList: 'Sin conexión: decide este móvil.',
       withoutList: 'Sin conexión. Este móvil no tiene la lista de hoy y no puede comprobar entradas.',
       withoutStore: 'Sin conexión. Este móvil no puede guardar datos ni comprobar entradas.',

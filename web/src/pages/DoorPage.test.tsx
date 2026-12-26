@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { doorApi, doorKeys, type DoorScreening } from '../lib/door'
 import { memoryStore } from '../lib/offlineDoor/memoryStore'
 import { createDoorSession } from '../lib/offlineDoor/session'
+import { savedPage } from '../lib/offlineDoor/testKit'
 import { thisPhone } from '../lib/offlineDoor/thisPhone'
 import { mountAdmin, setValue } from './admin/adminTestKit'
 import { DoorPage } from './DoorPage'
@@ -32,6 +33,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
   // Only the choice of the screening is tested here: the phone has no list and none arrives.
   thisPhone.session = createDoorSession(memoryStore())
+  thisPhone.pageSaver = savedPage()
   vi.spyOn(doorApi, 'tickets').mockReturnValue(new Promise(() => {}))
   vi.spyOn(doorApi, 'screenings').mockReturnValue(new Promise(() => {}))
   kit = mountAdmin()

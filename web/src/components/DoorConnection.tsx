@@ -1,9 +1,11 @@
 import { t } from '../i18n'
 import { noticeOf, type Notice } from '../lib/offlineDoor/notice'
+import type { SavedPage } from '../lib/offlineDoor/savedPage'
 import type { DoorState } from '../lib/offlineDoor/session'
 
 interface Props {
   state: DoorState
+  saved: SavedPage
   /** The signed-in person: the others whose admissions wait here are named. */
   staffId: string
   onSend: () => void
@@ -12,8 +14,8 @@ interface Props {
 }
 
 /** Who checks the tickets now, with which list, and what waits to be sent. */
-export function DoorConnection({ state, staffId, onSend, onReview }: Props) {
-  const { tone, text, note } = noticeOf(state, staffId)
+export function DoorConnection({ state, saved, staffId, onSend, onReview }: Props) {
+  const { tone, text, note } = noticeOf(state, staffId, saved)
   const toReview = state.conflicts.length
   const canSend = state.connected && state.answered && state.waiting.length > 0
   return (

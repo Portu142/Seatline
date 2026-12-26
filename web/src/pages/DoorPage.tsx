@@ -54,7 +54,7 @@ export function DoorPage() {
 
 function Door({ staff }: { staff: User }) {
   const queryClient = useQueryClient()
-  const { session, state } = useOfflineDoor()
+  const { session, state, saved } = useOfflineDoor()
   const [chosenId, setChosenId] = useState<string | null>(null)
   const [code, setCode] = useState('')
   const [shown, setShown] = useState<Shown | null>(null)
@@ -186,7 +186,13 @@ function Door({ staff }: { staff: User }) {
         {t.door.title}
       </h1>
 
-      <DoorConnection state={state} staffId={staff.id} onSend={() => void session.catchUp()} onReview={review} />
+      <DoorConnection
+        state={state}
+        saved={saved}
+        staffId={staff.id}
+        onSend={() => void session.catchUp()}
+        onReview={review}
+      />
 
       {screenings.isPending && !kept && (
         <p role="status" className="text-ink-soft">
@@ -237,7 +243,7 @@ function Door({ staff }: { staff: User }) {
           )}
 
           <div className="mt-4 sm:mt-5">
-            <QrScanner onCode={onCameraCode} />
+            <QrScanner onCode={onCameraCode} readerSaved={saved.reader} />
           </div>
 
           <form onSubmit={onSubmit} className="mt-5">

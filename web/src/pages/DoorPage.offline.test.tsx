@@ -27,6 +27,8 @@ describeOfflineDoor(
     listOf: 'List of 19:42.',
     preparing: 'Getting this phone ready to work offline…',
     notReady: 'Not ready to work offline yet. Missing: today’s list.',
+    notSaved: 'Not ready to work offline yet. Missing: this page and the camera reader.',
+    noReader: 'Not ready to work offline yet. Missing: the camera reader.',
     offline: 'Offline: this phone decides.',
     offlineWithoutList: 'Offline. This phone has no list for today, so it can’t check tickets.',
     offlineWithoutStore: 'Offline. This phone can’t save data, so it can’t check tickets.',

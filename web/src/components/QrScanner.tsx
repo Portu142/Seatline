@@ -4,6 +4,8 @@ import { t } from '../i18n'
 interface Props {
   /** Every QR read while the camera runs, with the time it was read (ms since epoch); repeats included (the caller filters duplicates). */
   onCode: (code: string, readAt: number) => void
+  /** The reader is on this phone: a page without one of the browser's loads it now, while its files can be reached. */
+  readerSaved?: boolean
 }
 
 type CameraState = 'idle' | 'starting' | 'running' | 'insecure' | 'denied' | 'missing' | 'failed'
@@ -15,28 +17,43 @@ interface QrDetector {
 
 const SCAN_INTERVAL_MS = 150
 
-/**
- * The browser's own detector where it reads QR codes (Chrome on Android), otherwise the `barcode-detector` ponyfill
- * (ZXing compiled to WebAssembly), loaded on demand with its .wasm served by us instead of a CDN. `zxing-wasm` is pinned
- * in package.json to the exact version barcode-detector depends on: bump the two together.
- */
-async function createDetector(): Promise<QrDetector> {
+/** The browser's own detector where it reads QR codes (Chrome on Android). */
+async function nativeDetector(): Promise<QrDetector | null> {
   const Native = (globalThis as { BarcodeDetector?: NativeDetectorClass }).BarcodeDetector
   if (Native) {
     try {
       if ((await Native.getSupportedFormats()).includes('qr_code')) return new Native({ formats: ['qr_code'] })
     } catch {
-      // Fall through to the polyfill.
+      // The polyfill, then.
     }
   }
+  return null
+}
+
+let polyfill: Promise<() => QrDetector> | null = null
+
+/**
+ * The `barcode-detector` ponyfill (ZXing compiled to WebAssembly), loaded once, with its .wasm served by us instead of a
+ * CDN. `zxing-wasm` is pinned in package.json to the exact version barcode-detector depends on: bump the two together.
+ */
+function loadPolyfill(): Promise<() => QrDetector> {
+  polyfill ??= importPolyfill().catch((error: unknown) => {
+    polyfill = null
+    throw error
+  })
+  return polyfill
+}
+
+async function importPolyfill(): Promise<() => QrDetector> {
   const [{ BarcodeDetector, prepareZXingModule }, { default: wasmUrl }] = await Promise.all([
     import('barcode-detector/ponyfill'),
     import('zxing-wasm/reader/zxing_reader.wasm?url'),
   ])
-  prepareZXingModule({
+  await prepareZXingModule({
     overrides: { locateFile: (path: string, prefix: string) => (path.endsWith('.wasm') ? wasmUrl : prefix + path) },
+    fireImmediately: true,
   })
-  return new BarcodeDetector({ formats: ['qr_code'] })
+  return () => new BarcodeDetector({ formats: ['qr_code'] })
 }
 
 interface NativeDetectorClass {
@@ -59,13 +76,22 @@ function failureState(error: unknown): CameraState {
  * Camera QR reader. The camera starts only when staff tap "Start camera" (so the permission prompt comes on demand),
  * prefers the rear camera, and stops when the component unmounts or the tab is hidden (tap again to resume).
  */
-export function QrScanner({ onCode }: Props) {
+export function QrScanner({ onCode, readerSaved = false }: Props) {
   const [state, setState] = useState<CameraState>(() => (window.isSecureContext ? 'idle' : 'insecure'))
   const videoRef = useRef<HTMLVideoElement>(null)
   const onCodeRef = useRef(onCode)
   useEffect(() => {
     onCodeRef.current = onCode
   })
+
+  // The door's worker does not serve a page that was opened at another address, so it has to have the reader by itself
+  // before the connection is lost.
+  useEffect(() => {
+    if (!readerSaved || !window.isSecureContext) return
+    void nativeDetector()
+      .then((native) => (native ? null : loadPolyfill()))
+      .catch(() => undefined)
+  }, [readerSaved])
 
   // One camera session at a time; bumping the id cancels whatever an older session was still setting up.
   const session = useRef({ id: 0, stream: null as MediaStream | null, timer: undefined as number | undefined })
@@ -99,7 +125,7 @@ export function QrScanner({ onCode }: Props) {
       if (!video) return stop()
       video.srcObject = stream
       await video.play()
-      const detector = await createDetector()
+      const detector = (await nativeDetector()) ?? (await loadPolyfill())()
       if (session.current.id !== id) return
       setState('running')
 

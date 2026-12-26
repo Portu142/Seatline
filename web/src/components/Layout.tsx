@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import { DOOR_ROLES, isDoorAddress } from '../auth/doorStaff'
 import { useAuth } from '../auth/useAuth'
 import { t } from '../i18n'
 import { loadPhone } from '../lib/offlineDoor/phone'
+import { useOnline } from '../lib/useOnline'
 import { DemoStrip } from './DemoStrip'
 import { Logo } from './Logo'
 import { MobileMenu } from './MobileMenu'
@@ -18,10 +20,14 @@ const navLink = ({ isActive }: { isActive: boolean }) =>
 export function Layout() {
   const { user, hasRole, logout } = useAuth()
   const navigate = useNavigate()
+  // The door says it in its own words.
+  const online = useOnline()
+  const { pathname } = useLocation()
+  const needsConnection = !online && !isDoorAddress(pathname)
   const navRef = useRef<HTMLElement>(null)
   const [waiting, setWaiting] = useState(0)
 
-  const doorStaff = hasRole('validator', 'admin')
+  const doorStaff = hasRole(...DOOR_ROLES)
   useEffect(() => {
     // Now, because there may be no connection to load it with when they sign out.
     if (doorStaff) void loadPhone()
@@ -121,6 +127,9 @@ export function Layout() {
       </header>
 
       <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6">
+        <p role="status" className={needsConnection ? 'mt-4 alert' : 'sr-only'}>
+          {needsConnection && t.connection.offline}
+        </p>
         <Outlet />
       </main>
 

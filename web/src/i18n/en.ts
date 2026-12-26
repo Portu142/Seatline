@@ -323,6 +323,11 @@ export const en = {
       validator: 'Scans tickets at the door',
     },
   },
+  connection: {
+    offline: 'You’re offline. This page needs a connection.',
+    title: 'This page couldn’t open',
+    body: 'It needs a connection to Seatline. Check yours and try again.',
+  },
   auth: {
     restoring: 'Restoring your session…',
     staffOnly: 'This area is for staff only',
@@ -423,7 +428,7 @@ export const en = {
       listOf: (time: string) => `List of ${time}.`,
       preparing: 'Getting this phone ready to work offline…',
       notReady: (missing: string) => `Not ready to work offline yet. Missing: ${missing}.`,
-      missing: { storage: 'space to save data', list: 'today’s list' },
+      missing: { storage: 'space to save data', list: 'today’s list', page: 'this page', reader: 'the camera reader' },
       withList: 'Offline: this phone decides.',
       withoutList: 'Offline. This phone has no list for today, so it can’t check tickets.',
       withoutStore: 'Offline. This phone can’t save data, so it can’t check tickets.',

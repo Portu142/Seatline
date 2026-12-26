@@ -1,7 +1,11 @@
 import { createContext } from 'react'
 import type { Role, User } from '../lib/api'
 
-export type AuthStatus = 'loading' | 'authenticated' | 'anonymous'
+/**
+ * `offline` is that nobody answered whether the stored session is still good. On the door page `user` is then the person
+ * this phone remembers, if any.
+ */
+export type AuthStatus = 'loading' | 'authenticated' | 'anonymous' | 'offline'
 
 export interface AuthContextValue {
   status: AuthStatus

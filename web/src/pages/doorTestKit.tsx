@@ -9,8 +9,20 @@ import { formatTime } from '../lib/dates'
 import { doorApi, type TicketVerdict } from '../lib/door'
 import { memoryStore } from '../lib/offlineDoor/memoryStore'
 import { createDoorSession, LIST_EVERY_MS, RETRY_EVERY_MS } from '../lib/offlineDoor/session'
+import type { SavedPage } from '../lib/offlineDoor/savedPage'
 import type { DoorStore } from '../lib/offlineDoor/store'
-import { at, codeOf, dayList, EVENING, NIGHT, scan, screening, ticket } from '../lib/offlineDoor/testKit'
+import {
+  at,
+  codeOf,
+  dayList,
+  EVENING,
+  NIGHT,
+  PAGE_SAVED,
+  savedPage,
+  scan,
+  screening,
+  ticket,
+} from '../lib/offlineDoor/testKit'
 import { thisPhone } from '../lib/offlineDoor/thisPhone'
 import { DoorStoreError, type OfflineScan, type OfflineScanResult } from '../lib/offlineDoor/types'
 import { button, field, mountAdmin, setValue } from './admin/adminTestKit'
@@ -31,6 +43,8 @@ export interface OfflineDoorCopy {
   ready: string
   preparing: string
   notReady: string
+  notSaved: string
+  noReader: string
   offline: string
   offlineWithoutList: string
   offlineWithoutStore: string
@@ -118,6 +132,7 @@ const pass = async (ms: number) => {
 export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code: string, at: number) => void }) {
   let kit: ReturnType<typeof mountAdmin>
   let store: ReturnType<typeof memoryStore>
+  let saved: SavedPage
   const api = {} as Record<'screenings' | 'validate' | 'tickets' | 'sendOfflineScans', ReturnType<typeof vi.fn>>
 
   const today = async () => {
@@ -150,6 +165,7 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
   const counter = () => kit.container.querySelector('p[aria-label]')?.getAttribute('aria-label')
   const open = async (user = person('Sara'), kept: DoorStore = store) => {
     thisPhone.session = createDoorSession(kept)
+    thisPhone.pageSaver = savedPage(saved)
     kit.unmount()
     kit = mountAdmin()
     kit.render(signedIn(user, <DoorPage />))
@@ -178,6 +194,7 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
       api[name] = vi.spyOn(doorApi, name) as unknown as ReturnType<typeof vi.fn>
     }
     store = memoryStore()
+    saved = PAGE_SAVED
     kit = mountAdmin()
     up()
   })
@@ -207,6 +224,18 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
     api.tickets.mockRejectedValue(new ApiError(429, 'slow down'))
     await open()
     expect(statuses()).toContain(copy.notReady)
+  })
+
+  test('with the list but not the page or its reader: it says so, and nothing until it has tried', async () => {
+    saved = { page: false, reader: false, tried: false }
+    await open()
+    expect(statuses()).toContain(copy.preparing)
+    saved = { page: false, reader: false, tried: true }
+    await open()
+    expect(statuses()).toContain(copy.notSaved)
+    saved = { page: true, reader: false, tried: true }
+    await open()
+    expect(statuses()).toContain(copy.noReader)
   })
 
   test('a 404 and a 429 are answers: today’s errors, and nothing goes offline', async () => {

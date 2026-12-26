@@ -1,6 +1,7 @@
 import { locale, t } from '../../i18n'
 import { formatCinemaTime } from '../dates'
 import { missingOffline } from './readiness'
+import type { SavedPage } from './savedPage'
 import type { DoorState } from './session'
 import type { OfflineScan } from './types'
 
@@ -23,7 +24,7 @@ function waitingNote(waiting: OfflineScan[], staffId: string): string | undefine
 }
 
 /** What the door says of the connection. */
-export function noticeOf(state: DoorState, staffId: string): Notice {
+export function noticeOf(state: DoorState, staffId: string, saved: SavedPage): Notice {
   const { connected, storeFailed, list, waiting, prepared } = state
   const copy = t.door.offline
   const note = waitingNote(waiting, staffId)
@@ -37,8 +38,8 @@ export function noticeOf(state: DoorState, staffId: string): Notice {
   if (waiting.length > 0 && !state.answered) return { tone: 'plain', text: copy.looking, note }
   if (waiting.length > 0) return { tone: 'plain', text: state.unsent ? copy.unsent : copy.returning, note }
   if (state.allSent) return { tone: 'done', text: copy.allSent, note: listNote }
-  const missing = missingOffline(state)
+  const missing = missingOffline(state, saved)
   if (missing.length === 0) return { tone: 'done', text: copy.ready, note: listNote }
-  if (!prepared) return { tone: 'plain', text: copy.preparing }
+  if (!prepared || !saved.tried) return { tone: 'plain', text: copy.preparing }
   return { tone: 'plain', text: copy.notReady(names.format(missing.map((need) => copy.missing[need]))) }
 }

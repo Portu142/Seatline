@@ -1,17 +1,20 @@
 import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router'
+import { NeedsConnection } from '../components/NeedsConnection'
 import { t } from '../i18n'
-import type { Role } from '../lib/api'
+import { renewSession, type Role } from '../lib/api'
 import { useAuth } from './useAuth'
 
 interface Props {
   children: ReactNode
   /** If set, the user needs at least one of these roles. */
   roles?: Role[]
+  /** The page works without a connection, for the person this phone remembers. */
+  offline?: boolean
 }
 
-export function RequireAuth({ children, roles }: Props) {
-  const { status, hasRole } = useAuth()
+export function RequireAuth({ children, roles, offline = false }: Props) {
+  const { status, user, hasRole } = useAuth()
   const location = useLocation()
 
   if (status === 'loading') {
@@ -21,6 +24,9 @@ export function RequireAuth({ children, roles }: Props) {
       </p>
     )
   }
+
+  // What comes of trying again arrives through the session.
+  if (status === 'offline' && !(offline && user)) return <NeedsConnection onRetry={() => renewSession()} />
 
   if (status === 'anonymous') {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />

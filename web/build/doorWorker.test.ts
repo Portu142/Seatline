@@ -1,0 +1,309 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+
+const source = readFileSync(join(import.meta.dirname, '../public/door-sw.js'), 'utf8')
+const SITE = 'https://seatline.test'
+const at = (path: string) => new URL(path, SITE).href
+
+/** A promise answered from outside. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => (resolve = done))
+  return { promise, resolve }
+}
+
+/** The Cache API, as far as the worker uses it. */
+class FakeCache {
+  readonly entries = new Map<string, { body: ArrayBuffer; type: string }>()
+  async put(path: string, response: Response) {
+    if (full?.(path)) throw new DOMException('full', 'QuotaExceededError')
+    this.entries.set(at(path), {
+      body: await response.arrayBuffer(),
+      type: response.headers.get('content-type') ?? '',
+    })
+  }
+  async match(path: string) {
+    const entry = this.entries.get(at(path))
+    return entry && new Response(entry.body, { headers: { 'content-type': entry.type } })
+  }
+  async keys() {
+    return [...this.entries.keys()].map((url) => ({ url }))
+  }
+}
+let stored: Map<string, FakeCache>
+const caches = {
+  async open(name: string) {
+    if (!stored.has(name)) stored.set(name, new FakeCache())
+    return stored.get(name)!
+  },
+  keys: async () => [...stored.keys()],
+  delete: async (name: string) => stored.delete(name),
+  async match(path: string) {
+    for (const cache of stored.values()) {
+      const found = await cache.match(path)
+      if (found) return found
+    }
+  },
+}
+
+let full: ((path: string) => boolean) | null
+let openPages: string[]
+type Answer = () => Response | Promise<Response>
+let site: Map<string, Answer>
+let asked: string[]
+let listeners: Record<string, (event: unknown) => void>
+
+const reply =
+  (body: string, type: string, status = 200): Answer =>
+  () =>
+    new Response(body, { status, headers: { 'content-type': type } })
+const html = (n: number) => `<script src="/assets/index-${n}.js"></script><link href="/assets/style-1.css">`
+const filesOf = (n: number) => ({
+  page: [`/assets/index-${n}.js`, `/assets/door-${n}.js`, '/assets/style-1.css', '/favicon.svg'],
+  reader: ['/assets/reader-1.js', '/assets/reader-1.wasm'],
+})
+
+/** Publishes a version of the site, and takes the other's files away. The host answers its page for what it lacks. */
+function publish(n: number) {
+  site = new Map([
+    ['/door', reply(html(n), 'text/html')],
+    ['/door-assets.json', reply(JSON.stringify({ version: `v${n}`, ...filesOf(n) }), 'application/json')],
+  ])
+  for (const path of [...filesOf(n).page, ...filesOf(n).reader]) {
+    site.set(path, reply(`${path} of ${n}`, path.endsWith('.wasm') ? 'application/wasm' : 'text/javascript'))
+  }
+}
+const disconnect = () => {
+  site = new Map([['*', () => Promise.reject(new TypeError('Failed to fetch'))]])
+}
+
+beforeEach(() => {
+  stored = new Map()
+  full = null
+  openPages = []
+  asked = []
+  listeners = {}
+  publish(1)
+  const fetch = async (input: string | { url: string }) => {
+    const path = new URL(typeof input === 'string' ? input : input.url, SITE).pathname
+    asked.push(path)
+    return (site.get('*') ?? site.get(path) ?? reply('<html>', 'text/html'))()
+  }
+  const self = {
+    location: { origin: SITE },
+    skipWaiting: vi.fn(async () => {}),
+    clients: { claim: vi.fn(async () => {}) },
+    navigator: {
+      locks: {
+        request: (_name: string, work: () => unknown) => work(),
+        query: async () => ({ held: openPages.map((path) => ({ name: `seatline.door-page:${path}` })) }),
+      },
+    },
+    addEventListener: (type: string, listener: (event: unknown) => void) => (listeners[type] = listener),
+  }
+  // oxlint-disable-next-line no-new-func
+  new Function('self', 'caches', 'fetch', source)(self, caches, fetch)
+})
+afterEach(() => vi.useRealTimers())
+
+async function tell(type: string) {
+  const answer = deferred<unknown>()
+  listeners.message({ data: { type }, ports: [{ postMessage: answer.resolve }], waitUntil: () => {} })
+  return answer.promise
+}
+/** What the worker answers to a request, or `null` when it leaves it to the browser. */
+function request(url: string, more: { mode?: string; method?: string } = {}): Promise<Response> | null {
+  let answer: Promise<Response> | null = null
+  listeners.fetch({
+    request: { url: new URL(url, SITE).href, method: 'GET', mode: 'cors', ...more },
+    respondWith: (response: Promise<Response>) => (answer = response),
+  })
+  return answer
+}
+const open = (path = '/door') => request(path, { mode: 'navigate' })
+const text = async (response: Promise<Response> | null) => (await response!).text()
+const whole = { page: true, reader: true }
+
+test('it saves a version whole, and then the page and its files open without a connection', async () => {
+  expect(await tell('status')).toEqual({ page: false, reader: false })
+  expect(await tell('save')).toEqual(whole)
+  disconnect()
+  expect(await tell('status')).toEqual(whole)
+  expect(await text(open())).toBe(html(1))
+  expect(await text(open('/door/?from=home'))).toBe(html(1))
+  for (const path of [...filesOf(1).page, ...filesOf(1).reader]) {
+    expect(await text(request(path))).toBe(`${path} of 1`)
+  }
+})
+
+test('with a connection the page is the one of the server, and the files are the saved ones', async () => {
+  await tell('save')
+  publish(2)
+  asked = []
+  expect(await text(open())).toBe(html(2))
+  expect(await text(request('/assets/door-1.js'))).toBe('/assets/door-1.js of 1')
+  expect(asked).toEqual(['/door'])
+})
+
+test('a server that fails or takes over 4 seconds is no answer; a refusal is one', async () => {
+  await tell('save')
+  site.set('/door', reply('bad gateway', 'text/html', 502))
+  expect(await text(open())).toBe(html(1))
+  site.set('/door', reply('no', 'text/html', 403))
+  expect((await open()!).status).toBe(403)
+  vi.useFakeTimers()
+  site.set('/door', () => new Promise(() => {}))
+  const page = text(open())
+  const late = vi.fn()
+  void page.then(late)
+  await vi.advanceTimersByTimeAsync(3_900)
+  expect(late).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(200)
+  expect(await page).toBe(html(1))
+})
+
+test('with nothing saved, the page is waited for as if there were no worker', async () => {
+  vi.useFakeTimers()
+  const slow = deferred<Response>()
+  site.set('/door', () => slow.promise)
+  const page = open()!
+  await vi.advanceTimersByTimeAsync(20_000)
+  slow.resolve(new Response('late'))
+  expect(await (await page).text()).toBe('late')
+  site.set('/door', reply('bad gateway', 'text/html', 502))
+  expect((await open()!).status).toBe(502)
+  disconnect()
+  await expect(open()).rejects.toThrow('Failed to fetch')
+})
+
+test('it leaves alone the API, the other pages and whatever is not a file of the site', async () => {
+  await tell('save')
+  for (const page of ['/', '/tickets', '/doors', '/door/x', '/admin/overview']) expect(open(page)).toBeNull()
+  for (const path of [
+    '/api/door/tickets',
+    '/hubs/occupancy',
+    '/door-assets.json',
+    '/door-sw.js',
+    '/posters/a.webp',
+    'https://api.seatline.test/api/door/screenings',
+    'https://api.seatline.test/assets/index-1.js',
+  ]) {
+    expect(request(path), path).toBeNull()
+  }
+  expect(request('/assets/index-1.js', { method: 'POST' })).toBeNull()
+})
+
+const bad: [string, Answer][] = [
+  ['is missing', reply('gone', 'text/javascript', 404)],
+  ['is the page of the site with a 200', reply('<html>', 'text/html; charset=utf-8')],
+  ['has no type', () => new Response(new Uint8Array([1]))],
+  ['does not arrive', () => Promise.reject(new TypeError('Failed to fetch'))],
+  [
+    'comes from a redirection',
+    () =>
+      Object.defineProperty(new Response('x', { headers: { 'content-type': 'text/css' } }), 'redirected', {
+        value: true,
+      }),
+  ],
+]
+for (const [what, answer] of bad) {
+  test(`a file of the new version ${what}: the old one stays, whole`, async () => {
+    await tell('save')
+    publish(2)
+    site.set('/assets/door-2.js', answer)
+    expect(await tell('save')).toEqual(whole)
+    disconnect()
+    expect(await text(open())).toBe(html(1))
+    for (const path of filesOf(1).page) expect(await text(request(path))).toBe(`${path} of 1`)
+  })
+}
+
+test('with no version from before it says what is missing, and the next try only asks for that', async () => {
+  site.set('/assets/reader-1.wasm', reply('<html>', 'text/html'))
+  expect(await tell('save')).toEqual({ page: true, reader: false })
+  expect(await tell('status')).toEqual({ page: false, reader: false })
+  publish(1)
+  site.set('/assets/door-1.js', reply('', 'text/html', 500))
+  asked = []
+  expect(await tell('save')).toEqual({ page: true, reader: true })
+  expect(asked).toEqual(['/door-assets.json', '/door', '/favicon.svg', '/assets/reader-1.wasm'])
+})
+
+test('the page is of another version than the list, or is not the page: nothing is saved', async () => {
+  for (const page of [reply(html(2), 'text/html'), reply('<h1>Sign in to the Wi-Fi</h1>', 'text/html')]) {
+    site.set('/door', page)
+    expect(await tell('save')).toEqual({ page: false, reader: false })
+  }
+  disconnect()
+  await expect(open()).rejects.toThrow('Failed to fetch')
+})
+
+test('the list is not a list: what was saved stays', async () => {
+  await tell('save')
+  for (const list of [
+    reply('<html>', 'text/html'),
+    reply('{', 'application/json'),
+    reply('', 'application/json', 503),
+  ]) {
+    site.set('/door-assets.json', list)
+    expect(await tell('save')).toEqual(whole)
+  }
+})
+
+test('a new version takes the place of the old one, and brings only what changed', async () => {
+  await tell('save')
+  publish(2)
+  asked = []
+  expect(await tell('save')).toEqual(whole)
+  expect(asked.toSorted()).toEqual(
+    ['/assets/door-2.js', '/assets/index-2.js', '/door', '/door-assets.json', '/favicon.svg'].toSorted(),
+  )
+  expect([...stored.keys()]).toEqual(['seatline-door-v2'])
+  disconnect()
+  expect(await text(open())).toBe(html(2))
+  expect(await text(request('/assets/reader-1.wasm'))).toBe('/assets/reader-1.wasm of 1')
+})
+
+test('the version of a page that is still open is kept until it closes', async () => {
+  await tell('save')
+  publish(2)
+  openPages = ['/assets/index-1.js']
+  await tell('save')
+  expect(await text(request('/assets/door-1.js'))).toBe('/assets/door-1.js of 1')
+  disconnect()
+  expect(await text(open())).toBe(html(2))
+  publish(2)
+  openPages = ['/assets/index-2.js']
+  await tell('save')
+  expect([...stored.keys()]).toEqual(['seatline-door-v2'])
+})
+
+test('no space: what was being saved is deleted and the old version stays', async () => {
+  await tell('save')
+  publish(2)
+  for (const path of ['/assets/door-2.js', '/door', '/door-assets.json']) {
+    full = (one) => one === path
+    expect(await tell('save')).toEqual(whole)
+    expect([...stored.keys()]).toEqual(['seatline-door-v1'])
+  }
+  stored.clear()
+  expect(await tell('save')).toEqual({ page: false, reader: false })
+  expect(stored.size).toBe(0)
+})
+
+test('what is left of a version that never ended goes away with the next one', async () => {
+  site.set('/assets/door-1.js', reply('<html>', 'text/html'))
+  await tell('save')
+  publish(2)
+  site.set('/assets/door-2.js', reply('<html>', 'text/html'))
+  await tell('save')
+  expect([...stored.keys()]).toEqual(['seatline-door-v2'])
+})
+
+test('a version that lost a file is not offered', async () => {
+  await tell('save')
+  stored.get('seatline-door-v1')!.entries.delete(at('/assets/reader-1.wasm'))
+  expect(await tell('status')).toEqual({ page: false, reader: false })
+  expect(await tell('save')).toEqual(whole)
+})

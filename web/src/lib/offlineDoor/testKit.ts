@@ -1,4 +1,5 @@
 import { codeHash } from './decide'
+import type { PageSaver, SavedPage } from './savedPage'
 import type { DoorTicketList, ListedScreening, ListedTicket, OfflineScan } from './types'
 
 /** Test data for the offline door: two screenings of 25 December in the cinema's time (UTC+1), doors 45 minutes before. */
@@ -7,6 +8,14 @@ export const iso = (time: string, day?: string) => new Date(at(time, day)).toISO
 
 export const EVENING = 'screening-evening'
 export const NIGHT = 'screening-night'
+
+/** What the door knows once the page is saved on the phone. */
+export const PAGE_SAVED: SavedPage = { page: true, reader: true, tried: true }
+export const savedPage = (state = PAGE_SAVED): PageSaver => ({
+  state: () => state,
+  subscribe: () => () => {},
+  start: () => () => {},
+})
 
 /** A code as the API writes them, told apart by its number. */
 export const codeOf = (n: number) => `SL1.${n.toString(16).padStart(32, '0')}.${'aB3_-'.repeat(9).slice(0, 43)}`

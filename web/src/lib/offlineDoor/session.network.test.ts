@@ -6,7 +6,7 @@ import { memoryStore } from './memoryStore'
 import { noticeOf } from './notice'
 import { createDoorSession } from './session'
 import type { DoorStore } from './store'
-import { at, codeOf, dayList, EVENING, iso, scan, ticket } from './testKit'
+import { at, codeOf, dayList, EVENING, iso, scan, ticket, PAGE_SAVED } from './testKit'
 
 /** How long a network takes to answer, `null` for never, or what it does instead. */
 type Network = number | null | 'fails' | 'flaps'
@@ -116,7 +116,7 @@ async function watchDoor(
     hadWaiting ||= state.waiting.length > 0
     if (list === null && state.list?.asOf === fresh.asOf) list = seconds()
     if (sent === null && hadWaiting && state.waiting.length === 0) sent = seconds()
-    const { text } = noticeOf(state, 'sara-id')
+    const { text } = noticeOf(state, 'sara-id', PAGE_SAVED)
     if (text !== notices.at(-1)) notices.push(text)
   }
   let answered = 0

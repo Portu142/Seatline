@@ -8,7 +8,7 @@ import { noticeOf } from './notice'
 import { ALL_SENT_MS, createDoorSession, LIST_EVERY_MS, NoListError, RETRY_EVERY_MS, type DoorSession } from './session'
 import type { DoorStore } from './store'
 import { STORE_PATIENCE_MS } from './storeHealth'
-import { at, codeOf, dayList, EVENING, scan, ticket } from './testKit'
+import { at, codeOf, dayList, EVENING, scan, ticket, PAGE_SAVED } from './testKit'
 import { DoorStoreError, type OfflineScan, type OfflineScanResult } from './types'
 
 const staff = { id: 'sara-id', displayName: 'Sara' }
@@ -747,7 +747,7 @@ describe('a network that answers by halves', () => {
     const texts: string[] = []
     door = createDoorSession(store, api)
     door.subscribe(() => {
-      const { text } = noticeOf(door.state(), staff.id)
+      const { text } = noticeOf(door.state(), staff.id, PAGE_SAVED)
       if (text !== texts.at(-1)) texts.push(text)
     })
     stop = door.start()
