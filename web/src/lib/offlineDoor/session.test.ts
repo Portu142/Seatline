@@ -74,8 +74,26 @@ let door: DoorSession
 let stop: () => void
 
 const realTimeout = setTimeout
+const realTurn = (ms: number) => new Promise<void>((resolve) => void realTimeout(resolve, ms))
+let hashing = 0
+/** Counts the hashes under way, which end when the computer can. */
+function watchHashes() {
+  const digest = crypto.subtle.digest.bind(crypto.subtle)
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...asked) => {
+    hashing++
+    try {
+      return await digest(...asked)
+    } finally {
+      hashing--
+    }
+  })
+}
 /** Lets everything under way end: the timers are not real, but hashing a code is. */
-const settle = () => new Promise<void>((resolve) => void realTimeout(resolve, 15))
+async function settle() {
+  await realTurn(15)
+  // One that ends can start another.
+  for (let quiet = 0; quiet < 2; quiet = hashing > 0 ? 0 : quiet + 1) await realTurn(1)
+}
 async function pass(ms: number) {
   await vi.advanceTimersByTimeAsync(ms)
   await settle()
@@ -94,6 +112,7 @@ const result = async (n: number) => (await door.check(one(n))).result
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: at('19:50') })
   vi.spyOn(console, 'warn').mockImplementation(() => {})
+  watchHashes()
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
     const controller = new AbortController()
     setTimeout(() => controller.abort(new DOMException('', 'TimeoutError')), ms)
