@@ -54,6 +54,10 @@ export function HomePage() {
     () => (screenings.data ? entriesFor(day, screenings.data, movies.data ?? []) : []),
     [day, screenings.data, movies.data],
   )
+  const onShow = (d: string) =>
+    screenings.data?.some((one) => one.status === 'Scheduled' && localDate(one.startsAt) === d) ?? false
+  // The first later day with something on or, on the last ones, the first of the week.
+  const nextDay = entries.length > 0 ? undefined : (days.find((d) => d > day && onShow(d)) ?? days.find(onShow))
 
   return (
     <div className="py-12 sm:py-16">
@@ -96,7 +100,14 @@ export function HomePage() {
           />
         )}
         {screenings.data && !movies.isPending && entries.length === 0 && (
-          <p className="mt-6 text-ink-soft">{t.billboard.empty}</p>
+          <div className="mt-6">
+            <p className="text-ink-soft">{t.billboard.empty}</p>
+            {nextDay && (
+              <button type="button" onClick={() => setDay(nextDay)} className="btn-secondary mt-4">
+                {t.billboard.seeDay(formatDay(nextDay))}
+              </button>
+            )}
+          </div>
         )}
         {entries.length > 0 && !movies.isPending && (
           <ul aria-label={t.billboard.caption(formatDay(day))} className="mt-4 border-t border-rule">

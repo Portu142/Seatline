@@ -3,17 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Seatline: pick your cinema seat on a live seat map, pay, and get a tamper-proof QR ticket."
+      content="See what’s on this week, pick your cinema seat on a live map of the hall, pay in seconds and get your QR ticket."
     />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Seatline" />
+    <meta property="og:title" content="Seatline · Cinema tickets" />
+    <meta
+      property="og:description"
+      content="See what’s on this week, pick your cinema seat on a live map of the hall, pay in seconds and get your QR ticket."
+    />
+    <meta property="og:locale" content="en_GB" />
+    <meta property="og:locale:alternate" content="es_ES" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A cinema seat map with two seats lit in ticket yellow" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#edf1ec" />
     <script>
       // Apply the saved or system theme before first paint, so the page never flashes the wrong one.
-      document.documentElement.dataset.theme =
-        localStorage.getItem('seatline-theme') ??
-        (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      let theme
+      try {
+        theme = localStorage.getItem('seatline-theme')
+      } catch {
+        // A browser that keeps nothing for this site.
+      }
+      theme ??= matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      document.documentElement.dataset.theme = theme
+      if (theme === 'dark') document.querySelector('meta[name="theme-color"]').content = '#151c3d'
     </script>
     <title>Seatline · Cinema tickets</title>
   </head>

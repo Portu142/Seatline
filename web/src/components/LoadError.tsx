@@ -18,7 +18,7 @@ export function LoadError({ message, error, onRetry, className }: LoadErrorProps
     <div role="alert" className={className}>
       <p>{message ? `${message} ${reason}` : reason}</p>
       {onRetry && (
-        <button type="button" onClick={onRetry} className="mt-2 text-sm font-medium underline underline-offset-4">
+        <button type="button" onClick={onRetry} className="mt-1 py-1 text-sm font-medium underline underline-offset-4">
           {t.errors.retry}
         </button>
       )}

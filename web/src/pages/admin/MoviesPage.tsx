@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { Poster } from '../../components/Poster'
 import { t } from '../../i18n'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { ratingLabel } from '../../lib/ratings'
 import { catalogApi, movieTitle, queryKeys, type Movie } from '../../lib/catalog'
@@ -77,11 +78,7 @@ export function MoviesPage() {
         </p>
       )}
 
-      {movies.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.movies.loading}
-        </p>
-      )}
+      {movies.isPending && <ListSkeleton label={t.movies.loading} />}
       {movies.isError && (
         <LoadError className="mt-6 text-alert" error={movies.error} onRetry={() => void movies.refetch()} />
       )}

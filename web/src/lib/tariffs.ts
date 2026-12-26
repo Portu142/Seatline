@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from './zod'
 import { language, locale, t } from '../i18n'
 import { apiFetch } from './api'
 import { formatEuro } from './sales'

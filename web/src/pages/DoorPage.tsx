@@ -229,7 +229,7 @@ function Door({ staff }: { staff: User }) {
                 ))}
               </select>
             </label>
-            <p className="shrink-0 text-right" aria-label={t.door.counter(selected.inside, selected.sold)}>
+            <p role="img" className="shrink-0 text-right" aria-label={t.door.counter(selected.inside, selected.sold)}>
               <span aria-hidden="true">
                 <span className="font-display text-4xl sm:text-5xl">{selected.inside}</span>
                 <span className="font-display text-2xl text-ink-soft"> / {selected.sold}</span>

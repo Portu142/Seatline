@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { locale, t } from '../../i18n'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { ApiError } from '../../lib/api'
 import { catalogApi, queryKeys, type AdminScreening, type CounterRefunds } from '../../lib/catalog'
@@ -156,11 +157,7 @@ export function ScreeningsPage() {
         </p>
       )}
 
-      {screenings.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.screenings.loading}
-        </p>
-      )}
+      {screenings.isPending && <ListSkeleton label={t.screenings.loading} />}
       {screenings.isError && (
         <LoadError className="mt-6 text-alert" error={screenings.error} onRetry={() => void screenings.refetch()} />
       )}

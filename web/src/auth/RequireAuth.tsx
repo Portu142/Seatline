@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Navigate, useLocation } from 'react-router'
+import { Link, Navigate, useLocation } from 'react-router'
 import { NeedsConnection } from '../components/NeedsConnection'
 import { t } from '../i18n'
 import type { Role } from '../lib/api'
@@ -36,6 +36,14 @@ export function RequireAuth({ children, roles, offline = false }: Props) {
       <section className="py-24">
         <h1 className="font-display text-6xl">{t.auth.staffOnly}</h1>
         <p className="mt-4 text-ink-soft">{t.auth.missingRole(roles.map((role) => t.roles[role]).join(t.auth.or))}</p>
+        <div className="mt-8 flex flex-wrap items-center gap-3">
+          <Link to="/" className="btn-primary">
+            {t.notFound.home}
+          </Link>
+          <Link to="/account" className="btn-secondary">
+            {t.layout.account}
+          </Link>
+        </div>
       </section>
     )
   }

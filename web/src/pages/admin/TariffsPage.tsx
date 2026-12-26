@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog } from '../../components/Dialog'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
@@ -82,11 +83,7 @@ export function TariffsPage() {
         </p>
       )}
 
-      {types.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.tariffs.loading}
-        </p>
-      )}
+      {types.isPending && <ListSkeleton label={t.tariffs.loading} />}
       {types.isError && (
         <LoadError className="mt-6 text-alert" error={types.error} onRetry={() => void types.refetch()} />
       )}

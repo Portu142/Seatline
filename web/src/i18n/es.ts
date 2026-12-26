@@ -18,6 +18,15 @@ const validated = (n: number) => `${n} ${n === 1 ? 'entrada validada' : 'entrada
 export const es: Messages = {
   meta: {
     title: 'Seatline · Entradas de cine',
+    description:
+      'Mira la cartelera de la semana, elige tu butaca en el mapa en directo de la sala, paga en segundos y recibe tu entrada con QR.',
+    screening: 'Elige tus butacas',
+    screeningDescription: (film: string, day: string, time: string) =>
+      `${film}, ${day} a las ${time}. Elige tus butacas en el mapa en directo de la sala y recibe tu entrada con QR.`,
+    order: 'Tu compra',
+    payment: 'Pago',
+    loginDescription: 'Entra en Seatline para comprar entradas de cine, ver tus códigos QR o anular una compra.',
+    cookiesDescription: 'Qué guarda Seatline en tu dispositivo, para qué y cuánto tiempo, y cómo cambiar tu respuesta.',
   },
   errors: {
     offline: 'No se ha podido conectar con Seatline. Comprueba tu conexión y vuelve a probar.',
@@ -40,6 +49,7 @@ export const es: Messages = {
     screeningStarted: 'Esta sesión ya ha empezado, así que no se puede cancelar.',
     couponTermsLocked: 'Este cupón ya se ha usado, así que su código, tipo y valor no se pueden cambiar.',
   },
+  loadingPage: 'Cargando la página…',
   roles: {
     customer: 'Cliente',
     admin: 'Taquilla',
@@ -88,15 +98,18 @@ export const es: Messages = {
     chooseDay: 'Elige un día',
     loading: 'Cargando la cartelera…',
     loadError: 'No se ha podido cargar la cartelera.',
-    empty: 'No hay sesiones este día',
+    empty: 'No hay sesiones este día.',
+    seeDay: (day: string) => `Ver ${day}`,
     caption: (day: string) => `Películas del ${day}`,
     minutes: (n: number) => `${n} min`,
     times: (title: string) => `Horarios de ${title}`,
-    timeLabel: (title: string, time: string, hall: string) => `Elegir butacas para ${title} a las ${time} en ${hall}`,
+    timeLabel: (title: string, time: string, hall: string) => `${time} ${hall}, elegir butacas para ${title}`,
   },
   screening: {
     loading: 'Cargando la sesión…',
-    notFound: 'Esta sesión no existe.',
+    notFound: 'Esta sesión no existe',
+    notFoundHint:
+      'Puede que el enlace sea antiguo o que la taquilla la haya retirado. En la cartelera está todo lo que hay a la venta.',
     loadError: 'No se ha podido cargar la sesión.',
     back: 'Volver a la cartelera',
     perSeat: (price: string) => `${price} por butaca`,
@@ -324,7 +337,7 @@ export const es: Messages = {
     status: { Valid: 'Válida', Used: 'Usada', Cancelled: 'Anulada', NotUsed: 'No utilizada' },
     showQr: 'Ver QR',
     viewPurchase: 'Ver compra',
-    showQrFor: (seat: string) => `Ver el QR de ${seat}`,
+    showQrFor: (seat: string) => `Ver QR de ${seat}`,
     downloadPdf: 'Descargar PDF',
     pdfFor: (time: string) => `PDF · comprado ${time}`,
     showOlder: (count: number) => `Mostrar anteriores (${count})`,
@@ -443,8 +456,73 @@ export const es: Messages = {
   },
   notFound: {
     title: 'Esta fila no existe',
-    body: 'La página que buscas no está aquí.',
+    body: 'La página que buscas no está aquí. Puede que haya cambiado de sitio o que la dirección tenga una errata.',
+    address: 'Dirección:',
     home: 'Ir al inicio',
+  },
+  crash: {
+    title: 'Se ha cortado la película',
+    body: 'Algo ha fallado en esta página y no se puede mostrar. Tus entradas y tus compras están a salvo. Recárgala y, si vuelve a pasar, ve al inicio.',
+    reload: 'Recargar la página',
+  },
+  cookies: {
+    title: 'Cookies y almacenamiento',
+    noticeTitle: 'Qué guardamos en este dispositivo',
+    notice:
+      'Seatline guarda lo que necesita para funcionar, como tu sesión y las butacas que eliges. Si aceptas, también recuerda el tema claro u oscuro. Sin publicidad ni seguimiento.',
+    more: 'Ver los detalles',
+    necessary: 'Solo lo necesario',
+    accept: 'Aceptar todo',
+    necessaryHint: 'Puedes comprar y usar tus entradas igual. El tema sigue al de tu dispositivo en cada visita.',
+    acceptHint: 'También recuerda el tema claro u oscuro que elijas.',
+    intro:
+      'Seatline no pone cookies. Usa el almacenamiento de tu navegador, que cumple la misma función y se queda en este dispositivo. No hay publicidad, ni analítica, ni nada que se comparta con terceros.',
+    choiceTitle: 'Tu respuesta',
+    unanswered: 'Todavía no has respondido. Mientras tanto solo se guarda lo necesario.',
+    saved: 'Tu respuesta está guardada en este dispositivo. Puedes cambiarla aquí cuando quieras.',
+    groups: [
+      {
+        title: 'Necesario',
+        items: [
+          {
+            what: 'Tu sesión',
+            why: 'Te mantiene dentro al recargar o al volver.',
+            until: 'Hasta que cierres sesión o caduque.',
+          },
+          {
+            what: 'Las butacas que eliges',
+            why: 'Para que sigan ahí después de entrar o al volver del pago.',
+            until: 'Hasta que cierres la pestaña.',
+          },
+          {
+            what: 'Tu respuesta a este aviso',
+            why: 'Para no preguntarte cada vez.',
+            until: 'Hasta que borres los datos del navegador.',
+          },
+          {
+            what: 'Planos de sala sin guardar (taquilla)',
+            why: 'Recupera el plano que se estaba editando si se recarga la página.',
+            until: 'Hasta que cierres la pestaña.',
+          },
+          {
+            what: 'La lista de entradas y las lecturas (puerta)',
+            why: 'Permite que la puerta siga funcionando sin conexión.',
+            until: 'La lista se borra al cerrar sesión; las lecturas, cuando se envían.',
+          },
+        ],
+      },
+      {
+        title: 'Opcional',
+        items: [
+          {
+            what: 'Tema claro u oscuro',
+            why: 'Abre la web con el tema que elegiste la última vez.',
+            until: 'Hasta que elijas solo lo necesario o borres los datos del navegador.',
+          },
+        ],
+      },
+    ],
+    payment: 'Si esta web cobra con Stripe, pagas en la página del propio Stripe, que tiene sus cookies y su política.',
   },
   admin: {
     overview: 'Resumen',
@@ -750,7 +828,9 @@ export const es: Messages = {
     search: 'Buscar',
     searching: 'Buscando…',
     loading: 'Cargando compras…',
+    start: 'Busca por el correo del cliente o por el código de compra que viene en su correo de confirmación.',
     empty: 'No hay compras con este correo.',
+    emptyCode: 'Ninguna compra tiene este código.',
     caption: 'Compras',
     customer: (name: string, email: string) => `${name} (${email})`,
     cancelAction: 'Anular',
@@ -1036,6 +1116,7 @@ export const es: Messages = {
     numbered: (n: string) => `Sala ${n}`,
     add: 'Añadir sala',
     loading: 'Cargando salas…',
+    empty: 'Aún no hay salas. Añade la primera.',
     caption: 'Salas del cine',
     planLabel: (name: string) => `Plano de ${name}`,
     active: 'Activa',

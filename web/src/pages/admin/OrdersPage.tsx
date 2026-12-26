@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { Dialog } from '../../components/Dialog'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import {
@@ -231,7 +232,7 @@ export function OrdersPage() {
             id="orders-mode"
             value={mode}
             onChange={(event) => setMode(event.target.value === 'code' ? 'code' : 'email')}
-            className="mt-1 rounded-md border border-rule bg-paper px-3 py-2"
+            className="field h-12"
           >
             <option value="email">{t.adminOrders.byEmail}</option>
             <option value="code">{t.adminOrders.byCode}</option>
@@ -247,7 +248,7 @@ export function OrdersPage() {
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
             autoComplete="off"
-            className="mt-1 w-full rounded-md border border-rule bg-paper px-3 py-2"
+            className="field h-12"
           />
         </div>
         <button type="submit" disabled={search.isFetching} className="btn-primary">
@@ -267,15 +268,14 @@ export function OrdersPage() {
         </p>
       )}
 
-      {search.isPending && search.isFetching && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.adminOrders.loading}
-        </p>
-      )}
+      {search.isPending && search.isFetching && <ListSkeleton label={t.adminOrders.loading} />}
       {search.isError && (
         <LoadError className="mt-6 text-alert" error={search.error} onRetry={() => void search.refetch()} />
       )}
-      {search.data && orders.length === 0 && <p className="mt-6 text-ink-soft">{t.adminOrders.empty}</p>}
+      {!lookup && <p className="mt-6 text-ink-soft">{t.adminOrders.start}</p>}
+      {search.data && orders.length === 0 && (
+        <p className="mt-6 text-ink-soft">{lookup?.mode === 'code' ? t.adminOrders.emptyCode : t.adminOrders.empty}</p>
+      )}
       {search.data?.customer && orders.length > 0 && (
         <p className="mt-6 text-ink-soft">
           {t.adminOrders.customer(search.data.customer.name, search.data.customer.email)}

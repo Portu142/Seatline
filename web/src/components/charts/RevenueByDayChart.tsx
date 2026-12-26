@@ -221,6 +221,7 @@ export function RevenueByDayChart({ days }: { days: OverviewDay[] }) {
               <rect
                 key={d.date}
                 {...markProps(i)}
+                role="img"
                 aria-label={lines(d, totals[i]).join(', ')}
                 x={LEFT + i * slot}
                 y={TOP}

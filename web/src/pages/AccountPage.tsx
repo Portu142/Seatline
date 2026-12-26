@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { t } from '../i18n'
+import { ListSkeleton } from '../components/ListSkeleton'
 import { LoadError } from '../components/LoadError'
 import { authApi } from '../lib/api'
 import { queryKeys } from '../lib/catalog'
@@ -28,11 +29,7 @@ export function AccountPage() {
     <div className="max-w-2xl py-12">
       <h1 className="font-display text-6xl">{t.account.title}</h1>
 
-      {me.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.account.loading}
-        </p>
-      )}
+      {me.isPending && <ListSkeleton label={t.account.loading} rows={3} className="mt-8" />}
       {me.isError && (
         <LoadError
           className="mt-6 text-alert"

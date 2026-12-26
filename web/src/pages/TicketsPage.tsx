@@ -5,6 +5,7 @@ import { PdfDownloadButton } from '../components/PdfDownloadButton'
 import { QrDialog } from '../components/QrDialog'
 import { TicketRow } from '../components/TicketRow'
 import { t } from '../i18n'
+import { ListSkeleton } from '../components/ListSkeleton'
 import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatShortDate, formatTime, localDate } from '../lib/dates'
@@ -28,11 +29,7 @@ export function TicketsPage() {
     <div className="max-w-3xl py-12">
       <h1 className="font-display text-6xl">{t.tickets.title}</h1>
 
-      {tickets.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.tickets.loading}
-        </p>
-      )}
+      {tickets.isPending && <ListSkeleton label={t.tickets.loading} />}
       {tickets.isError && (
         <LoadError
           className="alert mt-6"
@@ -69,9 +66,9 @@ export function TicketsPage() {
           <h2 id="past-heading" className="text-sm font-semibold text-ink-soft">
             {t.tickets.past}
           </h2>
-          <div className="mt-3 space-y-6 opacity-60">
+          <div className="mt-3 space-y-6">
             {pastGroupsShown(grouped.past, showAllPast).map((group) => (
-              <ScreeningGroup key={group.screening.id} group={group} now={now} onShowQr={setQrTicket} />
+              <ScreeningGroup key={group.screening.id} group={group} now={now} onShowQr={setQrTicket} past />
             ))}
           </div>
           {hiddenPast > 0 && (
@@ -91,10 +88,12 @@ function ScreeningGroup({
   group,
   now,
   onShowQr,
+  past = false,
 }: {
   group: TicketGroup
   now: Date
   onShowQr: (ticket: Ticket) => void
+  past?: boolean
 }) {
   const { screening } = group
   // The PDF belongs to an order; a screening can hold tickets from more than one, and a fully
@@ -114,9 +113,9 @@ function ScreeningGroup({
   }
 
   return (
-    <article className="border-l-4 border-ticket bg-paper-2 px-4 py-4">
+    <article className={`border-l-4 px-4 py-4 ${past ? 'border-rule' : 'border-ticket bg-paper-2'}`}>
       <header>
-        <h3 className="font-display text-3xl">{screening.movieTitle}</h3>
+        <h3 className={`font-display text-3xl ${past ? 'text-ink-soft' : ''}`}>{screening.movieTitle}</h3>
         <p className="mt-1 text-sm text-ink-soft">
           {formatDay(localDate(screening.startsAt))} · {formatTime(screening.startsAt)} · {hallName(screening.hallName)}
         </p>

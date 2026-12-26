@@ -29,7 +29,10 @@ test('every file is in the build, once', () => {
 
 test('the page: all that index.html loads, the door, what it keeps on the phone, styles, fonts and the icon', () => {
   const html = readFileSync(join(outDir, 'index.html'), 'utf8')
-  const used = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map(([, path]) => path)
+  const used = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)]
+    .map(([, path]) => path)
+    // Only for a phone that puts the site among its apps.
+    .filter((path) => !/touch-icon|webmanifest/.test(path))
   expect(used.length).toBeGreaterThanOrEqual(3)
   expect(assets.page).toEqual(expect.arrayContaining(used))
   for (const files of [built('DoorPage-', '.js'), built('thisPhone-', '.js'), built('', '.css'), built('', '.woff2')]) {

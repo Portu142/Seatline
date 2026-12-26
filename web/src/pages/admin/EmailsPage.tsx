@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-q
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { EmailViewerDialog } from '../../components/EmailViewerDialog'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import { adminEmailQueryKeys, adminEmailsApi, retryRefusal, shortenError, type AdminEmail } from '../../lib/adminEmails'
@@ -85,22 +86,6 @@ function Row({ email, retrying, retryDisabled, onView, onRetry }: RowProps) {
   )
 }
 
-function Skeleton() {
-  return (
-    <div role="status" data-skeleton className="mt-6">
-      <span className="sr-only">{t.emails.loading}</span>
-      <div aria-hidden="true" className="divide-y divide-rule border-y border-rule motion-safe:animate-pulse">
-        {[0, 1, 2, 3].map((key) => (
-          <div key={key} className="py-4">
-            <div className="h-4 w-48 rounded-sm bg-paper-2" />
-            <div className="mt-2 h-4 w-3/4 rounded-sm bg-paper-2" />
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 /** The emails that failed or are being retried; a failed cancellation notice can be queued again. */
 export function EmailsPage() {
   const queryClient = useQueryClient()
@@ -159,7 +144,7 @@ export function EmailsPage() {
         </p>
       )}
 
-      {query.isPending && <Skeleton />}
+      {query.isPending && <ListSkeleton label={t.emails.loading} />}
       {query.isError && !query.data && (
         <LoadError
           className="mt-6 text-alert"

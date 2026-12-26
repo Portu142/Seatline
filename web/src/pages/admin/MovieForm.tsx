@@ -6,16 +6,8 @@ import { t } from '../../i18n'
 import { useDemo } from '../../lib/demo'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
 import { ratingLabel } from '../../lib/ratings'
-import {
-  AGE_RATINGS,
-  catalogApi,
-  demoMovieSchema,
-  movieSchema,
-  queryKeys,
-  type Movie,
-  type MovieFormValues,
-  type MovieInput,
-} from '../../lib/catalog'
+import { AGE_RATINGS, catalogApi, queryKeys, type Movie, type MovieInput } from '../../lib/catalog'
+import { demoMovieSchema, movieSchema, type MovieFormValues } from '../../lib/movieSchema'
 
 interface MovieFormProps {
   movie?: Movie
