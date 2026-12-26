@@ -106,6 +106,7 @@ public sealed class DoorTicketsTests(SeatlineApiFactory factory)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal([encoding], response.Content.Headers.ContentEncoding);
         Assert.Contains("Accept-Encoding", response.Headers.Vary);
+        Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
         await using var body = await response.Content.ReadAsStreamAsync(Ct);
         await using Stream text = encoding == "br"
@@ -114,6 +115,7 @@ public sealed class DoorTicketsTests(SeatlineApiFactory factory)
         var list = await JsonSerializer.DeserializeAsync<DoorTicketsDto>(text, JsonSerializerOptions.Web, Ct);
         Assert.NotNull(list);
         Assert.Empty(plain.Content.Headers.ContentEncoding);
+        Assert.True(plain.Headers.CacheControl?.NoStore);
     }
 
     [Theory]

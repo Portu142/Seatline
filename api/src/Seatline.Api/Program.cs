@@ -306,7 +306,7 @@ if (app.Configuration.GetValue("Swagger:Enabled", true))
     });
 }
 
-// Only the door's list, which every phone downloads each minute: some 210 KB, 32 compressed.
+// Only the door's list, which every phone downloads each minute: some 210 KB, under 40 compressed.
 app.UseWhen(
     context => context.Request.Path.StartsWithSegments("/api/door/tickets"),
     list => list.UseResponseCompression());

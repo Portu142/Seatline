@@ -30,6 +30,7 @@ public sealed class DoorController(
     /// screenings, cancelled ones included, and their tickets, each with the hash of its code instead of the code.
     /// </summary>
     [HttpGet("tickets")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [ProducesResponseType<DoorTicketsDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]

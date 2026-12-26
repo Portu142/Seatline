@@ -11,12 +11,11 @@ namespace Seatline.Api.Door;
 /// Validates a ticket code at the door of one screening. A ticket is accepted by a single conditional UPDATE (Valid
 /// and of this screening → Used, with time and staff), so concurrent scans of one code accept it exactly once and no
 /// lock is taken. Admissions made without a connection come in through <see cref="OfflineScans"/>, the only other path
-/// that marks a ticket used. When the update changes nothing, the ticket is read
-/// to explain why, in this order: unknown, cancelled, other screening, already used. A used
-/// ticket whose <see cref="Ticket.UsedScanId"/> is the id sent is the same scan again (its answer was lost), so it is
-/// answered as admitted. Before the door opens for the screening (<see cref="ScreeningOptions.DoorOpensMinutesBefore"/>)
-/// nothing is accepted: a good ticket of this screening gets <see cref="NotValidReasons.NotOpenYet"/> with the opening
-/// time and stays valid.
+/// that marks a ticket used. When the update changes nothing, the ticket is read to explain why, in this order: unknown,
+/// cancelled, other screening, already used. A used ticket whose <see cref="Ticket.UsedScanId"/> is the id sent is the
+/// same scan again (its answer was lost), so it is answered as admitted. Before the door opens for the screening
+/// (<see cref="ScreeningOptions.DoorOpensMinutesBefore"/>) nothing is accepted: a good ticket of this screening gets
+/// <see cref="NotValidReasons.NotOpenYet"/> with the opening time and stays valid.
 /// </summary>
 public sealed class DoorValidation(
     AppDbContext db,
