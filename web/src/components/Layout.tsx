@@ -7,6 +7,7 @@ import { t } from '../i18n'
 import { waitingHint } from '../lib/offlineDoor/marks'
 import { forgetList, loadPhone } from '../lib/offlineDoor/phone'
 import { useOnline } from '../lib/useOnline'
+import { useStartAtTop } from '../lib/useStartAtTop'
 import { AddressMeta } from './AddressMeta'
 import { CookieNotice } from './CookieNotice'
 import { DemoStrip } from './DemoStrip'
@@ -30,6 +31,7 @@ export function Layout() {
   // The door says it in its own words.
   const online = useOnline()
   const { pathname } = useLocation()
+  useStartAtTop()
   const needsConnection = !online && !isDoorAddress(pathname)
   const navRef = useRef<HTMLElement>(null)
   const [waiting, setWaiting] = useState(0)
