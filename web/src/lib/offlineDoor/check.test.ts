@@ -461,6 +461,7 @@ test('an id first given offline and then sent while the store failed is not repl
   await vi.waitFor(() => expect(marks).toHaveBeenCalledTimes(1))
   await checkOffline(store, check(2), NOW)
   await vi.waitFor(() => expect(marks).toHaveBeenCalledTimes(2))
+  await marks.mock.results[1].value
   expect(await store.scanIdFor(codeOf(1), EVENING, { known: 'of-another-tab' })).toEqual({ id: api.usedBy(1) })
   await checkOffline(store, check(2), NOW)
   expect(marks).toHaveBeenCalledTimes(2)
@@ -478,6 +479,7 @@ test('nor when the phone looks at it again before the mark is stored', async () 
   admit.mockRejectedValueOnce(new DoorStoreError('no space'))
   await checkOffline(store, check(1), NOW).catch(() => undefined)
   await vi.waitFor(() => expect(marks).toHaveBeenCalledTimes(2))
+  await marks.mock.results[1].value
   expect(await store.scanIdFor(codeOf(1), EVENING, { known: 'of-another-tab' })).toEqual({ id: api.usedBy(1) })
 })
 
