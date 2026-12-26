@@ -332,6 +332,17 @@ describe('two tabs', () => {
     expect(sent).toHaveLength(1)
   })
 
+  test('one that was suspended in the middle of a renewal long ago does not hold the other', async () => {
+    const [one, two] = [await openTab(), await openTab()]
+    const { next } = heldFetch()
+    void one.refreshSession()
+    await next(1)
+    localStorage.setItem('seatline.renewal.since', String(Date.now() - 100_000))
+    const renewal = two.refreshSession()
+    ;(await next(2)).answer(json(pair('2')))
+    expect((await renewal)?.accessToken).toBe('access-2')
+  })
+
   test.each([
     ['without Web Locks', {}],
     ['when the browser refuses the lock', { locks: { request: () => Promise.reject(new Error('refused')) } }],

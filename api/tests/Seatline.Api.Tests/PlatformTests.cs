@@ -19,6 +19,20 @@ public sealed class PlatformTests(SeatlineApiFactory factory)
         Assert.Equal("Healthy", body.RootElement.GetProperty("status").GetString());
     }
 
+    [Theory]
+    [InlineData("/api/movies", HttpStatusCode.OK)]
+    [InlineData("/api/orders/none", HttpStatusCode.NotFound)]
+    [InlineData("/api/tickets", HttpStatusCode.Unauthorized)]
+    public async Task Every_answer_carries_the_security_headers(string address, HttpStatusCode status)
+    {
+        var response = await _client.GetAsync(address, TestContext.Current.CancellationToken);
+
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+        Assert.Equal("DENY", Assert.Single(response.Headers.GetValues("X-Frame-Options")));
+        Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+    }
+
     [Fact]
     public async Task OpenApi_document_is_published_with_the_bearer_scheme()
     {

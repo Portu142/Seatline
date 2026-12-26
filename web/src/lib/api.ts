@@ -1,5 +1,5 @@
 import { language } from '../i18n'
-import { inTurn } from './locks'
+import { inTurnOrTake } from './locks'
 import { timeLimit } from './timeLimit'
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? 'http://localhost:8080'
@@ -146,12 +146,15 @@ export interface Renewal {
 /** How long the request of a renewal can take, for everybody: more than a sleeping server needs to start. */
 export const RENEWAL_LIMIT_MS = 90_000
 
+/** A tab that has been at a renewal for longer than its request can take is a suspended one. */
+export const RENEWER_PATIENCE_MS = RENEWAL_LIMIT_MS + 5_000
+
 /** How long the door waits for a renewal before it decides by itself. */
 export const DOOR_RENEWAL_WAIT_MS = 15_000
 
 /**
  * Exchanges the stored refresh token for a new pair. Concurrent callers share one request, and the tabs of a browser
- * renew one at a time. Only a refresh token the API rejects (400/401) signs out; a network failure or server error keeps
+ * renew one at a time, without waiting for one that was suspended in the middle. Only a refresh token the API rejects (400/401) signs out; a network failure or server error keeps
  * the session, so a flaky connection (e.g. a hub reconnecting as a phone wakes up) never logs staff out.
  *
  * A `patience` ends the wait of this caller, as a renewal without an answer. The renewal goes on, and so do the callers
@@ -161,7 +164,7 @@ export const DOOR_RENEWAL_WAIT_MS = 15_000
 export async function renewSession(patience?: AbortSignal): Promise<Renewal> {
   if (!tokens.refreshToken) return { session: null, unanswered: false }
 
-  renewalInFlight ??= inTurn('seatline.renewal', renewStoredToken)
+  renewalInFlight ??= inTurnOrTake('seatline.renewal', renewStoredToken, RENEWER_PATIENCE_MS)
     // The browser refused to store the new session.
     .catch((): Renewal => ({ session: null, unanswered: false }))
     .finally(() => {
@@ -180,8 +183,9 @@ export async function refreshSession(): Promise<AuthResponse | null> {
  * Renews the token stored now: another tab may have renewed it while this one waited its turn. If it changes again
  * before the answer, the answer is of a session that is no longer this browser's and is dropped.
  */
-async function renewStoredToken(): Promise<Renewal> {
+async function renewStoredToken(beat: () => void): Promise<Renewal> {
   for (;;) {
+    beat()
     const refreshToken = tokens.refreshToken
     if (!refreshToken) return { session: null, unanswered: false }
 

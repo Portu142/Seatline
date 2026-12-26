@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
 import { hallName } from '../../lib/hallNames'
 import { formatPercent } from '../../lib/overview'
 import { averageOccupancy, formatEuro, salesApi, salesKeys, type ScreeningSales } from '../../lib/sales'
+import { useKeepInSight } from '../../lib/useKeepInSight'
 import { useOccupancyUpdates } from '../../lib/useOccupancyUpdates'
 
 /** The seven days before today, today and the seven days after, as yyyy-MM-dd. */
@@ -69,6 +71,7 @@ export function SalesPage() {
   const queryClient = useQueryClient()
   const [days] = useState(salesDays)
   const [date, setDate] = useState(() => days[7])
+  const strip = useKeepInSight<HTMLDivElement>('[aria-pressed="true"]', date)
 
   const day = useQuery({ queryKey: salesKeys.day(date), queryFn: () => salesApi.day(date) })
 
@@ -84,7 +87,12 @@ export function SalesPage() {
         {t.sales.title}
       </h2>
 
-      <div role="group" aria-label={t.screenings.chooseDay} className="mt-4 flex gap-2 overflow-x-auto pb-2">
+      <div
+        ref={strip}
+        role="group"
+        aria-label={t.screenings.chooseDay}
+        className="mt-4 flex gap-2 overflow-x-auto pb-2"
+      >
         {days.map((d) => (
           <button
             key={d}
@@ -100,11 +108,7 @@ export function SalesPage() {
         ))}
       </div>
 
-      {day.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.sales.loading}
-        </p>
-      )}
+      {day.isPending && <ListSkeleton label={t.sales.loading} />}
       {day.isError && <LoadError className="mt-6 text-alert" error={day.error} onRetry={() => void day.refetch()} />}
       {day.data && day.data.screenings.length === 0 && (
         <p className="mt-6 text-ink-soft">{t.sales.empty(formatDay(date))}</p>

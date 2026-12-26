@@ -92,7 +92,7 @@ test('admin draws a hall and schedules a film in it; a customer buys a seat ther
   // The customer finds the hall on the billboard, and its twelve seats on the map.
   await signInThroughTheForm(page, accounts.customer)
   await page.goto('/')
-  await page.getByRole('link', { name: new RegExp(`^Choose seats for ${title} at .* in ${hall}$`) }).click()
+  await page.getByRole('link', { name: new RegExp(`${hall}, choose seats for ${title}$`) }).click()
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
   const map = page.getByRole('group', { name: `Seat map of ${hall}` })
   await expect(map.getByRole('button', { name: /available/ })).toHaveCount(12)

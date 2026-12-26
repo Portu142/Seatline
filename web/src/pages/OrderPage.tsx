@@ -9,10 +9,13 @@ import { QrDialog } from '../components/QrDialog'
 import { RefundList } from '../components/RefundList'
 import { TicketRow } from '../components/TicketRow'
 import { locale, t } from '../i18n'
+import { ListSkeleton } from '../components/ListSkeleton'
 import { LoadError } from '../components/LoadError'
 import { queryKeys } from '../lib/catalog'
 import { formatDay, formatTime, localDate } from '../lib/dates'
+import { isClientError } from '../lib/errors'
 import { hallName } from '../lib/hallNames'
+import { usePageMeta } from '../lib/pageMeta'
 import { purchaseApi, type Order } from '../lib/purchase'
 import { clearPayingHold } from '../lib/selection'
 import { EMAIL_WATCH_MS, emailSettled, seatOrder as ticketSeatOrder, ticketsApi, type Ticket } from '../lib/tickets'
@@ -100,21 +103,29 @@ function OrderView({ id }: { id: string }) {
     return () => window.clearInterval(timer)
   }, [watchingEmail, id, queryClient])
 
+  usePageMeta(order.data && `${order.data.screening.movieTitle} · ${t.meta.order}`)
+
   if (order.isPending) {
     return (
-      <p role="status" className="py-12 text-ink-soft">
-        {t.order.loading}
-      </p>
+      <div className="mx-auto min-h-screen max-w-xl py-10 sm:py-14">
+        <div aria-hidden="true" className="h-12 w-2/3 rounded-sm bg-paper-2" />
+        <ListSkeleton label={t.order.loading} className="mt-8" />
+      </div>
     )
   }
   if (order.isError) {
     return (
-      <LoadError
-        className="alert my-12"
-        message={t.order.loadError}
-        error={order.error}
-        onRetry={() => void order.refetch()}
-      />
+      <div className="mx-auto max-w-xl py-10 sm:py-14">
+        <h1 className="font-display text-5xl">{t.order.loadError}</h1>
+        <LoadError
+          className="alert mt-6"
+          error={order.error}
+          onRetry={isClientError(order.error) ? undefined : () => void order.refetch()}
+        />
+        <Link to="/tickets" className="btn-secondary mt-8 inline-block">
+          {t.account.ticketsLink}
+        </Link>
+      </div>
     )
   }
 

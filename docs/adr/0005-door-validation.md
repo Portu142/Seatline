@@ -113,6 +113,9 @@ the single conditional UPDATE, but there is now a **second path that marks a tic
   enough to accept or refuse. Here the guest is already inside, so a real ticket of that screening is never refused: it is marked used or, if
   it was already used or cancelled, the scan is stored as a conflict with its line in the activity log. The ticket must
   not change between reading it and writing one or the other. An online check of the same ticket waits for that lock.
+- **A locked ticket does not hold up the rest.** The phone gives a sending up after 30 seconds. A ticket that something
+  else keeps locked is left for the end after 100 ms, waited for up to 5 seconds then, and no more once the sending has
+  taken 20. A scan left without a result is sent again.
 - **The scan id is looked up first,** before the status of the ticket. Every scan has an id made on the phone, and the
   online check sends it too. If an answer is lost and the scan is sent again, the ticket is `Used` by that same id, so
   the answer is the one of the first time and not a repeat. Looking at the status first would report the guest as let

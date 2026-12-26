@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, test as always, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test as always, vi } from 'vitest'
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, path), 'utf8')
 const source = read('../public/door-sw.js')
@@ -299,26 +299,30 @@ test('with nothing saved, the page of the server does not wait for its files', a
   expect(asked).toEqual(['/door'])
 })
 
-test('an answer that is not the page is given as it is', async () => {
+test('an error or a notice of the host is not the door: the saved one', async () => {
   await tell('save')
-  site.set('/door', reply(html(9), 'text/html', 404))
   asked = []
-  expect(await text(open())).toBe(html(9))
-  expect(asked).toEqual(['/door'])
+  const answers = [
+    ...[402, 403, 404, 429, 502].map((status) => reply(html(9), 'text/html', status)),
+    reply('<h1>Back soon</h1>', 'text/html'),
+    reply('{}', 'application/json'),
+  ]
+  for (const answer of answers) {
+    site.set('/door', answer)
+    expect(await text(open())).toBe(html(1))
+  }
+  expect(asked).toEqual(answers.map(() => '/door'))
 })
 
-test('a page without files of the site is the one of the server', async () => {
-  await tell('save')
+test('with nothing saved, whatever the server answers is given as it is', async () => {
   site.set('/door', reply('<h1>Back soon</h1>', 'text/html'))
   expect(await text(open())).toBe('<h1>Back soon</h1>')
-})
-
-test('a server that fails or takes over 4 seconds is no answer; a refusal is one', async () => {
-  await tell('save')
-  site.set('/door', reply('bad gateway', 'text/html', 502))
-  expect(await text(open())).toBe(html(1))
   site.set('/door', reply('no', 'text/html', 403))
   expect((await open()!).status).toBe(403)
+})
+
+test('a server that takes over 4 seconds is no answer', async () => {
+  await tell('save')
   vi.useFakeTimers()
   site.set('/door', () => new Promise(() => {}))
   const page = text(open())
@@ -328,6 +332,50 @@ test('a server that fails or takes over 4 seconds is no answer; a refusal is one
   expect(late).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(200)
   expect(await page).toBe(html(1))
+})
+
+describe('a file of the new version that never arrives', () => {
+  const gone = reply('<html>', 'text/html')
+  const opened = async (times: number) => {
+    const pages: string[] = []
+    for (let i = 0; i < times; i++) pages.push(await text(open()))
+    return pages
+  }
+  beforeEach(async () => {
+    await tell('save')
+    publish(2)
+  })
+
+  test('the host does not have it, and the page can open without it: the new one after three tries', async () => {
+    site.set('/assets/reader-2.wasm', gone)
+    const list = { version: 'v2', page: filesOf(2).page, reader: ['/assets/reader-1.js', '/assets/reader-2.wasm'] }
+    site.set('/door-assets.json', reply(JSON.stringify(list), 'application/json'))
+    expect(await opened(4)).toEqual([html(1), html(1), html(1), html(2)])
+    // Also once the browser has ended the worker, and the one before still opens without a connection.
+    start(source)
+    expect(await opened(1)).toEqual([html(2)])
+    const site2 = site
+    disconnect()
+    expect(await opened(1)).toEqual([html(1)])
+    // Another version counts from the start, and this one is saved as soon as it is all there.
+    site = site2
+    site.set('/assets/reader-2.wasm', reply('here', 'application/wasm'))
+    expect(await tell('save')).toEqual(whole)
+    disconnect()
+    expect(await opened(1)).toEqual([html(2)])
+  })
+
+  test('it is the code of the page: the one before, always, for the new one would stay blank', async () => {
+    site.set('/assets/door-2.js', gone)
+    expect(await opened(6)).toEqual(Array(6).fill(html(1)))
+  })
+
+  test('it is lost on the way, or the server fails: that can still be mended, so the one before', async () => {
+    for (const answer of [() => Promise.reject(new TypeError('Failed to fetch')), reply('', 'text/plain', 503)]) {
+      site.set('/favicon.svg', answer)
+      expect(await opened(5)).toEqual(Array(5).fill(html(1)))
+    }
+  })
 })
 
 test('with nothing saved, the page is waited for as if there were no worker', async () => {

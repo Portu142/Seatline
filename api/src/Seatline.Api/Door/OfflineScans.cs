@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -37,6 +38,18 @@ public sealed class OfflineScans(
     private const int MaxAttempts = 3;
     private const int MaxConnectionFailuresInARow = 2;
 
+    /// <summary>
+    /// The phone waits 30 seconds for the whole sending. After this long no other ticket is waited for: what is left has
+    /// no result, and the phone sends it again.
+    /// </summary>
+    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(20);
+
+    /// <summary>How long a ticket that something else keeps locked is waited for while others may be free.</summary>
+    private static readonly TimeSpan FirstWait = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>And once the free ones are done.</summary>
+    private static readonly TimeSpan LastWait = TimeSpan.FromSeconds(5);
+
     /// <summary>The longest code an online check takes.</summary>
     private const int MaxCodeLength = 256;
 
@@ -56,8 +69,9 @@ public sealed class OfflineScans(
 
     /// <summary>
     /// The results in the order of the scans. A scan that fails unexpectedly is left out, so there can be fewer results
-    /// than scans, and the phone keeps it and sends it again; when none could be handled the failure is thrown. If the
-    /// phone hangs up it stops between two scans.
+    /// than scans, and the phone keeps it and sends it again; when none could be handled the failure is thrown. Those of
+    /// tickets that are locked are left for the end, so they do not hold up the rest. If the phone hangs up it stops
+    /// between two scans.
     /// </summary>
     public async Task<IReadOnlyList<OfflineScanResultDto>> ReceiveAsync(
         IReadOnlyList<OfflineScanDto> scans, Guid senderId, CancellationToken ct)
@@ -91,56 +105,39 @@ public sealed class OfflineScans(
             .Select(t => t.UsedScanId!.Value)
             .ToHashSetAsync(ct);
 
-        var results = new List<OfflineScanResultDto>(scans.Count);
+        var results = new OfflineScanResultDto?[scans.Count];
         var admittedTo = new HashSet<Guid>();
         var sentFor = new Dictionary<(Guid Id, string Name), List<Guid>>();
         Exception? failure = null;
         var connectionFailures = 0;
+        var started = Stopwatch.GetTimestamp();
         try
         {
-            foreach (var scan in scans)
+            var locked = new List<int>();
+            var lockedCodes = new HashSet<string>();
+            for (var i = 0; i < scans.Count && !IsGone(); i++)
             {
-                ct.ThrowIfCancellationRequested();
-                var reportedBy = scan.ScannedById == senderId ? null : ReportedName(scan.ScannedByName);
-                Outcome outcome;
-                try
+                // Two scans of a ticket keep their order: the first one is who went in.
+                var code = scans[i].Code.Trim();
+                if (lockedCodes.Contains(code) || !await HandleAsync(i, FirstWait, mayWait: true))
                 {
-                    outcome = await ReceiveOneAsync(scan, sender, reportedBy, used);
+                    lockedCodes.Add(code);
+                    locked.Add(i);
                 }
-                catch (Exception e)
+            }
+
+            foreach (var i in locked)
+            {
+                var left = Budget - Stopwatch.GetElapsedTime(started);
+                if (left < FirstWait || IsGone())
                 {
-                    logger.LogError(e, "Receiving the offline scan {ScanId} failed.", scan.Id);
-                    failure = e;
-
-                    // Two in a row are taken for a database that is gone: the next ones would fail too, each after its
-                    // own wait. A ticket that something else keeps locked is not one of them: the database said so.
-                    connectionFailures = IsConnectionFailure(e) ? connectionFailures + 1 : 0;
-                    if (connectionFailures == MaxConnectionFailuresInARow)
-                    {
-                        break;
-                    }
-
-                    continue;
+                    logger.LogWarning(
+                        "Offline scans left for the next sending, their tickets are locked: {ScanIds}.",
+                        string.Join(", ", locked.Skip(locked.IndexOf(i)).Select(l => scans[l].Id)));
+                    break;
                 }
 
-                connectionFailures = 0;
-                results.Add(outcome.Result);
-                if (outcome.AdmittedTo is { } screeningId)
-                {
-                    used.Add(scan.Id);
-                    admittedTo.Add(screeningId);
-                }
-
-                if (outcome.Recorded && reportedBy is not null)
-                {
-                    var person = (scan.ScannedById, reportedBy);
-                    if (!sentFor.TryGetValue(person, out var recorded))
-                    {
-                        sentFor[person] = recorded = [];
-                    }
-
-                    recorded.Add(scan.Id);
-                }
+                await HandleAsync(i, left < LastWait ? left : LastWait, mayWait: false);
             }
         }
         finally
@@ -150,9 +147,62 @@ public sealed class OfflineScans(
             await NotifyOccupancyAsync(admittedTo);
         }
 
-        return results.Count == 0 && failure is not null
+        OfflineScanResultDto[] handled = [.. results.OfType<OfflineScanResultDto>()];
+        return handled.Length == 0 && failure is not null
             ? throw new InvalidOperationException("None of the offline scans could be handled.", failure)
-            : results;
+            : handled;
+
+        // Two in a row are taken for a database that is gone: the next ones would fail too, each after its own wait.
+        bool IsGone() => connectionFailures == MaxConnectionFailuresInARow;
+
+        // False when the ticket is locked and the scan can wait for the end.
+        async Task<bool> HandleAsync(int index, TimeSpan lockWait, bool mayWait)
+        {
+            ct.ThrowIfCancellationRequested();
+            var scan = scans[index];
+            var reportedBy = scan.ScannedById == senderId ? null : ReportedName(scan.ScannedByName);
+            Outcome outcome;
+            try
+            {
+                outcome = await ReceiveOneAsync(scan, sender, reportedBy, used, lockWait);
+            }
+            catch (Exception e) when (mayWait && PostgresErrors.IsLockTimeout(e))
+            {
+                failure = e;
+                connectionFailures = 0;
+                return false;
+            }
+            catch (Exception e)
+            {
+                logger.LogError(e, "Receiving the offline scan {ScanId} failed.", scan.Id);
+                failure = e;
+
+                // A ticket that something else keeps locked is not one of them: the database said so.
+                connectionFailures = IsConnectionFailure(e) ? connectionFailures + 1 : 0;
+                return true;
+            }
+
+            connectionFailures = 0;
+            results[index] = outcome.Result;
+            if (outcome.AdmittedTo is { } screeningId)
+            {
+                used.Add(scan.Id);
+                admittedTo.Add(screeningId);
+            }
+
+            if (outcome.Recorded && reportedBy is not null)
+            {
+                var person = (scan.ScannedById, reportedBy);
+                if (!sentFor.TryGetValue(person, out var recorded))
+                {
+                    sentFor[person] = recorded = [];
+                }
+
+                recorded.Add(scan.Id);
+            }
+
+            return true;
+        }
     }
 
     /// <summary>
@@ -168,7 +218,7 @@ public sealed class OfflineScans(
     }
 
     private async Task<Outcome> ReceiveOneAsync(
-        OfflineScanDto scan, ActivityActor sender, string? reportedBy, HashSet<Guid> used)
+        OfflineScanDto scan, ActivityActor sender, string? reportedBy, HashSet<Guid> used, TimeSpan lockWait)
     {
         // An all-zero id is a missing one: it could not be told from the next.
         if (scan.Id == Guid.Empty || scan.Code.Length > MaxCodeLength || !codes.TryVerify(scan.Code.Trim(), out var ticketId))
@@ -180,7 +230,7 @@ public sealed class OfflineScans(
         {
             try
             {
-                return await RecordAsync(scan, ticketId, sender, reportedBy, used);
+                return await RecordAsync(scan, ticketId, sender, reportedBy, used, lockWait);
             }
             catch (Exception e) when (attempt < MaxAttempts && PostgresErrors.IsRetryableConflict(e))
             {
@@ -198,12 +248,17 @@ public sealed class OfflineScans(
     /// is worth finishing, and it is short.
     /// </summary>
     private async Task<Outcome> RecordAsync(
-        OfflineScanDto scan, Guid ticketId, ActivityActor sender, string? reportedBy, HashSet<Guid> used)
+        OfflineScanDto scan,
+        Guid ticketId,
+        ActivityActor sender,
+        string? reportedBy,
+        HashSet<Guid> used,
+        TimeSpan lockWait)
     {
         var scannedBy = reportedBy ?? sender.Name;
         await using var transaction = await db.Database.BeginTransactionAsync(CancellationToken.None);
-        // The phone waits 30 seconds for the whole sending.
-        await db.Database.ExecuteSqlAsync($"SET LOCAL lock_timeout = '5s'", CancellationToken.None);
+        var timeout = $"{(int)lockWait.TotalMilliseconds}ms";
+        await db.Database.ExecuteSqlAsync($"SELECT set_config('lock_timeout', {timeout}, true)", CancellationToken.None);
         var ticket = (await db.Tickets
             .FromSql($"""SELECT * FROM "Tickets" WHERE "Id" = {ticketId} FOR UPDATE""")
             .ToListAsync(CancellationToken.None))

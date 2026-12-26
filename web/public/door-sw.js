@@ -15,6 +15,11 @@ const ICON = '/favicon.svg'
 /** In the cache of the version that is in use: the files of the page of a newer one that did not fit on the phone. */
 const TOO_BIG = '/door-too-big.json'
 
+/** Also there: the files of the page of a newer version that the host does not have whole, and how often it was tried. */
+const LACKING = '/door-lacking.json'
+/** After this many tries the newer one is opened without what it lacks, unless that is its code. */
+const LACKING_TRIES = 3
+
 /** How long the page of the server is waited for, with all its files, when there is one saved. */
 const PAGE_LIMIT_MS = 4_000
 /** How long one file can take. */
@@ -57,13 +62,13 @@ self.addEventListener('message', (event) => {
 
 /**
  * The page of the server if it comes with everything it needs, else the saved one. On weak coverage the page, which is
- * small, arrives and its files do not, and it would stay blank.
+ * small, arrives and its files do not, and it would stay blank. An error or a notice of the host is not the door either.
  */
 async function openPage(event) {
   const limit = new Promise((resolve) => setTimeout(resolve, PAGE_LIMIT_MS, null))
   const network = fetch(event.request)
   const answer = await Promise.race([network.catch(() => null), limit])
-  if (answer && answer.status < 500 && (await canOpen(event, answer, limit).catch(() => true))) return answer
+  if (answer && (await canOpen(event, answer, limit).catch(() => true))) return answer
   const name = await newestWhole().catch(() => null)
   const saved = name && (await (await caches.open(name)).match(PAGE, { ignoreVary: true }))
   if (!saved) return network
@@ -76,16 +81,18 @@ async function openPage(event) {
  * not arrive before the `limit` goes on arriving, for the next time the door is opened.
  */
 async function canOpen(event, answer, limit) {
-  const type = answer.headers.get('content-type') ?? ''
-  if (!answer.ok || !type.includes('text/html')) return true
   const before = await newestWhole()
   if (!before) return true
+  const type = answer.headers.get('content-type') ?? ''
+  if (!answer.ok || !type.includes('text/html')) return false
   const html = await Promise.race([answer.clone().text(), limit]).catch(() => null)
   if (html === null) return false
   const files = filesIn(html)
+  if (files.length === 0) return false
   if (await isSaved(files)) return true
   // Bringing it all again would only end in the version before, each time. The page still tries, once it is open.
   if (await isTooBig(files, before)) return true
+  if ((await timesLacking(files, before)) >= LACKING_TRIES) return true
   const saving = alone(saveVersion).then(
     () => null,
     (error) => error,
@@ -124,6 +131,22 @@ async function rememberTooBig(files) {
   if (!before) return
   const note = new Response(JSON.stringify(files), { headers: { 'content-type': 'application/json' } })
   await (await caches.open(before)).put(TOO_BIG, note)
+}
+
+async function timesLacking(files, before) {
+  const noted = await (await caches.open(before)).match(LACKING, { ignoreVary: true })
+  if (!noted) return 0
+  const lacking = await noted.json()
+  return sameFiles(files, lacking.files) ? lacking.times : 0
+}
+
+/** Counts a try in which the host did answer, but not with all the files. The page could open without those. */
+async function rememberLacking(files) {
+  const before = await newestWhole()
+  if (!before) return
+  const times = (await timesLacking(files, before)) + 1
+  const note = new Response(JSON.stringify({ files, times }), { headers: { 'content-type': 'application/json' } })
+  await (await caches.open(before)).put(LACKING, note)
 }
 
 async function openFile(request, path) {
@@ -188,6 +211,11 @@ async function saveVersion() {
       if (failures.length > 0) {
         const full = failures.find(isFull)
         if (full) throw failures.every(isFull) ? full : new Error('No space, and not all arrived.', { cause: full })
+        const failed = files.filter((_, i) => results[i].status === 'rejected')
+        const isCode = (path) => list.page.includes(path) && /\.(js|css)$/.test(path)
+        if (failures.every((reason) => reason?.lacking) && !failed.some(isCode)) {
+          await rememberLacking(used).catch(() => undefined)
+        }
         await tidy(name, false)
         const all = (paths) => paths.every((path) => results[files.indexOf(path)].status === 'fulfilled')
         return { page: all(list.page), reader: all(list.reader) }
@@ -231,7 +259,9 @@ async function download(path, page = false) {
     throw unsavable('This version has no list.')
   }
   if (!response.ok || response.redirected || !type || type.includes('text/html') !== page) {
-    throw new Error(`${path} is not what was asked for: ${response.status} ${type}`)
+    const error = new Error(`${path} is not what was asked for: ${response.status} ${type}`)
+    // A server that fails may have it later.
+    throw Object.assign(error, { lacking: response.status < 500 })
   }
   return response
 }

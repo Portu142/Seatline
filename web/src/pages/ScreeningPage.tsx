@@ -7,6 +7,7 @@ import { MobileBuyBar } from '../components/MobileBuyBar'
 import { PriceBreakdown } from '../components/PriceBreakdown'
 import { Poster } from '../components/Poster'
 import { RatingBadge } from '../components/RatingBadge'
+import { ScreeningSkeleton } from '../components/ScreeningSkeleton'
 import { SeatLegend, SeatMap } from '../components/SeatMap'
 import { language, locale, t } from '../i18n'
 import { LoadError } from '../components/LoadError'
@@ -15,6 +16,7 @@ import { queryKeys } from '../lib/catalog'
 import { checkoutFailure } from '../lib/errors'
 import { formatDay, formatTime, localDate } from '../lib/dates'
 import { hallName } from '../lib/hallNames'
+import { usePageMeta } from '../lib/pageMeta'
 import { checkoutSelection, priceReady, pricingApi, totalToShow } from '../lib/pricing'
 import { purchaseApi } from '../lib/purchase'
 import {
@@ -111,13 +113,17 @@ function Screening({ id }: { id: string }) {
     },
   })
 
+  const known = screening.data
+  const missing = [screening.error, seatMap.error].some((error) => error instanceof ApiError && error.status === 404)
+  usePageMeta(
+    known?.movieTitle ?? (missing ? t.screening.notFound : undefined),
+    known &&
+      t.meta.screeningDescription(known.movieTitle, formatDay(localDate(known.startsAt)), formatTime(known.startsAt)),
+    known !== undefined,
+  )
+
   if (screening.isPending || seatMap.isPending) {
-    return (
-      // A full screen tall, like the page it stands in for, so the footer is not on screen before and pushed away after.
-      <p role="status" className="min-h-screen py-12 text-ink-soft">
-        {t.screening.loading}
-      </p>
-    )
+    return <ScreeningSkeleton />
   }
   const loadError = screening.error ?? seatMap.error
   if (loadError || !screening.data || !seatMap.data) {
@@ -125,21 +131,24 @@ function Screening({ id }: { id: string }) {
     return (
       <div className="py-12">
         {notFound ? (
-          <p role="alert" className="alert">
-            {t.screening.notFound}
-          </p>
+          <div role="alert">
+            <h1 className="font-display text-5xl">{t.screening.notFound}</h1>
+            <p className="mt-4 text-ink-soft">{t.screening.notFoundHint}</p>
+          </div>
         ) : (
-          <LoadError
-            className="alert"
-            message={t.screening.loadError}
-            error={loadError}
-            onRetry={() => {
-              void screening.refetch()
-              void seatMap.refetch()
-            }}
-          />
+          <>
+            <h1 className="font-display text-5xl">{t.screening.loadError}</h1>
+            <LoadError
+              className="alert mt-6"
+              error={loadError}
+              onRetry={() => {
+                void screening.refetch()
+                void seatMap.refetch()
+              }}
+            />
+          </>
         )}
-        <Link to="/" className="mt-6 inline-block text-sm font-medium underline underline-offset-4">
+        <Link to="/" className="btn-primary mt-8 inline-block">
           {t.screening.back}
         </Link>
       </div>
@@ -207,7 +216,7 @@ function Screening({ id }: { id: string }) {
   )
 
   return (
-    <div className="pt-8 pb-0 sm:pt-12 lg:pb-16">
+    <div className={`pt-8 sm:pt-12 lg:pb-16 ${chosenSeats.length > 0 ? '' : 'pb-10'}`}>
       <Link to="/" className="text-sm font-medium text-ink-soft transition-colors hover:text-ink">
         {t.screening.back}
       </Link>
@@ -221,13 +230,9 @@ function Screening({ id }: { id: string }) {
           loading="eager"
           className="mt-1 shrink-0 sm:hidden"
         />
-        <Poster
-          title={show.movieTitle}
-          posterUrl={show.posterUrl}
-          size="lg"
-          loading="eager"
-          className="hidden shrink-0 sm:block"
-        />
+        <div className="hidden shrink-0 sm:block">
+          <Poster title={show.movieTitle} posterUrl={show.posterUrl} size="lg" loading="eager" />
+        </div>
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-[clamp(2rem,6vw,4.5rem)] break-words">{show.movieTitle}</h1>
           <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-ink-soft">

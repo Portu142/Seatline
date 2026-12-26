@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { HallPreview } from '../../components/HallPreview'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import { hallName } from '../../lib/hallNames'
@@ -108,14 +109,11 @@ export function HallsPage() {
 
       {refusalText && !refusedCard && <div className="mt-4">{refusalText}</div>}
 
-      {halls.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.halls.loading}
-        </p>
-      )}
+      {halls.isPending && <ListSkeleton label={t.halls.loading} />}
       {halls.isError && (
         <LoadError className="mt-6 text-alert" error={halls.error} onRetry={() => void halls.refetch()} />
       )}
+      {halls.data?.length === 0 && <p className="mt-6 text-ink-soft">{t.halls.empty}</p>}
       {halls.data && halls.data.length > 0 && (
         <ul ref={list} className="mt-4 divide-y divide-rule border-y border-rule" aria-label={t.halls.caption}>
           {halls.data.map((hall) => {

@@ -58,6 +58,15 @@ const hallSeats = (n: number) => `${n} ${n === 1 ? 'seat' : 'seats'}`
 export const en = {
   meta: {
     title: 'Seatline · Cinema tickets',
+    description:
+      'See what’s on this week, pick your cinema seat on a live map of the hall, pay in seconds and get your QR ticket.',
+    screening: 'Choose your seats',
+    screeningDescription: (film: string, day: string, time: string) =>
+      `${film}, ${day} at ${time}. Choose your seats on the live map of the hall and get your QR ticket.`,
+    order: 'Your purchase',
+    payment: 'Payment',
+    loginDescription: 'Sign in to Seatline to buy cinema tickets, see your QR codes or cancel a purchase.',
+    cookiesDescription: 'What Seatline keeps on your device, why and for how long, and how to change your answer.',
   },
   errors: {
     offline: 'Couldn’t reach Seatline. Check your connection and try again.',
@@ -80,6 +89,7 @@ export const en = {
     screeningStarted: "This screening has already started, so it can't be cancelled.",
     couponTermsLocked: 'This coupon has been used, so its code, kind and value can no longer change.',
   },
+  loadingPage: 'Loading the page…',
   roles: {
     customer: 'Customer',
     admin: 'Box office',
@@ -129,15 +139,17 @@ export const en = {
     chooseDay: 'Choose a day',
     loading: 'Loading the billboard…',
     loadError: 'Could not load the billboard.',
-    empty: 'No screenings this day',
+    empty: 'No screenings this day.',
+    seeDay: (day: string) => `See ${day}`,
     caption: (day: string) => `Movies on ${day}`,
     minutes: (n: number) => `${n} min`,
     times: (title: string) => `Start times for ${title}`,
-    timeLabel: (title: string, time: string, hall: string) => `Choose seats for ${title} at ${time} in ${hall}`,
+    timeLabel: (title: string, time: string, hall: string) => `${time} ${hall}, choose seats for ${title}`,
   },
   screening: {
     loading: 'Loading the screening…',
-    notFound: 'This screening doesn’t exist.',
+    notFound: 'This screening doesn’t exist',
+    notFoundHint: 'The link may be old, or the box office took it off. The billboard has everything on sale.',
     loadError: 'Could not load the screening.',
     back: 'Back to the billboard',
     perSeat: (price: string) => `${price} per seat`,
@@ -440,6 +452,8 @@ export const en = {
       unsent: 'Some admissions could not be sent yet. This phone will try again.',
       /** `names` when some are of another person. */
       waiting: (n: number, names: string | null) => `${admissions(n)}${names ? ` by ${names}` : ''} to send.`,
+      /** The phone cannot read them, so the server checks the tickets without knowing. */
+      mayWait: (n: number) => `${admissions(n)} may not have been sent. A copy of one of those tickets could get in.`,
       send: 'Send',
       sending: 'Sending…',
       allSent: 'All sent.',
@@ -474,8 +488,74 @@ export const en = {
   },
   notFound: {
     title: 'This row doesn’t exist',
-    body: 'The page you asked for isn’t here.',
+    body: 'The page you asked for isn’t here. It may have moved, or the address may have a typo.',
+    address: 'Address:',
     home: 'Go to the home page',
+  },
+  crash: {
+    title: 'The film broke',
+    body: 'Something in this page failed and it can’t be shown. Your tickets and purchases are safe. Reload it, and if it happens again go back to the home page.',
+    reload: 'Reload the page',
+  },
+  cookies: {
+    title: 'Cookies and storage',
+    noticeTitle: 'What we keep on this device',
+    notice:
+      'Seatline keeps what it needs to work, such as your session and the seats you choose. If you accept, it also remembers the light or dark theme. No ads and no tracking.',
+    more: 'See the details',
+    necessary: 'Only what’s needed',
+    accept: 'Accept all',
+    necessaryHint: 'You can buy and use your tickets as usual. The theme follows your device on each visit.',
+    acceptHint: 'It also remembers the light or dark theme you pick.',
+    intro:
+      'Seatline sets no cookies. It uses your browser’s storage, which does the same job and stays on this device. There are no ads, no analytics and nothing shared with third parties.',
+    choiceTitle: 'Your answer',
+    unanswered: 'You have not answered yet. Until you do, only what’s needed is kept.',
+    saved: 'Your answer is saved on this device. You can change it here at any time.',
+    groups: [
+      {
+        title: 'Needed',
+        items: [
+          {
+            what: 'Your session',
+            why: 'Keeps you signed in when you reload or come back.',
+            until: 'Until you sign out or it expires.',
+          },
+          {
+            what: 'The seats you choose',
+            why: 'So they are still there after you sign in or come back from paying.',
+            until: 'Until you close the tab.',
+          },
+          {
+            what: 'Your answer to this notice',
+            why: 'So we don’t ask you every time.',
+            until: 'Until you clear the browser’s data.',
+          },
+          {
+            what: 'Unsaved hall plans (box office)',
+            why: 'Recovers a plan that was being edited if the page reloads.',
+            until: 'Until you close the tab.',
+          },
+          {
+            what: 'The ticket list and scans (door staff)',
+            why: 'Lets the door keep working without a connection.',
+            until: 'The list goes when you sign out; the scans, once they are sent.',
+          },
+        ],
+      },
+      {
+        title: 'Optional',
+        items: [
+          {
+            what: 'Light or dark theme',
+            why: 'Opens the site with the theme you picked last time.',
+            until: 'Until you choose only what’s needed or clear the browser’s data.',
+          },
+        ],
+      },
+    ],
+    payment:
+      'If this site takes payments with Stripe, you pay on Stripe’s own page, which has its own cookies and policy.',
   },
   admin: {
     overview: 'Overview',
@@ -777,7 +857,9 @@ export const en = {
     search: 'Search',
     searching: 'Searching…',
     loading: 'Loading purchases…',
+    start: 'Search by the customer’s email or by the purchase code in their confirmation email.',
     empty: 'No purchases for this email.',
+    emptyCode: 'No purchase has this code.',
     caption: 'Purchases',
     customer: (name: string, email: string) => `${name} (${email})`,
     cancelAction: 'Cancel',
@@ -1064,6 +1146,7 @@ export const en = {
     numbered: (n: string) => `Hall ${n}`,
     add: 'Add hall',
     loading: 'Loading halls…',
+    empty: 'No halls yet. Add the first one.',
     caption: 'Halls of the cinema',
     planLabel: (name: string) => `Plan of ${name}`,
     active: 'Active',

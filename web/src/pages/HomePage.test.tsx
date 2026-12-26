@@ -90,8 +90,8 @@ describe('HomePage billboard', () => {
     const time = formatTime(screening.startsAt)
     expect(links.map((link) => link.textContent)).toEqual([`${time} Hall 2`, `${time} Lumière`])
     expect(links.map((link) => link.getAttribute('aria-label'))).toEqual([
-      `Choose seats for The Glass Orchard at ${time} in Hall 2`,
-      `Choose seats for The Glass Orchard at ${time} in Lumière`,
+      `${time} Hall 2, choose seats for The Glass Orchard`,
+      `${time} Lumière, choose seats for The Glass Orchard`,
     ])
   })
 

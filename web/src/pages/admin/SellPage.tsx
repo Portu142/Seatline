@@ -2,6 +2,7 @@ import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { DemoDataWarning } from '../../components/DemoDataWarning'
 import { HoldAction, HoldPanel } from '../../components/HoldPanel'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { PriceBreakdown } from '../../components/PriceBreakdown'
 import { SeatLegend, SeatMap } from '../../components/SeatMap'
@@ -70,11 +71,7 @@ function ScreeningPicker({ onPick }: { onPick: (screening: AdminScreening) => vo
         {t.sell.title}
       </h2>
       <p className="mt-1 text-ink-soft">{t.sell.choose}</p>
-      {pending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.sell.loading}
-        </p>
-      )}
+      {pending && <ListSkeleton label={t.sell.loading} />}
       {failed && (
         <LoadError
           className="mt-6 text-alert"
@@ -351,11 +348,7 @@ function SellScreening({ screening, onChangeScreening, onNewSale }: SellScreenin
         </p>
       )}
 
-      {seatMap.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.screening.loading}
-        </p>
-      )}
+      {seatMap.isPending && <ListSkeleton label={t.screening.loading} />}
       {seatMap.isError && (
         <LoadError
           className="mt-6 alert"

@@ -1,16 +1,13 @@
-import { Suspense } from 'react'
+import { Suspense, type ReactNode } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { DOOR_ROLES } from './auth/doorStaff'
 import { RequireAuth } from './auth/RequireAuth'
 import { Layout } from './components/Layout'
+import { PageLoading } from './components/PageLoading'
 import { lazyPage } from './lib/lazyPage'
-import { AccountPage } from './pages/AccountPage'
 import { HomePage } from './pages/HomePage'
-import { LoginPage } from './pages/LoginPage'
 import { NotFoundPage } from './pages/NotFoundPage'
-import { OrderPage } from './pages/OrderPage'
 import { ScreeningPage } from './pages/ScreeningPage'
-import { SimulatedPaymentPage } from './pages/SimulatedPaymentPage'
 
 // ScreeningPage stays eager: the seat map is the core customer page, and lazy loading it cost the >= 90 mobile score.
 
@@ -32,190 +29,54 @@ const EmailsPage = lazyPage(() => import('./pages/admin/EmailsPage'), 'EmailsPag
 const TariffsPage = lazyPage(() => import('./pages/admin/TariffsPage'), 'TariffsPage')
 const CouponsPage = lazyPage(() => import('./pages/admin/CouponsPage'), 'CouponsPage')
 const UsersPage = lazyPage(() => import('./pages/admin/UsersPage'), 'UsersPage')
+// Neither the billboard nor a screening needs the sign-in form and its validation, or what comes after paying.
+const LoginPage = lazyPage(() => import('./pages/LoginPage'), 'LoginPage')
+const AccountPage = lazyPage(() => import('./pages/AccountPage'), 'AccountPage')
+const OrderPage = lazyPage(() => import('./pages/OrderPage'), 'OrderPage')
+const SimulatedPaymentPage = lazyPage(() => import('./pages/SimulatedPaymentPage'), 'SimulatedPaymentPage')
+const CookiesPage = lazyPage(() => import('./pages/CookiesPage'), 'CookiesPage')
 const TicketsPage = lazyPage(() => import('./pages/TicketsPage'), 'TicketsPage')
+
+/** Each page waits on its own, so a slow one never blanks what is around it. */
+const page = (element: ReactNode) => <Suspense fallback={<PageLoading />}>{element}</Suspense>
 
 export function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<HomePage />} />
-        <Route path="login" element={<LoginPage />} />
+        <Route path="login" element={page(<LoginPage />)} />
+        <Route path="cookies" element={page(<CookiesPage />)} />
         <Route path="screenings/:id" element={<ScreeningPage />} />
-        <Route
-          path="pay/simulated/:orderId"
-          element={
-            <RequireAuth>
-              <SimulatedPaymentPage />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="orders/:id"
-          element={
-            <RequireAuth>
-              <OrderPage />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="tickets"
-          element={
-            <RequireAuth>
-              <Suspense fallback={null}>
-                <TicketsPage />
-              </Suspense>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="account"
-          element={
-            <RequireAuth>
-              <AccountPage />
-            </RequireAuth>
-          }
-        />
+        <Route path="pay/simulated/:orderId" element={<RequireAuth>{page(<SimulatedPaymentPage />)}</RequireAuth>} />
+        <Route path="orders/:id" element={<RequireAuth>{page(<OrderPage />)}</RequireAuth>} />
+        <Route path="tickets" element={<RequireAuth>{page(<TicketsPage />)}</RequireAuth>} />
+        <Route path="account" element={<RequireAuth>{page(<AccountPage />)}</RequireAuth>} />
         <Route
           path="door"
           element={
             <RequireAuth roles={DOOR_ROLES} offline>
-              <Suspense fallback={null}>
-                <DoorPage />
-              </Suspense>
+              {page(<DoorPage />)}
             </RequireAuth>
           }
         />
-        <Route
-          path="admin"
-          element={
-            <RequireAuth roles={['admin']}>
-              <Suspense fallback={null}>
-                <AdminLayout />
-              </Suspense>
-            </RequireAuth>
-          }
-        >
+        <Route path="admin" element={<RequireAuth roles={['admin']}>{page(<AdminLayout />)}</RequireAuth>}>
           <Route index element={<Navigate to="overview" replace />} />
-          <Route
-            path="overview"
-            element={
-              <Suspense fallback={null}>
-                <OverviewPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="sell"
-            element={
-              <Suspense fallback={null}>
-                <SellPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="movies"
-            element={
-              <Suspense fallback={null}>
-                <MoviesPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="screenings"
-            element={
-              <Suspense fallback={null}>
-                <ScreeningsPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="halls"
-            element={
-              <Suspense fallback={null}>
-                <HallsPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="halls/new"
-            element={
-              <Suspense fallback={null}>
-                <HallEditorPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="halls/:id"
-            element={
-              <Suspense fallback={null}>
-                <HallEditorPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="occupancy"
-            element={
-              <Suspense fallback={null}>
-                <OccupancyPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="sales"
-            element={
-              <Suspense fallback={null}>
-                <SalesPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="orders"
-            element={
-              <Suspense fallback={null}>
-                <OrdersPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="activity"
-            element={
-              <Suspense fallback={null}>
-                <ActivityPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="emails"
-            element={
-              <Suspense fallback={null}>
-                <EmailsPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="tariffs"
-            element={
-              <Suspense fallback={null}>
-                <TariffsPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="coupons"
-            element={
-              <Suspense fallback={null}>
-                <CouponsPage />
-              </Suspense>
-            }
-          />
-          <Route
-            path="users"
-            element={
-              <Suspense fallback={null}>
-                <UsersPage />
-              </Suspense>
-            }
-          />
+          <Route path="overview" element={page(<OverviewPage />)} />
+          <Route path="sell" element={page(<SellPage />)} />
+          <Route path="movies" element={page(<MoviesPage />)} />
+          <Route path="screenings" element={page(<ScreeningsPage />)} />
+          <Route path="halls" element={page(<HallsPage />)} />
+          <Route path="halls/new" element={page(<HallEditorPage />)} />
+          <Route path="halls/:id" element={page(<HallEditorPage />)} />
+          <Route path="occupancy" element={page(<OccupancyPage />)} />
+          <Route path="sales" element={page(<SalesPage />)} />
+          <Route path="orders" element={page(<OrdersPage />)} />
+          <Route path="activity" element={page(<ActivityPage />)} />
+          <Route path="emails" element={page(<EmailsPage />)} />
+          <Route path="tariffs" element={page(<TariffsPage />)} />
+          <Route path="coupons" element={page(<CouponsPage />)} />
+          <Route path="users" element={page(<UsersPage />)} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>

@@ -7,7 +7,11 @@ import { t } from '../i18n'
 import { waitingHint } from '../lib/offlineDoor/marks'
 import { forgetList, loadPhone } from '../lib/offlineDoor/phone'
 import { useOnline } from '../lib/useOnline'
+import { useStartAtTop } from '../lib/useStartAtTop'
+import { AddressMeta } from './AddressMeta'
+import { CookieNotice } from './CookieNotice'
 import { DemoStrip } from './DemoStrip'
+import { ErrorBoundary } from './ErrorBoundary'
 import { Logo } from './Logo'
 import { MobileMenu } from './MobileMenu'
 import { SignOutDialog } from './SignOutDialog'
@@ -27,6 +31,7 @@ export function Layout() {
   // The door says it in its own words.
   const online = useOnline()
   const { pathname } = useLocation()
+  useStartAtTop()
   const needsConnection = !online && !isDoorAddress(pathname)
   const navRef = useRef<HTMLElement>(null)
   const [waiting, setWaiting] = useState(0)
@@ -138,15 +143,24 @@ export function Layout() {
         </nav>
       </header>
 
-      <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6">
+      <CookieNotice />
+      <main id="main" tabIndex={-1} className="mx-auto outline-none w-full max-w-6xl flex-1 px-4 sm:px-6">
         <p role="status" className={needsConnection ? 'mt-4 alert' : 'sr-only'}>
           {needsConnection && t.connection.offline}
         </p>
-        <Outlet />
+        <AddressMeta />
+        <ErrorBoundary resetKey={pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
 
       <footer className="border-t border-rule py-6 text-sm text-ink-soft">
-        <p className="mx-auto max-w-6xl px-4 sm:px-6">{t.layout.footer}</p>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 sm:px-6">
+          <p>{t.layout.footer}</p>
+          <Link to="/cookies" className="py-1 underline underline-offset-4 hover:text-ink">
+            {t.cookies.title}
+          </Link>
+        </div>
       </footer>
       <SignOutDialog waiting={waiting} onStay={stay} onSignOut={() => void signOut()} />
     </div>

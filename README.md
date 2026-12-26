@@ -114,11 +114,11 @@ Production web container (`docker compose`, nginx), median of 3 runs with `node 
 
 | Page | Device | Performance | Accessibility | Best practices | SEO | CLS |
 |---|---|---|---|---|---|---|
-| Home | mobile | 99 | 100 | 100 | 100 | 0.076 |
-| Login | mobile | 100 | 100 | 100 | 100 | 0.011 |
-| Screening | mobile | 92 | 100 | 100 | 100 | 0.000 |
-| Home | desktop | 100 | 100 | 100 | 100 | 0.022 |
-| Login | desktop | 100 | 100 | 100 | 100 | 0.009 |
+| Home | mobile | 100 | 100 | 100 | 100 | 0.000 |
+| Login | mobile | 100 | 100 | 100 | 100 | 0.000 |
+| Screening | mobile | 100 | 100 | 100 | 100 | 0.000 |
+| Home | desktop | 100 | 100 | 100 | 100 | 0.000 |
+| Login | desktop | 100 | 100 | 100 | 100 | 0.000 |
 | Screening | desktop | 100 | 100 | 100 | 100 | 0.000 |
 
 ## The two hard problems
@@ -387,10 +387,12 @@ with the time of its list; until then it says what is missing.
   applies the server's rules in the server's order, by the server's clock even if its own is wrong, and tries the server
   again every 10 seconds. A ticket it does not have is "Not on this phone's list" and is not let in.
 - **Reloading.** A small service worker, limited to `/door`, opens the door page again without a connection. The other
-  pages need one and say so. It opens only while the session of the person who signed in is valid: 7 days from the last
+  pages need one and say so. The saved page also opens when the host answers with an error or a notice of its own. It
+  opens only while the session of the person who signed in is valid: 7 days from the last
   time the phone had a connection and renewed it, or until they sign out.
-- **Coming back.** The phone goes on deciding until its admissions are sent, in order. Each is recorded with the time of
-  the scan and the name of who made it. Every scan has its own id, so when an answer is lost and the scan is sent again
+- **Coming back.** The phone goes on deciding until its admissions are sent, in order, except that those of a ticket
+  that is locked in the database are left for the end. Each is recorded with the time of the scan and the name of who
+  made it. Every scan has its own id, so when an answer is lost and the scan is sent again
   it still counts once.
 - **Admissions to check.** A ticket that another phone also let in, or that had been cancelled, is shown at the door
   until staff press "Got it", and stays in **Activity** (kind: Door).
@@ -405,9 +407,9 @@ with the time of its list; until then it says what is missing.
 - One rare case with a connection: the server admits a ticket but the answer is lost, and the phone cannot decide either
   (it has no list yet, or the ticket is newer than its list). The next time that code is shown on that phone it is let
   in, since it is normally the same guest trying again. A copy shown first would get in once.
-- When the phone's storage cannot be read, the server decides, and it does not know what the phone has not sent. A copy
-  of a ticket let in without a connection before a reload, or in another tab, can then get in. It is reported later as
-  let in twice.
+- When the phone's storage cannot be read, not even at a second try, the server decides, and it does not know what the
+  phone has not sent. A copy of a ticket let in without a connection before a reload, or in another tab, can then get
+  in. It is reported later as let in twice. The page warns when it noted that admissions were waiting.
 - If the connection is lost just as the phone renews its session and does not come back within 60 seconds, the next
   renewal is refused and closes every session of that account, on all its phones. Signing out on that phone after those
   60 seconds does the same. No admissions are lost: sign in again on each phone and they are sent. Give each person at
@@ -556,6 +558,7 @@ Everything has a working default in `docker-compose.yml`; copy `.env.example` to
 | `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__UseSsl` | Sender and SMTP server; docker-compose uses `mailpit:1025` without auth |
 | `Cors__AllowedOrigins__0`, `Web__BaseUrl` | The web app's origin, and where payment pages send customers back |
 | `VITE_API_URL` | Build-time API URL for the web app |
+| `VITE_SITE_URL` | Build-time public address of the web, for link previews (Open Graph) and `sitemap.xml`. On Vercel it is the production domain when left out; anywhere else, leaving it out means no sitemap and a relative preview image, which most sites ignore |
 | `VITE_DEMO_PASSWORD` | Build-time demo password that the sign-in buttons fill in (default `Seatline2026!`). Public: it ends up in the page |
 | `Demo__Public` | `true` runs a [public demo](#public-demo-mode) that erases itself (`false` by default) |
 | `Demo__ResetHours` | Hours between two resets of a public demo (1 to 168, default 24) |
@@ -683,6 +686,22 @@ docker compose up -d --no-build
   old device presenting one is not treated as theft and does not end the person's next session.
 - Signing in to a deactivated account with the right password answers 401 "Account deactivated"; with a wrong password
   it answers the usual 401.
+
+## Headers, search engines and the cookie notice
+
+- **Content policy.** The build writes it in the page (`web/build/pageHead.ts`), because only the build knows the API's
+  address and the hash of the one inline script. The page can only load its own scripts and talk to its API.
+- **Headers.** `web/security-headers.conf` (nginx) and `web/vercel.json` send the same ones: no framing, no type
+  guessing, a short referrer, and the camera for this site only. A test keeps both files alike. The API sends its own.
+- **Unknown addresses.** Both hosts answer 404 with the page that says so. They need the list of addresses of the app
+  for that: a new route in `App.tsx` goes in both files too, and `web/build/hosts.test.ts` fails until it does.
+- **Titles.** `web/src/lib/pageMeta.ts` gives each address its title and description in the visitor's language. Only
+  the billboard, the screenings, sign-in and the cookie page are for search engines; the rest say `noindex`.
+- **Link previews.** Sites that show previews do not run the page, so they get the English texts and image of
+  `index.html`, with absolute addresses when the build knows [`VITE_SITE_URL`](#settings).
+- **Cookie notice.** The site sets no cookies and has no analytics. It keeps in the browser what it needs to work and,
+  only for who accepts, the light or dark theme. `/cookies` lists it all and lets the visitor change the answer. Anything
+  new that is kept in the browser belongs in that list, and behind the answer if the site works without it.
 
 ## API endpoints
 

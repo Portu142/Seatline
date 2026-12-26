@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Dialog } from '../../components/Dialog'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import { clientErrorMessage, humanError, isClientError } from '../../lib/errors'
@@ -73,11 +74,7 @@ export function CouponsPage() {
         </p>
       )}
 
-      {coupons.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.coupons.loading}
-        </p>
-      )}
+      {coupons.isPending && <ListSkeleton label={t.coupons.loading} />}
       {coupons.isError && (
         <LoadError className="mt-6 text-alert" error={coupons.error} onRetry={() => void coupons.refetch()} />
       )}

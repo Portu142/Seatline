@@ -54,13 +54,14 @@ export type Decider = 'phone' | 'server'
  * Who decides now, to be asked before each check. The phone decides without a connection, and with one until its own
  * admissions are sent, whichever tab they are of. With a store that cannot be read, or has failed (`storeFailed`, see
  * `StoreHealth`), the phone could let nobody in, so the server decides although something may wait: `checkOnline` still
- * refuses the copies of whom this page let in.
+ * refuses the copies of whom this page let in. A read that fails is tried once more before that.
  */
 export async function whoDecides(store: DoorStore, connected: boolean, storeFailed = false): Promise<Decider> {
   if (!connected) return 'phone'
   if (storeFailed) return 'server'
   try {
-    return (await store.waiting()).length > 0 ? 'phone' : 'server'
+    const waiting = await store.waiting().catch(() => store.waiting())
+    return waiting.length > 0 ? 'phone' : 'server'
   } catch {
     return 'server'
   }

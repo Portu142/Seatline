@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { OccupancyMap } from '../../components/OccupancyMap'
 import { t } from '../../i18n'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { formatDay, formatTime, nextDays } from '../../lib/dates'
 import { hallName } from '../../lib/hallNames'
@@ -75,11 +76,7 @@ export function OccupancyPage() {
         ))}
       </div>
 
-      {day.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.occupancy.loading}
-        </p>
-      )}
+      {day.isPending && <ListSkeleton label={t.occupancy.loading} />}
       {day.isError && <LoadError className="mt-6 text-alert" error={day.error} onRetry={() => void day.refetch()} />}
       {day.data && day.data.length === 0 && <p className="mt-6 text-ink-soft">{t.screenings.empty(formatDay(date))}</p>}
       {day.data && day.data.length > 0 && (

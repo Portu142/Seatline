@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { z } from 'zod'
+import { z } from './zod'
 import { locale, t } from '../i18n'
 import { activityKeys, CINEMA_ZONE } from './activity'
 import { ApiError, apiFetch, type Role } from './api'

@@ -1,6 +1,7 @@
 import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import type { Role } from '../../lib/api'
@@ -174,11 +175,7 @@ export function UsersPage() {
         </p>
       )}
 
-      {users.isPending && (
-        <p role="status" className="mt-6 text-ink-soft">
-          {t.users.loading}
-        </p>
-      )}
+      {users.isPending && <ListSkeleton label={t.users.loading} />}
       {users.isError && (
         <LoadError className="mt-6 text-alert" error={users.error} onRetry={() => void users.refetch()} />
       )}
@@ -197,7 +194,7 @@ export function UsersPage() {
       )}
       {rows.length > 0 && (
         <>
-          <ul className="mt-4 divide-y divide-rule border-y border-rule md:hidden" aria-label={t.users.caption}>
+          <ul className="mt-4 divide-y divide-rule border-y border-rule lg:hidden" aria-label={t.users.caption}>
             {rows.map((user) => (
               <li key={user.id} className="py-3 [overflow-wrap:anywhere]">
                 <p className="font-medium text-ink">{user.displayName}</p>
@@ -217,7 +214,7 @@ export function UsersPage() {
               </li>
             ))}
           </ul>
-          <table className="mt-4 hidden w-full text-left text-sm md:table">
+          <table className="mt-4 hidden w-full text-left text-sm lg:table">
             <caption className="sr-only">{t.users.caption}</caption>
             <thead className="text-ink-soft">
               <tr className="border-b border-rule">

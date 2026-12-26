@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { t } from '../i18n'
-import { demoMovieSchema, movieSchema, movieSynopsis, movieTitle } from './catalog'
+import { movieSynopsis, movieTitle } from './catalog'
+import { demoMovieSchema, movieSchema } from './movieSchema'
 
 const valid = {
   title: 'The Glass Orchard',

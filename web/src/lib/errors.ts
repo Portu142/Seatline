@@ -28,6 +28,9 @@ export function isClientError(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429
 }
 
+/** One more try for a failed load, unless the answer would be the same: a missing screening stays missing. */
+export const retryOnce = (failures: number, error: unknown) => failures < 1 && !isClientError(error)
+
 /** The API turns requests away while a public demo resets itself. */
 export function isDemoRestarting(error: unknown): boolean {
   return error instanceof ApiError && error.status === 503 && error.body?.title === 'Demo restarting'

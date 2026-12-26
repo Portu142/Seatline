@@ -207,6 +207,7 @@ export function SlotHeatmap({ slots }: { slots: OverviewSlot[] }) {
                 <rect
                   key={i}
                   {...markProps(i)}
+                  role="img"
                   aria-label={lines(c).join(', ')}
                   x={x}
                   y={y}

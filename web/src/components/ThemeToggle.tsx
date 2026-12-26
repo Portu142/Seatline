@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { t } from '../i18n'
+import { rememberTheme } from '../lib/storageChoice'
 
 type Theme = 'light' | 'dark'
 
-const STORAGE_KEY = 'seatline-theme'
 const THEME_COLOR: Record<Theme, string> = { light: '#edf1ec', dark: '#151c3d' }
 
 function currentTheme(): Theme {
@@ -26,7 +26,7 @@ export function ThemeToggle() {
   const apply = () => {
     document.documentElement.dataset.theme = next
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[next])
-    localStorage.setItem(STORAGE_KEY, next)
+    rememberTheme(next)
     flushSync(() => listeners.forEach((listener) => listener()))
   }
 

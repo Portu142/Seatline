@@ -121,6 +121,7 @@ export function FilmOccupancyChart({ movies }: { movies: OverviewMovie[] }) {
               <rect
                 key={m.movieId}
                 {...markProps(i)}
+                role="img"
                 aria-label={lines(m, ratios[i]).join(', ')}
                 x={0}
                 y={PAD + i * ROW - 2}

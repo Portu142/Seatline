@@ -56,10 +56,12 @@ The web reads two build-time variables. Vite bakes them into the bundle, so chan
 | Variable | Required | Example / notes |
 |---|---|---|
 | `VITE_API_URL` | yes | The public API URL, no trailing slash |
+| `VITE_SITE_URL` | with your own domain | The public address of the web, for link previews and the sitemap. Without it, Vercel's production domain is used |
 | `VITE_DEMO_PASSWORD` | if `Seed__DemoPassword` is not `Seatline2026!` | The same value as `Seed__DemoPassword`. The demo account buttons of the sign-in page fill it in; without it they fill in `Seatline2026!` and signing in fails. It is public by nature: it ends up in the page, so never put a private password here |
 
-`web/vercel.json` sends every unknown path to `index.html` (client
-routes) and caches the hashed files under `/assets/` for a year, like the nginx config of the web container.
+`web/vercel.json` sends the addresses of the app to `index.html` and answers any other with `404.html`, adds the
+security headers and caches the hashed files under `/assets/` for a year, like the nginx config of the web container.
+The content policy names the API, so a new `VITE_API_URL` needs a new build, not only a restart.
 
 ## Public demo
 
@@ -156,7 +158,7 @@ Browsers only allow camera access in a **secure context**: `https`, or `localhos
 (`/door`) therefore works with the camera on a laptop at `http://localhost:4173`, but not on a phone opening
 `http://<lan-ip>:4173`. Every deployment option below serves https, so use the deployed demo on phones. The manual code
 field on `/door` works everywhere. The QR reader's WebAssembly files are served from the web app's own assets, so no
-extra CSP or CDN entry is needed.
+CDN entry is needed in the content policy.
 
 ### Taking the offline door off the phones
 

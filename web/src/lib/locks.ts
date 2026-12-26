@@ -18,6 +18,85 @@ export async function inTurn<T>(name: string, work: () => Promise<T>): Promise<T
   }
 }
 
+/** When the work under way with a lock last said that it was going on. */
+const beatKey = (name: string) => `${name}.since`
+
+/**
+ * Like `inTurn`, but a tab that was suspended with the lock does not keep the others waiting for ever. `work` calls
+ * `beat` as it goes on; once nothing has been heard for `patienceMs`, whoever waits takes the lock away. The last beat is
+ * stored, so a page that is reloaded meanwhile does not start counting again. The other tab may still wake up and go on:
+ * `work` must bear that.
+ */
+export async function inTurnOrTake<T>(
+  name: string,
+  work: (beat: () => void) => Promise<T>,
+  patienceMs: number,
+): Promise<T> {
+  const beat = () => {
+    try {
+      localStorage.setItem(beatKey(name), String(Date.now()))
+    } catch {
+      // Without space each one counts from when it began to wait.
+    }
+  }
+  const run = () => {
+    beat()
+    return work(beat)
+  }
+  const locks = browserLocks()
+  if (!locks) return run()
+
+  const askedAt = Date.now()
+  /** How long is left. A beat of the future is of a clock that was changed, and says nothing. */
+  const left = () => {
+    const last = Number(localStorage.getItem(beatKey(name))) || askedAt
+    return (last > Date.now() ? askedAt : last) + patienceMs - Date.now()
+  }
+  let running: Promise<T> | null = null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waiting = new AbortController()
+  const start = () => {
+    clearTimeout(timer)
+    return (running ??= run())
+  }
+  const taken = new Promise<T>((resolve, reject) => {
+    const look = () => {
+      const ms = left()
+      if (ms > 0) return void (timer = setTimeout(look, ms))
+      // One at a time, so that two that wait do not take it from each other.
+      void locks
+        .request(`${name}.take`, { ifAvailable: true }, async (turn) => {
+          if (running) return
+          if (!turn || left() > 0) return void (timer = setTimeout(look, 1_000))
+          await new Promise<void>((begun) => {
+            waiting.abort()
+            locks
+              .request(name, { steal: true }, () => {
+                const work = start()
+                begun()
+                return work
+              })
+              .then(resolve, (error: unknown) => (running ? running.then(resolve, reject) : reject(error)))
+              .finally(begun)
+          })
+        })
+        .catch(reject)
+    }
+    // The lock may be free, and then nobody is waited for.
+    timer = setTimeout(look, Math.max(left(), 100))
+  })
+  const queued = locks
+    .request(name, { signal: waiting.signal }, start)
+    .catch((error: unknown) => running ?? (waiting.signal.aborted ? taken : Promise.reject(error)))
+  try {
+    return await Promise.race([queued, taken])
+  } catch {
+    return running ?? run()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** What this tab is doing under `ifFree` in a browser without Web Locks. */
 const busy = new Set<string>()
 

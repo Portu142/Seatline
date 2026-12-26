@@ -3,7 +3,7 @@ import { cinemaDate, doorApi } from '../door'
 import { timeLimit } from '../timeLimit'
 import { CHECK_LIMIT_MS, checkOffline, checkOnline, whoDecides, type Decider, type DoorCheck } from './check'
 import { serverNow } from './decide'
-import { forgetMark, isListToForget, listForgotten, listReplaced, withMarks } from './marks'
+import { endMark, forgetMark, isListToForget, waitingHint, withMarks } from './marks'
 import type { DoorStore } from './store'
 import { storeHealth } from './storeHealth'
 import { downloadList, sendWaiting, TRANSFER_LIMIT_MS } from './sync'
@@ -54,6 +54,8 @@ export interface DoorState {
   /** The first try to get the list has ended, well or not. */
   prepared: boolean
   waiting: OfflineScan[]
+  /** How many admissions seem to wait when the phone cannot read them. */
+  unread: number
   sending: boolean
   /** The last sending left admissions behind although there is a connection. */
   unsent: boolean
@@ -105,6 +107,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     list: null,
     prepared: false,
     waiting: [],
+    unread: 0,
     sending: false,
     unsent: false,
     allSent: false,
@@ -154,7 +157,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     return {
       storeFailed: health.failed(),
       ...(list.status === 'fulfilled' && { list: list.value }),
-      ...(waiting.status === 'fulfilled' && { waiting: waiting.value }),
+      ...(waiting.status === 'fulfilled' ? { waiting: waiting.value, unread: 0 } : { unread: waitingHint() }),
       ...(conflicts.status === 'fulfilled' && { conflicts: conflicts.value }),
     }
   }
@@ -227,10 +230,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
       }
     }
     try {
-      return await ask(async () => {
-        const mark = forgetMark()
-        if (await downloadList(store, api, signal)) listReplaced(mark)
-      })
+      return await ask(() => downloadList(store, api, signal))
     } catch {
       // The store failed, which says nothing of the connection.
       return state.connected ? 'answered' : ask(() => api.tickets(null, timeLimit(TRANSFER_LIMIT_MS, signal)))
@@ -435,6 +435,8 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   const check = async (one: DoorCheck): Promise<LocalVerdict> => {
     let decider: Decider = 'phone'
     try {
+      // One read that failed may have been only that, and what waits decides who lets people in.
+      if (state.connected && health.failed()) publish(await look())
       decider = await whoDecides(store, state.connected, health.failed())
       if (decider === 'server') {
         try {
@@ -516,13 +518,16 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
 
   /** Once for all who ask at the same time: a second one could refuse the list that is asked for after the first. */
   const forgetList = () => {
-    forgetting ??= store
-      .clearList()
-      .then(() => {
-        listForgotten()
-        publish({ list: null, prepared: false })
-      })
-      .finally(() => (forgetting = null))
+    const forget = async () => {
+      // Somebody may sign out again meanwhile, and that mark is for a later list.
+      do {
+        const mark = forgetMark()
+        const deleted = await store.clearList(mark)
+        endMark(mark)
+        publish(deleted ? { list: null, prepared: false } : await look())
+      } while (isListToForget())
+    }
+    forgetting ??= forget().finally(() => (forgetting = null))
     return forgetting
   }
 

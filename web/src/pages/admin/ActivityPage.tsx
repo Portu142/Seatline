@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { ListSkeleton } from '../../components/ListSkeleton'
 import { LoadError } from '../../components/LoadError'
 import { t } from '../../i18n'
 import {
@@ -73,22 +74,6 @@ function Row({ entry }: { entry: ActivityEntry }) {
         )}
       </div>
     </li>
-  )
-}
-
-function Skeleton() {
-  return (
-    <div role="status" data-skeleton className="mt-6">
-      <span className="sr-only">{t.activity.loading}</span>
-      <div aria-hidden="true" className="divide-y divide-rule border-y border-rule motion-safe:animate-pulse">
-        {[0, 1, 2, 3, 4, 5].map((key) => (
-          <div key={key} className="py-3">
-            <div className="h-4 w-28 rounded-sm bg-paper-2" />
-            <div className="mt-2 h-4 w-3/4 rounded-sm bg-paper-2" />
-          </div>
-        ))}
-      </div>
-    </div>
   )
 }
 
@@ -212,7 +197,7 @@ export function ActivityPage() {
           {t.activity.badRange}
         </p>
       )}
-      {validRange && query.isPending && <Skeleton />}
+      {validRange && query.isPending && <ListSkeleton label={t.activity.loading} rows={6} />}
       {validRange && query.isError && !query.data && (
         <LoadError
           className="mt-6 text-alert"
