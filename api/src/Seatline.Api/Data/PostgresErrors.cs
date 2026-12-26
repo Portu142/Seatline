@@ -29,14 +29,17 @@ public static class PostgresErrors
     /// Deadlock or serialization failure anywhere in the exception chain (EF's execution strategy may wrap it
     /// in an InvalidOperationException). Safe to retry the whole transaction.
     /// </summary>
-    public static bool IsRetryableConflict(Exception e)
+    public static bool IsRetryableConflict(Exception e) =>
+        HasState(e, PostgresErrorCodes.DeadlockDetected, PostgresErrorCodes.SerializationFailure);
+
+    /// <summary>Something else kept a row locked for longer than <c>lock_timeout</c>.</summary>
+    public static bool IsLockTimeout(Exception e) => HasState(e, PostgresErrorCodes.LockNotAvailable);
+
+    private static bool HasState(Exception e, params ReadOnlySpan<string> states)
     {
         for (var current = e; current is not null; current = current.InnerException)
         {
-            if (current is PostgresException
-                {
-                    SqlState: PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure,
-                })
+            if (current is PostgresException postgres && states.Contains(postgres.SqlState))
             {
                 return true;
             }

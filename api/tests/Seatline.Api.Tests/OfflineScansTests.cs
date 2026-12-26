@@ -721,6 +721,49 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task Many_locked_tickets_do_not_keep_the_rest_of_a_sending_from_being_recorded()
+    {
+        var tickets = await BuyAsync("A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8");
+        var me = await MeAsync(Validator);
+        OfflineScanDto[] scans = [.. tickets.Select(t => ScanOf(t, me))];
+        Guid[] locked = [.. tickets.Take(7).Select(t => t.Id)];
+        await using var scope = factory.Services.CreateAsyncScope();
+        var other = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await other.Database.BeginTransactionAsync(Ct);
+        await other.Database.ExecuteSqlAsync($"""SELECT 1 FROM "Tickets" WHERE "Id" = ANY({locked}) FOR UPDATE""", Ct);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = Assert.Single(await SendAsAsync(me.Id, scans));
+
+        Assert.Equal((scans[7].Id, "Admitted"), (result.Id, result.Result));
+        // The phone gives up after 30 seconds, and then it would not have even this one.
+        Assert.InRange(watch.Elapsed, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(25));
+        await transaction.RollbackAsync(Ct);
+        Assert.All(await SendAsAsync(me.Id, scans), r => Assert.Equal("Admitted", r.Result));
+    }
+
+    [Fact]
+    public async Task Two_scans_of_a_ticket_that_is_locked_for_a_moment_keep_their_order()
+    {
+        var tickets = await BuyAsync("A1", "A2");
+        var me = await MeAsync(Validator);
+        OfflineScanDto[] scans = [ScanOf(tickets[0], me), ScanOf(tickets[0], me), ScanOf(tickets[1], me)];
+        await using var scope = factory.Services.CreateAsyncScope();
+        var other = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await other.Database.BeginTransactionAsync(Ct);
+        await other.Database.ExecuteSqlAsync(
+            $"""SELECT 1 FROM "Tickets" WHERE "Id" = {tickets[0].Id} FOR UPDATE""", Ct);
+
+        var sending = SendAsAsync(me.Id, scans);
+        await Task.Delay(1_000, Ct);
+        await transaction.RollbackAsync(Ct);
+
+        Assert.Equal(
+            [(scans[0].Id, "Admitted"), (scans[1].Id, "Repeated"), (scans[2].Id, "Admitted")],
+            (await sending).Select(r => (r.Id, r.Result)));
+    }
+
+    [Fact]
     public async Task Scans_sent_for_somebody_are_named_in_the_log_when_their_line_cannot_be_saved()
     {
         var tickets = await BuyAsync("A1", "A2");
