@@ -289,9 +289,9 @@ other way round nothing breaks: the earlier web works with the new API.
 
 Go back in the opposite order, the web first.
 
-1. **Check that no phone has admissions to send.** On each phone of the door staff, open `/door` with a connection and
-   signed in, and wait until it no longer says that there are admissions to send. An earlier web cannot send them: they
-   would stay on the phone.
+1. **With the door closed, check that no phone has admissions to send.** On each phone of the door
+   staff, open `/door` with a connection and signed in, and wait until it no longer says that there are admissions to
+   send. An earlier web cannot send them: they would stay on the phone.
 2. **Deploy the earlier web together with the worker that takes the offline door off the phones.** Otherwise they keep
    the page they saved. The earlier version does not have that file, so copy `web/emergency/door-sw.js` of this version
    to its `web/public/door-sw.js` ([more about it](#taking-the-offline-door-off-the-phones)).

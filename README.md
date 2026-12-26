@@ -400,7 +400,8 @@ with the time of its list; until then it says what is missing.
 **Limits**
 
 - Phones without a connection do not know what the others let in: a copied QR can get in once through each. It is
-  reported afterwards, not prevented. A phone always catches a repeat of its own.
+  reported afterwards, not prevented. A phone catches a repeat of its own,
+  except in the cases below.
 - One rare case with a connection: the server admits a ticket but the answer is lost, and the phone cannot decide either
   (it has no list yet, or the ticket is newer than its list). The next time that code is shown on that phone it is let
   in, since it is normally the same guest trying again. A copy shown first would get in once.

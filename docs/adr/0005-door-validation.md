@@ -110,7 +110,7 @@ the single conditional UPDATE, but there is now a **second path that marks a tic
 /api/door/offline-scans` receives the admissions a phone made on its own, when it has a connection again.
 
 - **It locks the ticket's row** (`SELECT ... FOR UPDATE`, one short transaction per scan). The conditional update was
-  enough to accept or refuse. Here the guest is already inside, so nothing is refused: the ticket is marked used or, if
+  enough to accept or refuse. Here the guest is already inside, so a real ticket of that screening is never refused: it is marked used or, if
   it was already used or cancelled, the scan is stored as a conflict with its line in the activity log. The ticket must
   not change between reading it and writing one or the other. An online check of the same ticket waits for that lock.
 - **The scan id is looked up first,** before the status of the ticket. Every scan has an id made on the phone, and the
