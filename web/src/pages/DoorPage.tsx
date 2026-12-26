@@ -1,28 +1,60 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useAuth } from '../auth/useAuth'
+import { DoorConflicts } from '../components/DoorConflicts'
+import { DoorConnection } from '../components/DoorConnection'
 import { QrScanner } from '../components/QrScanner'
 import { VerdictOverlay } from '../components/VerdictOverlay'
 import { t } from '../i18n'
 import { humanError } from '../lib/errors'
 import { LoadError } from '../components/LoadError'
-import { ApiError } from '../lib/api'
+import { ApiError, isNoAnswer, type User } from '../lib/api'
 import { formatTime } from '../lib/dates'
-import { cinemaDate, createDuplicateFilter, defaultScreening, doorApi, doorKeys, type TicketVerdict } from '../lib/door'
+import { cinemaDate, createDuplicateFilter, defaultScreening, doorApi, doorKeys, type DoorScreening } from '../lib/door'
 import { hallName } from '../lib/hallNames'
+import { serverNow } from '../lib/offlineDoor/decide'
+import { NoListError, type DoorState } from '../lib/offlineDoor/session'
+import { DoorStoreError, type LocalVerdict } from '../lib/offlineDoor/types'
+import { useOfflineDoor } from '../lib/offlineDoor/useOfflineDoor'
 import { useOccupancyUpdates } from '../lib/useOccupancyUpdates'
 
 const CLOCK_TICK_MS = 60_000
 
+/** After an error, how long the camera waits to send the same code again while it stays in view. */
+const RETRY_PAUSE_MS = 2_000
+
 interface Shown {
   /** Bumped per verdict so two verdicts in a row each get a fresh overlay and timer. */
   key: number
-  verdict: TicketVerdict
+  verdict: LocalVerdict
   /** Where the code came from: a manual check puts the cursor back in the field afterwards. */
   manual: boolean
 }
 
+/** Why a code got no verdict, for the staff. */
+function checkError(failure: unknown, storeFailed: boolean): string {
+  // The page's own time limit, and a session that could not be renewed, are a lack of connection too.
+  const reason = (error: unknown) =>
+    isNoAnswer(error) && !(error instanceof ApiError && error.status >= 500) ? t.errors.offline : humanError(error)
+  const why = () => {
+    if (failure instanceof NoListError) return `${reason(failure.cause)} ${t.door.noList}`
+    if (!(failure instanceof DoorStoreError)) return reason(failure)
+    return storeFailed ? `${t.errors.offline} ${t.door.cannotSave}` : t.door.notSaved
+  }
+  return `${t.door.checkFailed} ${why()}`
+}
+
+/** The screenings of the phone's own list. The selector has never offered the cancelled ones. */
+const offered = (list: DoorState['list']): DoorScreening[] | null => list && list.screenings.filter((s) => !s.cancelled)
+
 export function DoorPage() {
+  const { user } = useAuth()
+  return user && <Door staff={user} />
+}
+
+function Door({ staff }: { staff: User }) {
   const queryClient = useQueryClient()
+  const { session, state, saved } = useOfflineDoor()
   const [chosenId, setChosenId] = useState<string | null>(null)
   const [code, setCode] = useState('')
   const [shown, setShown] = useState<Shown | null>(null)
@@ -43,14 +75,25 @@ export function DoorPage() {
 
   // The cinema's day: at midnight in Madrid the key changes and an open tab loads the new day's list.
   const day = cinemaDate(now)
-  const screenings = useQuery({ queryKey: doorKeys.screenings(day), queryFn: () => doorApi.screenings(day) })
+  const screenings = useQuery({
+    queryKey: doorKeys.screenings(day),
+    queryFn: () => doorApi.screenings(day),
+    // Without a connection it has to fail, not wait for one.
+    networkMode: 'always',
+    // With that mode it would not be asked for when the connection returns.
+    refetchOnReconnect: true,
+  })
 
-  const list = screenings.data ?? []
+  // While the phone decides, the day and its counters are those of its own list, which has its admissions.
+  const phoneDecides = !state.connected || (state.waiting.length > 0 && !state.storeFailed)
+  const kept = offered(state.list)
+  const list = (phoneDecides || !screenings.data ? kept : null) ?? screenings.data ?? []
+  const clock = phoneDecides && state.list ? new Date(serverNow(state.list, now.getTime())) : now
   // The hall of the screening last shown. The queue at this door is for it, so the page never leaves it on its own.
   const [hall, setHall] = useState<string | null>(null)
   // Until staff pick one, follow the default (see defaultScreening): the next show once it is 45 minutes away, else
   // the one in progress, else the next to start. The first one can be in any hall, the following ones in the same.
-  const selected = list.find((s) => s.id === chosenId) ?? defaultScreening(list, now, hall)
+  const selected = list.find((s) => s.id === chosenId) ?? defaultScreening(list, clock, hall)
   if (selected && selected.hallName !== hall) setHall(selected.hallName)
 
   const refetchCounters = useCallback(
@@ -59,11 +102,24 @@ export function DoorPage() {
   )
   useOccupancyUpdates(selected ? [selected.id] : [], refetchCounters)
 
+  // The list brings the counters too, so they do not go back when the server takes over from the phone.
+  const { list: downloaded, connected } = state
+  useEffect(() => {
+    if (!connected || !downloaded) return
+    const key = doorKeys.screenings(downloaded.date)
+    const readAt = Date.parse(downloaded.asOf) - downloaded.clockOffset
+    if (readAt < (queryClient.getQueryState(key)?.dataUpdatedAt ?? 0)) return
+    queryClient.setQueryData(key, offered(downloaded), { updatedAt: readAt })
+  }, [queryClient, connected, downloaded])
+
   const validate = useMutation({
     mutationFn: ({ screeningId, value }: { screeningId: string; value: string; manual: boolean }) =>
-      doorApi.validate(screeningId, value),
+      session.check({ screeningId, code: value, staff }),
+    // The phone decides when the browser knows that it is offline: the check must not wait for a connection.
+    networkMode: 'always',
     onSuccess: (verdict, { manual }) => {
       verdictCount.current += 1
+      setError(null)
       setShown({ key: verdictCount.current, verdict, manual })
       if (manual) setCode('')
       if (verdict.result === 'Valid') refetchCounters()
@@ -76,12 +132,24 @@ export function DoorPage() {
         refetchCounters()
       } else {
         // No verdict came back (network or server error): let the camera retry the same code without moving it
-        // away. A 429 keeps the filter, so a code held in view does not hammer the rate limit.
-        if (!(failure instanceof ApiError) || failure.status >= 500) shouldProcess.reset()
-        setError(`${t.door.checkFailed} ${humanError(failure)}`)
+        // away, after a pause. A 429 keeps the filter, so a code held in view does not hammer the rate limit.
+        if (!(failure instanceof ApiError) || failure.status >= 500) shouldProcess.retryAt(Date.now() + RETRY_PAUSE_MS)
+        setError(checkError(failure, session.state().storeFailed))
       }
     },
   })
+
+  // On a small phone the error is under the fold, and it can say not to let somebody in.
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
+
+  const conflictsRef = useRef<HTMLHeadingElement>(null)
+  const review = () => {
+    conflictsRef.current?.scrollIntoView?.({ block: 'start' })
+    conflictsRef.current?.focus({ preventScroll: true })
+  }
 
   const busy = shown !== null || validate.isPending
 
@@ -89,7 +157,8 @@ export function DoorPage() {
     const trimmed = value.trim()
     if (!selected || !trimmed || busyRef.current) return
     busyRef.current = true
-    setError(null)
+    // The camera tries again by itself while the code is in view: the same error must not be read out each time.
+    if (manual) setError(null)
     validate.mutate({ screeningId: selected.id, value: trimmed, manual })
   }
 
@@ -117,12 +186,20 @@ export function DoorPage() {
         {t.door.title}
       </h1>
 
-      {screenings.isPending && (
+      <DoorConnection
+        state={state}
+        saved={saved}
+        staffId={staff.id}
+        onSend={() => void session.catchUp()}
+        onReview={review}
+      />
+
+      {screenings.isPending && !kept && (
         <p role="status" className="text-ink-soft">
           {t.door.loading}
         </p>
       )}
-      {screenings.isError && (
+      {screenings.isError && !kept && (
         <LoadError
           className="alert"
           message={t.door.loadError}
@@ -130,7 +207,7 @@ export function DoorPage() {
           onRetry={() => void screenings.refetch()}
         />
       )}
-      {screenings.isSuccess && list.length === 0 && <p className="text-ink-soft">{t.door.empty}</p>}
+      {(screenings.isSuccess || kept) && list.length === 0 && <p className="text-ink-soft">{t.door.empty}</p>}
 
       {selected && (
         <>
@@ -161,12 +238,12 @@ export function DoorPage() {
             </p>
           </div>
 
-          {now.getTime() < Date.parse(selected.opensAt) && (
+          {clock.getTime() < Date.parse(selected.opensAt) && (
             <p className="mt-2 text-sm text-ink-soft">{t.door.opensAtHint(formatTime(selected.opensAt))}</p>
           )}
 
           <div className="mt-4 sm:mt-5">
-            <QrScanner onCode={onCameraCode} />
+            <QrScanner onCode={onCameraCode} readerSaved={saved.reader} />
           </div>
 
           <form onSubmit={onSubmit} className="mt-5">
@@ -196,10 +273,12 @@ export function DoorPage() {
       )}
 
       {error && (
-        <p role="alert" className="mt-4 alert">
+        <p ref={errorRef} role="alert" className="mt-4 scroll-mb-4 alert">
           {error}
         </p>
       )}
+
+      <DoorConflicts headingRef={conflictsRef} conflicts={state.conflicts} onClose={session.closeConflict} />
 
       {shown && <VerdictOverlay key={shown.key} verdict={shown.verdict} onDone={onVerdictDone} />}
     </section>

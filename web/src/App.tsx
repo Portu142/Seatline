@@ -1,7 +1,9 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
+import { DOOR_ROLES } from './auth/doorStaff'
 import { RequireAuth } from './auth/RequireAuth'
 import { Layout } from './components/Layout'
+import { lazyPage } from './lib/lazyPage'
 import { AccountPage } from './pages/AccountPage'
 import { HomePage } from './pages/HomePage'
 import { LoginPage } from './pages/LoginPage'
@@ -13,34 +15,24 @@ import { SimulatedPaymentPage } from './pages/SimulatedPaymentPage'
 // ScreeningPage stays eager: the seat map is the core customer page, and lazy loading it cost the >= 90 mobile score.
 
 // The door page carries the SignalR client and, once the camera starts, a QR reader.
-const DoorPage = lazy(() => import('./pages/DoorPage').then((module) => ({ default: module.DoorPage })))
+const DoorPage = lazyPage(() => import('./pages/DoorPage'), 'DoorPage')
 // The admin console is for one role: its pages stay out of the bundle everyone downloads.
-const AdminLayout = lazy(() => import('./pages/admin/AdminLayout').then((module) => ({ default: module.AdminLayout })))
-const MoviesPage = lazy(() => import('./pages/admin/MoviesPage').then((module) => ({ default: module.MoviesPage })))
-const ScreeningsPage = lazy(() =>
-  import('./pages/admin/ScreeningsPage').then((module) => ({ default: module.ScreeningsPage })),
-)
-const HallsPage = lazy(() => import('./pages/admin/HallsPage').then((module) => ({ default: module.HallsPage })))
-const HallEditorPage = lazy(() =>
-  import('./pages/admin/HallEditorPage').then((module) => ({ default: module.HallEditorPage })),
-)
-const OccupancyPage = lazy(() =>
-  import('./pages/admin/OccupancyPage').then((module) => ({ default: module.OccupancyPage })),
-)
-const OverviewPage = lazy(() =>
-  import('./pages/admin/OverviewPage').then((module) => ({ default: module.OverviewPage })),
-)
-const SalesPage = lazy(() => import('./pages/admin/SalesPage').then((module) => ({ default: module.SalesPage })))
-const SellPage = lazy(() => import('./pages/admin/SellPage').then((module) => ({ default: module.SellPage })))
-const OrdersPage = lazy(() => import('./pages/admin/OrdersPage').then((module) => ({ default: module.OrdersPage })))
-const ActivityPage = lazy(() =>
-  import('./pages/admin/ActivityPage').then((module) => ({ default: module.ActivityPage })),
-)
-const EmailsPage = lazy(() => import('./pages/admin/EmailsPage').then((module) => ({ default: module.EmailsPage })))
-const TariffsPage = lazy(() => import('./pages/admin/TariffsPage').then((module) => ({ default: module.TariffsPage })))
-const CouponsPage = lazy(() => import('./pages/admin/CouponsPage').then((module) => ({ default: module.CouponsPage })))
-const UsersPage = lazy(() => import('./pages/admin/UsersPage').then((module) => ({ default: module.UsersPage })))
-const TicketsPage = lazy(() => import('./pages/TicketsPage').then((module) => ({ default: module.TicketsPage })))
+const AdminLayout = lazyPage(() => import('./pages/admin/AdminLayout'), 'AdminLayout')
+const MoviesPage = lazyPage(() => import('./pages/admin/MoviesPage'), 'MoviesPage')
+const ScreeningsPage = lazyPage(() => import('./pages/admin/ScreeningsPage'), 'ScreeningsPage')
+const HallsPage = lazyPage(() => import('./pages/admin/HallsPage'), 'HallsPage')
+const HallEditorPage = lazyPage(() => import('./pages/admin/HallEditorPage'), 'HallEditorPage')
+const OccupancyPage = lazyPage(() => import('./pages/admin/OccupancyPage'), 'OccupancyPage')
+const OverviewPage = lazyPage(() => import('./pages/admin/OverviewPage'), 'OverviewPage')
+const SalesPage = lazyPage(() => import('./pages/admin/SalesPage'), 'SalesPage')
+const SellPage = lazyPage(() => import('./pages/admin/SellPage'), 'SellPage')
+const OrdersPage = lazyPage(() => import('./pages/admin/OrdersPage'), 'OrdersPage')
+const ActivityPage = lazyPage(() => import('./pages/admin/ActivityPage'), 'ActivityPage')
+const EmailsPage = lazyPage(() => import('./pages/admin/EmailsPage'), 'EmailsPage')
+const TariffsPage = lazyPage(() => import('./pages/admin/TariffsPage'), 'TariffsPage')
+const CouponsPage = lazyPage(() => import('./pages/admin/CouponsPage'), 'CouponsPage')
+const UsersPage = lazyPage(() => import('./pages/admin/UsersPage'), 'UsersPage')
+const TicketsPage = lazyPage(() => import('./pages/TicketsPage'), 'TicketsPage')
 
 export function App() {
   return (
@@ -86,7 +78,7 @@ export function App() {
         <Route
           path="door"
           element={
-            <RequireAuth roles={['validator', 'admin']}>
+            <RequireAuth roles={DOOR_ROLES} offline>
               <Suspense fallback={null}>
                 <DoorPage />
               </Suspense>

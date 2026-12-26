@@ -40,6 +40,7 @@ The API reads standard ASP.NET Core configuration, so every setting can come fro
 | `RateLimiting__AuthRequestsPerMinute` | no | Login, register, refresh and demo reset requests per IP per minute (default 20). [Check the client address](#check-the-client-address) on the first deploy: if it is a proxy's, all visitors share the limit |
 | `RateLimiting__HoldRequestsPerMinute` | no | Seat hold, quote, checkout and cancel requests per signed-in user per minute (default 30). In a [public demo](#public-demo) the three demo accounts are counted per account and client address |
 | `RateLimiting__DoorRequestsPerMinute` | no | Door validations per signed-in user per minute (default 120); over it the API answers 429. Demo accounts of a public demo: as above |
+| `RateLimiting__OfflineScanRequestsPerMinute` | no | Sendings of admissions made at the door without a connection, up to 200 in each, per signed-in user per minute (default 30). Demo accounts of a public demo: as above |
 | `Web__BaseUrl` | yes for payments | Public web URL (no trailing slash). Stripe and the simulated payment page send the customer back here |
 | `Stripe__SecretKey` | no | Stripe **test** key (`sk_test_...`). Empty = simulated payments. Any other prefix makes the API refuse to start |
 | `Stripe__WebhookSecret` | if key set | Signing secret (`whsec_...`) of the webhook endpoint below |
@@ -157,6 +158,20 @@ Browsers only allow camera access in a **secure context**: `https`, or `localhos
 field on `/door` works everywhere. The QR reader's WebAssembly files are served from the web app's own assets, so no
 extra CSP or CDN entry is needed.
 
+### Taking the offline door off the phones
+
+The door page saves itself on the phones that open it (`web/public/door-sw.js`). If that ever goes wrong, publish the
+worker that undoes it:
+
+1. `cp web/emergency/door-sw.js web/public/door-sw.js`
+2. Commit and deploy the web. The tests need no change: those of the usual worker are skipped while this one is in its
+   place.
+3. Leave it there. Each phone drops the saved page and the worker when it next opens the door with a connection. The
+   door goes on working online, and says that it is not ready to work offline.
+
+Deleting `web/public/door-sw.js` is not enough: the phones would keep the worker they have. The list of tickets and the
+admissions waiting to be sent are not touched. To go back, restore the file with git and deploy.
+
 ## Option A (recommended): Render + Neon + Vercel
 
 1. **Neon**: create a project (region: Frankfurt) and copy the *pooled* connection string
@@ -260,6 +275,48 @@ you deploy it:** its migrations keep every seat, order and ticket, but there is 
 ```sql
 SELECT lower("Name"), count(*) FROM "Auditoriums" GROUP BY 1 HAVING count(*) > 1;
 ```
+
+## Upgrading to the offline door
+
+The version with the offline door adds one migration, `AddOfflineScans`: two columns in `Tickets` and the table
+`OfflineConflicts`. It changes no existing data.
+
+**Deploy the API first and the web after it.** The new web asks the API for the day's list and sends it the admissions
+made without a connection. An earlier API has neither address, so the phones would never be ready to work offline. The
+other way round nothing breaks: the earlier web works with the new API.
+
+### Going back
+
+Go back in the opposite order, the web first.
+
+1. **With the door closed, check that no phone has admissions to send.** On each phone of the door
+   staff, open `/door` with a connection and signed in, and wait until it no longer says that there are admissions to
+   send. An earlier web cannot send them: they would stay on the phone.
+2. **Deploy the earlier web together with the worker that takes the offline door off the phones.** Otherwise they keep
+   the page they saved. The earlier version does not have that file, so copy `web/emergency/door-sw.js` of this version
+   to its `web/public/door-sw.js` ([more about it](#taking-the-offline-door-off-the-phones)).
+3. **On a public demo, undo the migration before starting the earlier API.** Its reset empties `Tickets` without knowing
+   `OfflineConflicts`, which references it, and PostgreSQL refuses that even when the second table is empty, so the demo
+   would no longer reset. Back up the database and stop the API: this version would apply the migration again when it
+   starts. Then, with the code of **this** version (the earlier one does not know the migration) and the .NET SDK:
+
+   ```bash
+   cd api
+   dotnet tool restore
+   ConnectionStrings__Default='<connection string>' dotnet ef database update AddHallNameIndex --project src/Seatline.Api
+   ```
+
+   In PowerShell, set `$env:ConnectionStrings__Default = '<connection string>'` first and leave it out of the last line.
+   `AddHallNameIndex` is the migration before `AddOfflineScans`. This command has not been tried on a real database yet,
+   only its SQL was read: try it on a copy first.
+4. Deploy the earlier API.
+
+Undoing the migration drops the tickets let in twice or after being cancelled (`OfflineConflicts`), the id of the scan
+that used each ticket, and the name of who let somebody in when another person sent the admission. The tickets stay used
+and the lines in **Activity** stay.
+
+Outside a public demo there is no reset, and the migration can stay: the earlier API ignores those columns and that
+table.
 
 ## Checklist before going public
 

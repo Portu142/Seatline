@@ -20,7 +20,8 @@ public sealed class OccupancyQueries(
 
     private readonly TimeZoneInfo _zone = TimeZoneInfo.FindSystemTimeZoneById(options.Value.TimeZone);
 
-    private sealed record DayScreening(
+    /// <summary>A screening of a day, before its tickets are counted.</summary>
+    public sealed record DayScreening(
         Guid Id,
         string MovieTitle,
         DateTimeOffset StartsAt,
@@ -39,27 +40,40 @@ public sealed class OccupancyQueries(
     /// </summary>
     public async Task<IReadOnlyList<DoorScreeningDto>> DoorScreeningsAsync(DateOnly? date, CancellationToken ct)
     {
-        var screenings = await DayAsync(date, scheduledOnly: true, ct, includeStillRunning: true);
+        var now = clock.GetUtcNow();
+        var screenings = await DoorDayAsync(date ?? DayOf(now), now, scheduledOnly: true, ct);
         var tickets = await TicketCountsAsync(screenings, ct);
         return [.. screenings.Select(s =>
         {
             tickets.TryGetValue(s.Id, out var counts);
-            return new DoorScreeningDto(
-                s.Id,
-                s.MovieTitle,
-                s.StartsAt,
-                s.EndsAt,
-                s.StartsAt.AddMinutes(-options.Value.DoorOpensMinutesBefore),
-                s.HallName,
-                counts?.Sold ?? 0,
-                counts?.Inside ?? 0);
+            return ToDoorScreening(s, counts?.Sold ?? 0, counts?.Inside ?? 0);
         })];
     }
+
+    /// <summary>The cinema's calendar day at <paramref name="now"/>.</summary>
+    public DateOnly DayOf(DateTimeOffset now) => CinemaDays.Today(now, _zone);
+
+    /// <summary>The screenings the door has on <paramref name="day"/>: its own and, if it is today, any still running.</summary>
+    public Task<List<DayScreening>> DoorDayAsync(
+        DateOnly day, DateTimeOffset now, bool scheduledOnly, CancellationToken ct) =>
+        DayAsync(day, now, scheduledOnly, ct, includeStillRunning: true);
+
+    public DoorScreeningDto ToDoorScreening(DayScreening s, int sold, int inside) => new(
+        s.Id,
+        s.MovieTitle,
+        s.StartsAt,
+        s.EndsAt,
+        s.StartsAt.AddMinutes(-options.Value.DoorOpensMinutesBefore),
+        s.HallName,
+        sold,
+        inside,
+        s.Status == ScreeningStatus.Cancelled);
 
     /// <summary>Every screening (cancelled included) starting on the day with capacity, sold, inside and held.</summary>
     public async Task<IReadOnlyList<OccupancyDto>> DayOccupancyAsync(DateOnly? date, CancellationToken ct)
     {
-        var screenings = await DayAsync(date, scheduledOnly: false, ct);
+        var now = clock.GetUtcNow();
+        var screenings = await DayAsync(date ?? DayOf(now), now, scheduledOnly: false, ct);
         var tickets = await TicketCountsAsync(screenings, ct);
         var held = await HeldCountsAsync(screenings, ct);
         return [.. screenings.Select(s =>
@@ -112,13 +126,11 @@ public sealed class OccupancyQueries(
     }
 
     private async Task<List<DayScreening>> DayAsync(
-        DateOnly? date, bool scheduledOnly, CancellationToken ct, bool includeStillRunning = false)
+        DateOnly day, DateTimeOffset now, bool scheduledOnly, CancellationToken ct, bool includeStillRunning = false)
     {
-        var now = clock.GetUtcNow();
-        var day = date ?? CinemaDays.Today(now, _zone);
         var (from, to) = CinemaDays.Range(day, _zone);
         // Only today can have a screening that began yesterday and has not ended yet.
-        var runningSince = includeStillRunning && day == CinemaDays.Today(now, _zone);
+        var runningSince = includeStillRunning && day == DayOf(now);
         var spanish = language.Spanish;
 
         return await db.Screenings.AsNoTracking()

@@ -108,7 +108,10 @@ public sealed class AuthController(
         return Ok(await tokens.IssueAsync(user, ct));
     }
 
-    /// <summary>Exchanges a refresh token for a new token pair. The old refresh token stops working.</summary>
+    /// <summary>
+    /// Exchanges a refresh token for a new token pair. The old refresh token stops working, except to repeat this
+    /// request within 60 seconds while the new one has not been used.
+    /// </summary>
     [HttpPost("refresh")]
     [AllowAnonymous]
     [EnableRateLimiting(AuthConstants.AuthRateLimitPolicy)]

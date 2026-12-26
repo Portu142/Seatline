@@ -180,6 +180,10 @@ services.AddHttpContextAccessor();
 services.AddScoped<RequestLanguage>();
 services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
+services.AddScoped<DoorTickets>();
+services.AddScoped<OfflineScans>();
+// Also over https: the list repeats nothing of the request that could be used to guess a secret in it.
+services.AddResponseCompression(options => options.EnableForHttps = true);
 services.AddScoped<SalesQueries>();
 services.AddScoped<OverviewQueries>();
 services.AddScoped<SeatSalesQueries>();
@@ -254,6 +258,16 @@ services.AddOptions<RateLimiterOptions>().Configure<IConfiguration, DemoPrivacy>
                 PermitLimit = doorScansPerMinute,
                 Window = TimeSpan.FromMinutes(1),
             }));
+
+    var offlineScansPerMinute = config.GetValue("RateLimiting:OfflineScanRequestsPerMinute", 30);
+    options.AddPolicy(OfflineScans.RateLimitPolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            RateLimitPartitions.ForUser(context, privacy),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = offlineScansPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+            }));
 });
 
 // --- CORS for the React app -------------------------------------------------------------------
@@ -292,6 +306,10 @@ if (app.Configuration.GetValue("Swagger:Enabled", true))
     });
 }
 
+// Only the door's list, which every phone downloads each minute: some 210 KB, under 40 compressed.
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/api/door/tickets"),
+    list => list.UseResponseCompression());
 app.UseCors();
 app.UseMiddleware<DemoPauseMiddleware>();
 app.UseAuthentication();

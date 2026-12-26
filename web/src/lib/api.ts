@@ -1,4 +1,6 @@
 import { language } from '../i18n'
+import { inTurn } from './locks'
+import { timeLimit } from './timeLimit'
 
 export const API_URL: string = import.meta.env.VITE_API_URL ?? 'http://localhost:8080'
 
@@ -23,6 +25,8 @@ export class ApiError extends Error {
   readonly status: number
   /** The parsed problem-details body, when there was one (e.g. takenSeatIds on a hold conflict). */
   readonly body: Record<string, unknown> | null
+  /** On a 401: the session could not be renewed because the renewal got no answer, so nobody refused it. */
+  renewalUnanswered = false
 
   constructor(status: number, message: string, body: Record<string, unknown> | null = null) {
     super(message)
@@ -37,6 +41,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * True when the server did not answer: the request never arrived, its answer was lost or took longer than the time
+ * limit of its signal, the server failed (5xx), or the session could not be renewed for one of those reasons. Any other
+ * 4xx is an answer, and a request the page itself gave up is neither.
+ */
+export function isNoAnswer(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status >= 500 || error.renewalUnanswered
+  if (error instanceof DOMException) return error.name === 'TimeoutError'
+  // What `fetch` throws without a connection, and what comes of a body that is not the API's (a Wi-Fi sign-in page).
+  return error instanceof TypeError || error instanceof SyntaxError
+}
+
 const REFRESH_KEY = 'seatline.refreshToken'
 
 /**
@@ -46,7 +62,9 @@ const REFRESH_KEY = 'seatline.refreshToken'
  */
 let accessToken: string | null = null
 let accessTokenExpiresAt = 0
-let refreshInFlight: Promise<AuthResponse | null> | null = null
+/** The session signed in or renewed by this tab. Another tab may have stored a newer refresh token since. */
+let currentSession: AuthResponse | null = null
+let renewalInFlight: Promise<Renewal> | null = null
 let onSessionChange: (session: AuthResponse | null) => void = () => {}
 
 export const tokens = {
@@ -54,17 +72,31 @@ export const tokens = {
     return localStorage.getItem(REFRESH_KEY)
   },
   store(session: AuthResponse) {
+    currentSession = session
     accessToken = session.accessToken
     accessTokenExpiresAt = Date.parse(session.accessTokenExpiresAt)
     localStorage.setItem(REFRESH_KEY, session.refreshToken)
   },
   clear() {
+    currentSession = null
     accessToken = null
     accessTokenExpiresAt = 0
     localStorage.removeItem(REFRESH_KEY)
   },
   subscribe(listener: (session: AuthResponse | null) => void) {
     onSessionChange = listener
+  },
+  /**
+   * Tells when another tab signs in or renews its session (`true`), and when it signs out or is refused (`false`).
+   * Returns how to stop listening.
+   */
+  onChangedElsewhere(listener: (signedIn: boolean) => void) {
+    const onStorage = ({ key, newValue }: StorageEvent) => {
+      // Without a key everything was cleared.
+      if (key === REFRESH_KEY || key === null) listener(newValue !== null)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   },
 }
 
@@ -105,36 +137,85 @@ async function rawRequest<T>(path: string, init: RequestInit = {}, token?: strin
   return (await response.json()) as T
 }
 
-/**
- * Exchanges the stored refresh token for a new pair. Concurrent callers share one request. Only a refresh token the API
- * rejects (400/401) signs out; a network failure or server error resolves `null` and keeps the session, so a flaky
- * connection (e.g. a hub reconnecting as a phone wakes up) never logs staff out.
- */
-export function refreshSession(): Promise<AuthResponse | null> {
-  const refreshToken = tokens.refreshToken
-  if (!refreshToken) return Promise.resolve(null)
+/** How a renewal ended. Without a session, `unanswered` tells a renewal nobody answered from one that was refused. */
+export interface Renewal {
+  session: AuthResponse | null
+  unanswered: boolean
+}
 
-  refreshInFlight ??= rawRequest<AuthResponse>('/api/auth/refresh', {
-    method: 'POST',
-    body: JSON.stringify({ refreshToken }),
-  })
-    .then((session) => {
+/** How long the request of a renewal can take, for everybody: more than a sleeping server needs to start. */
+export const RENEWAL_LIMIT_MS = 90_000
+
+/** How long the door waits for a renewal before it decides by itself. */
+export const DOOR_RENEWAL_WAIT_MS = 15_000
+
+/**
+ * Exchanges the stored refresh token for a new pair. Concurrent callers share one request, and the tabs of a browser
+ * renew one at a time. Only a refresh token the API rejects (400/401) signs out; a network failure or server error keeps
+ * the session, so a flaky connection (e.g. a hub reconnecting as a phone wakes up) never logs staff out.
+ *
+ * A `patience` ends the wait of this caller, as a renewal without an answer. The renewal goes on, and so do the callers
+ * without one, up to `RENEWAL_LIMIT_MS` for the request: a server that is starting can take a while, and nobody must look
+ * signed out for it.
+ */
+export async function renewSession(patience?: AbortSignal): Promise<Renewal> {
+  if (!tokens.refreshToken) return { session: null, unanswered: false }
+
+  renewalInFlight ??= inTurn('seatline.renewal', renewStoredToken)
+    // The browser refused to store the new session.
+    .catch((): Renewal => ({ session: null, unanswered: false }))
+    .finally(() => {
+      renewalInFlight = null
+    })
+  const renewal = renewalInFlight
+  return untilAborted(() => renewal, patience).catch((): Renewal => ({ session: null, unanswered: true }))
+}
+
+/** The session after renewing it (see `renewSession`), or `null` whatever the reason there is none. */
+export async function refreshSession(): Promise<AuthResponse | null> {
+  return (await renewSession()).session
+}
+
+/**
+ * Renews the token stored now: another tab may have renewed it while this one waited its turn. If it changes again
+ * before the answer, the answer is of a session that is no longer this browser's and is dropped.
+ */
+async function renewStoredToken(): Promise<Renewal> {
+  for (;;) {
+    const refreshToken = tokens.refreshToken
+    if (!refreshToken) return { session: null, unanswered: false }
+
+    let session: AuthResponse | null = null
+    let failure: unknown = null
+    const limit = timeLimit(RENEWAL_LIMIT_MS)
+    try {
+      session = await rawRequest<AuthResponse>('/api/auth/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken }),
+        signal: limit,
+      })
+    } catch (error) {
+      failure = error
+    }
+
+    const stored = tokens.refreshToken
+    if (stored !== refreshToken) {
+      // Signed in here meanwhile. Otherwise go round: signed out, or a token of another tab that this one must renew.
+      if (stored && currentSession?.refreshToken === stored) return { session: currentSession, unanswered: false }
+      continue
+    }
+    if (session) {
       tokens.store(session)
       onSessionChange(session)
-      return session
-    })
-    .catch((error: unknown) => {
-      if (error instanceof ApiError && (error.status === 400 || error.status === 401)) {
-        tokens.clear()
-        onSessionChange(null)
-      }
-      return null
-    })
-    .finally(() => {
-      refreshInFlight = null
-    })
-
-  return refreshInFlight
+      return { session, unanswered: false }
+    }
+    if (failure instanceof ApiError && (failure.status === 400 || failure.status === 401)) {
+      tokens.clear()
+      onSessionChange(null)
+    }
+    // Some browsers fail with a plain AbortError instead of the reason of the signal.
+    return { session: null, unanswered: limit.aborted || isNoAnswer(failure) }
+  }
 }
 
 /** Margin before expiry at which a long-lived connection asks for a fresh access token instead. */
@@ -151,21 +232,54 @@ export async function currentAccessToken(): Promise<string | null> {
   return (await refreshSession())?.accessToken ?? accessToken
 }
 
-/** Runs an authenticated request, retrying once with a refreshed access token on 401. */
-async function withRefresh<T>(send: (token: string | null) => Promise<T>): Promise<T> {
+/** The outcome of `work`, or the reason of `signal` as soon as it aborts; `work` itself goes on. */
+function untilAborted<T>(work: () => Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return work()
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const giveUp = () => reject(signal.reason)
+    signal.addEventListener('abort', giveUp, { once: true })
+    void work()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', giveUp))
+  })
+}
+
+/**
+ * Runs an authenticated request, retrying once with a refreshed access token on 401. When there is none the 401 is
+ * thrown, and it says whether that was for lack of an answer (see `isNoAnswer`). Only the door gives a `signal`: it has
+ * its own list to decide with, so it does not wait for a renewal as long as the other pages do.
+ */
+async function withRefresh<T>(send: (token: string | null) => Promise<T>, signal?: AbortSignal | null): Promise<T> {
   try {
     return await send(accessToken)
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401 || !tokens.refreshToken) throw error
-    const session = await refreshSession()
-    if (!session) throw error
+    const { session, unanswered } = await untilAborted(
+      () => renewSession(signal ? timeLimit(DOOR_RENEWAL_WAIT_MS) : undefined),
+      signal,
+    )
+    if (!session) {
+      error.renewalUnanswered = unanswered
+      throw error
+    }
     return send(session.accessToken)
   }
 }
 
-/** Authenticated JSON request: retries once with a refreshed access token on 401. */
-export function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  return withRefresh((token) => rawRequest<T>(path, init, token))
+/**
+ * Authenticated JSON request: retries once with a refreshed access token on 401. A `signal` in `init` gives up the
+ * request, and is rejected with its reason, but never the renewal: its answer may be on the way with the only token that
+ * still works, so it goes on for the next request.
+ */
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  try {
+    return await withRefresh((token) => rawRequest<T>(path, init, token), init.signal)
+  } catch (error) {
+    // Some browsers fail with a plain AbortError whatever the reason of the signal.
+    if (init.signal?.aborted && !(error instanceof ApiError)) throw init.signal.reason
+    throw error
+  }
 }
 
 /** Authenticated GET of a text body (e.g. an SVG), with the same token refresh as `apiFetch`. */

@@ -2501,6 +2501,46 @@ namespace Seatline.Api.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Seatline.Api.Door.OfflineConflict", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset>("ReceivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ScannedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ScannedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("ScreeningId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SentByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TicketId");
+
+                    b.ToTable("OfflineConflicts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_OfflineConflicts_kind", "\"Kind\" IN ('repeated', 'cancelled')");
+                        });
+                });
+
             modelBuilder.Entity("Seatline.Api.Emails.OutgoingEmail", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2960,6 +3000,13 @@ namespace Seatline.Api.Data.Migrations
                     b.Property<Guid?>("UsedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("UsedReportedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid?>("UsedScanId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("OrderId");
@@ -3061,6 +3108,15 @@ namespace Seatline.Api.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Seatline.Api.Door.OfflineConflict", b =>
+                {
+                    b.HasOne("Seatline.Api.Tickets.Ticket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Seatline.Api.Emails.OutgoingEmail", b =>

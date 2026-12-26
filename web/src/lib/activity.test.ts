@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { t } from '../i18n'
 import { es } from '../i18n/es'
 import { tokens } from './api'
@@ -396,4 +396,64 @@ test('halls have their own kind in the filter, after screenings', () => {
   expect(ACTIVITY_CATEGORIES.indexOf('halls')).toBe(ACTIVITY_CATEGORIES.indexOf('screenings') + 1)
   expect(t.activity.kinds.halls).toBe('Halls')
   expect(es.activity.kinds.halls).toBe('Salas')
+})
+
+describe('the door', () => {
+  const lines = (e: ActivityEntry) => [sentence(e), describeEntry(e, es, ZONE)]
+  const seat = { row: 'F', number: 12 }
+  const scanned = { scannedAt: '2026-12-25T18:50:00Z', scannedBy: 'Sara' }
+
+  test('has a kind of its own', () => {
+    expect(ACTIVITY_CATEGORIES).toContain('door')
+    expect([t.activity.kinds.door, es.activity.kinds.door]).toEqual(['Door', 'Puerta'])
+  })
+
+  test('let in twice: both times in cinema time, in order, and both people', () => {
+    const twice = (usedAt: string) => entry('door.repeated', 'Dune', { ...seat, ...scanned, usedAt, usedBy: 'Marcos' })
+    expect(lines(twice('2026-12-25T18:52:00Z'))).toEqual([
+      'Dune, row F, seat 12: let in twice, on 25/12 at 19:50 by Sara and at 19:52 by Marcos',
+      'Dune, fila F, butaca 12: entró dos veces, el 25/12 a las 19:50 (Sara) y a las 19:52 (Marcos)',
+    ])
+    expect(sentence(twice('2026-12-25T18:40:00Z'))).toContain('on 25/12 at 19:40 by Marcos and at 19:50 by Sara')
+    expect(lines(twice('2026-12-25T23:10:00Z'))).toEqual([
+      'Dune, row F, seat 12: let in twice, on 25/12 at 19:50 by Sara and on 26/12 at 00:10 by Marcos',
+      'Dune, fila F, butaca 12: entró dos veces, el 25/12 a las 19:50 (Sara) y el 26/12 a las 00:10 (Marcos)',
+    ])
+  })
+
+  test('let in although cancelled, with or without another entry', () => {
+    const none = { usedAt: null, usedBy: null }
+    expect(lines(entry('door.cancelled', 'Dune', { ...seat, ...scanned, ...none }))).toEqual([
+      'Dune, row F, seat 12: let in although cancelled, on 25/12 at 19:50 by Sara',
+      'Dune, fila F, butaca 12: entró con la entrada anulada, el 25/12 a las 19:50 (Sara)',
+    ])
+    const again = { usedAt: '2026-12-25T18:52:00Z', usedBy: null }
+    expect(sentence(entry('door.cancelled', 'Dune', { ...seat, ...scanned, ...again }))).toContain(
+      'at 19:50 by Sara and at 19:52 by someone',
+    )
+    // The API writes "?" when the phone gave no name.
+    const unnamed = { ...scanned, scannedBy: '?' }
+    expect(sentence(entry('door.cancelled', 'Dune', { ...seat, ...unnamed, ...none }))).toMatch(/19:50 by someone$/)
+  })
+
+  test('at another screening, with what is known of it', () => {
+    const at = (scannedScreening: unknown) =>
+      entry('door.cancelled', 'Dune', { ...seat, ...scanned, usedAt: null, usedBy: null, scannedScreening })
+    expect(lines(at({ id: 's2', movieTitle: 'Alien', startsAt: '2026-12-25T21:30:00Z' }))).toEqual([
+      'Dune, row F, seat 12: let in although cancelled, on 25/12 at 19:50 by Sara, at another screening (Alien, 25/12 22:30)',
+      'Dune, fila F, butaca 12: entró con la entrada anulada, el 25/12 a las 19:50 (Sara), en otra sesión (Alien, 25/12 22:30)',
+    ])
+    expect(sentence(at({ id: 's2', movieTitle: null, startsAt: null }))).toMatch(/by Sara, at another screening$/)
+  })
+
+  test('sent for another person', () => {
+    expect(lines(entry('door.sent_for', 'Sara', { count: 3 }, 'Marcos'))).toEqual([
+      'Marcos sent 3 admissions made without a connection by Sara',
+      'Marcos envió 3 entradas validadas sin conexión por Sara',
+    ])
+    expect(lines(entry('door.sent_for', '?', { count: 1 }, 'Marcos'))).toEqual([
+      'Marcos sent 1 admission made without a connection by someone else',
+      'Marcos envió 1 entrada validada sin conexión por otra persona',
+    ])
+  })
 })

@@ -1,7 +1,8 @@
 import { t } from '../i18n'
 import { apiFetch } from './api'
-import { formatDay, formatTime, localDate } from './dates'
+import { formatCinemaTime, formatDay, formatTime, localDate } from './dates'
 import { hallName } from './hallNames'
+import type { DoorTicketList, LocalVerdict, OfflineScan, OfflineScanResult } from './offlineDoor/types'
 
 export type VerdictResult = 'Valid' | 'AlreadyUsed' | 'NotValid'
 export type NotValidReason = 'forged' | 'unknown' | 'cancelled' | 'other_screening' | 'not_open_yet'
@@ -36,12 +37,27 @@ export interface DoorScreening {
 
 export const doorApi = {
   /** The day's screenings; without a date the API uses today in the cinema's time zone. */
-  screenings: (date?: string) =>
-    apiFetch<DoorScreening[]>(`/api/door/screenings${date ? `?date=${encodeURIComponent(date)}` : ''}`),
-  validate: (screeningId: string, code: string) =>
+  screenings: (date?: string, signal?: AbortSignal) =>
+    apiFetch<DoorScreening[]>(`/api/door/screenings${date ? `?date=${encodeURIComponent(date)}` : ''}`, { signal }),
+  /** `scanId` identifies this scan: asked again with it, because the answer was lost, the server admits it again. */
+  validate: (screeningId: string, code: string, scanId: string, signal?: AbortSignal) =>
     apiFetch<TicketVerdict>('/api/door/validate', {
       method: 'POST',
-      body: JSON.stringify({ screeningId, code }),
+      body: JSON.stringify({ screeningId, code, scanId }),
+      signal,
+    }),
+  /**
+   * What the phone needs to check a day's tickets by itself. With `null` the server says which day is today: a phone
+   * whose clock is wrong would ask for another one.
+   */
+  tickets: (date: string | null, signal?: AbortSignal) =>
+    apiFetch<DoorTicketList>(`/api/door/tickets${date ? `?date=${encodeURIComponent(date)}` : ''}`, { signal }),
+  /** Sends up to 200 admissions made without the server. Match the results by id: there can be fewer than scans. */
+  sendOfflineScans: (scans: OfflineScan[], signal?: AbortSignal) =>
+    apiFetch<OfflineScanResult[]>('/api/door/offline-scans', {
+      method: 'POST',
+      body: JSON.stringify(scans),
+      signal,
     }),
 }
 
@@ -92,11 +108,12 @@ export function defaultScreening(
 /**
  * Says whether a camera read should be processed. Pass `busy` while a verdict is up or a request is pending: the read is
  * not processed, and only a repeat of the code last sent is remembered (so the next guest's code, held up early, goes
- * through as soon as the door is free). `reset()` forgets the last code, e.g. so it can be retried after a network error.
+ * through as soon as the door is free). `retryAt()` lets the last code through once more from that time on, even if it has
+ * been in view all along: a check that ended in an error has to be repeated.
  */
 export interface DuplicateFilter {
   (code: string, now: number, busy?: boolean): boolean
-  reset(): void
+  retryAt(time: number): void
 }
 
 /**
@@ -107,20 +124,22 @@ export interface DuplicateFilter {
 export function createDuplicateFilter(windowMs = 3_000): DuplicateFilter {
   let lastCode: string | null = null
   let lastSeenAt = 0
+  let retryAt: number | null = null
   const accept = (code: string, now: number, busy = false) => {
     const repeat = code === lastCode
     if (busy) {
       if (repeat) lastSeenAt = now
       return false
     }
-    const duplicate = repeat && now - lastSeenAt < windowMs
+    const duplicate = repeat && (retryAt === null ? now - lastSeenAt < windowMs : now < retryAt)
+    if (!duplicate) retryAt = null
     lastCode = code
     lastSeenAt = now
     return !duplicate
   }
   return Object.assign(accept, {
-    reset: () => {
-      lastCode = null
+    retryAt: (time: number) => {
+      retryAt = time
     },
   })
 }
@@ -133,10 +152,12 @@ export interface VerdictView {
   detail: string
   /** "{type}: ask for proof" when the guest's ticket type needs proof at the door. */
   proof?: string
+  /** It has to be read and acted on, so it stays until somebody taps it. */
+  stays?: boolean
 }
 
 /** The copy and colour of a verdict on the full-screen overlay. */
-export function verdictView(verdict: TicketVerdict, now: Date = new Date()): VerdictView {
+export function verdictView(verdict: LocalVerdict, now: Date = new Date()): VerdictView {
   switch (verdict.result) {
     case 'Valid': {
       const view: VerdictView = {
@@ -156,6 +177,14 @@ export function verdictView(verdict: TicketVerdict, now: Date = new Date()): Ver
       }
     }
     default:
+      if (verdict.reason === 'not_in_list') {
+        return {
+          tone: 'warn',
+          title: t.door.notInList,
+          detail: t.door.notInListWhy(formatCinemaTime(verdict.listAt)),
+          stays: true,
+        }
+      }
       // A good ticket, just early: the guest waits rather than being turned away.
       if (verdict.reason === 'not_open_yet') {
         return {

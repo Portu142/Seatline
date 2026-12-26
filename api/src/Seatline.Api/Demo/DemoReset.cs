@@ -25,6 +25,7 @@ public sealed partial class DemoReset(
     [
         "ActivityEntries",
         "OutgoingEmails",
+        "OfflineConflicts",
         "Tickets",
         "Refunds",
         "OrderSeats",

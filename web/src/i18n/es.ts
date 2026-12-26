@@ -1,8 +1,18 @@
-import type { ActivitySentence, Messages } from './en'
+import type { ActivitySentence, DoorEntry, Messages } from './en'
 
 /** A hall in a sentence: a name that does not say it is a hall needs the word. */
 const theHall = (name: string) => (/\bsala\b/i.test(name) ? name : `la sala ${name}`)
 const hallSeats = (n: number) => `${n} ${n === 1 ? 'butaca' : 'butacas'}`
+
+const letIn = ({ time, name }: Pick<DoorEntry, 'time' | 'name'>) => `${name ?? 'alguien'} a las ${time}`
+const letInOn = ({ date, time, name }: DoorEntry) => `el ${date} a las ${time} (${name ?? 'sin nombre'})`
+/** Two entries, with the second one's day only when it is another. */
+const letInTwice = ([first, second]: ActivitySentence['entries']) => {
+  if (!second) return letInOn(first)
+  const sameDay = `a las ${second.time} (${second.name ?? 'sin nombre'})`
+  return `${letInOn(first)} y ${second.date === first.date ? sameDay : letInOn(second)}`
+}
+const validated = (n: number) => `${n} ${n === 1 ? 'entrada validada' : 'entradas validadas'}`
 
 /** Spanish (Spain) copy. */
 export const es: Messages = {
@@ -274,6 +284,13 @@ export const es: Messages = {
       validator: 'Escanea entradas en la puerta',
     },
   },
+  connection: {
+    offline: 'Sin conexión. Esta página no funciona sin ella.',
+    title: 'No se ha podido abrir esta página',
+    check: 'Necesita conexión con Seatline. Comprueba la tuya y vuelve a probar.',
+    noAnswer: 'Seatline no responde. Espera un momento y vuelve a probar.',
+    missing: 'Una parte no ha llegado. Vuelve a probar.',
+  },
   auth: {
     restoring: 'Recuperando tu sesión…',
     staffOnly: 'Esta zona es solo para el personal',
@@ -364,6 +381,63 @@ export const es: Messages = {
     opensAt: (time: string) => `La entrada abre a las ${time}.`,
     opensAtHint: (time: string) => `Las entradas se pueden validar desde las ${time}.`,
     dismiss: 'Toca para seguir escaneando',
+    notInList: 'No está en la lista de este móvil',
+    notInListWhy: (time: string) =>
+      `Puede ser de otro día, haberse comprado después de las ${time} o no ser válida. Que la miren en taquilla.`,
+    noList: 'Este móvil no tiene la lista de hoy.',
+    notSaved: 'Este móvil no ha podido guardarla. No dejes pasar todavía: vuelve a escanearla.',
+    cannotSave: 'Este móvil no puede guardar datos.',
+    offline: {
+      ready: 'Preparado para trabajar sin conexión.',
+      listOf: (time: string) => `Lista de las ${time}.`,
+      preparing: 'Preparando este móvil para trabajar sin conexión…',
+      notReady: (missing: string) => `Aún no puede trabajar sin conexión. Falta: ${missing}.`,
+      missing: {
+        storage: 'espacio para guardar datos',
+        list: 'la lista de hoy',
+        page: 'esta página',
+        reader: 'el lector de la cámara',
+      },
+      withList: 'Sin conexión: decide este móvil.',
+      withoutList: 'Sin conexión. Este móvil no tiene la lista de hoy y no puede comprobar entradas.',
+      withoutStore: 'Sin conexión. Este móvil no puede guardar datos ni comprobar entradas.',
+      cannotSave: 'Este móvil no puede guardar datos. Si se va la conexión, no podrá comprobar entradas.',
+      looking: 'Buscando conexión…',
+      returning: 'Hay conexión. Decide este móvil hasta que se envíe todo.',
+      unsent: 'Aún no se ha podido enviar todo. Este móvil lo volverá a intentar.',
+      waiting: (n: number, names: string | null) =>
+        `${validated(n)}${names ? ` por ${names}` : ''}, ${n === 1 ? 'pendiente' : 'pendientes'} de enviar.`,
+      send: 'Enviar',
+      sending: 'Enviando…',
+      allSent: 'Todo enviado.',
+    },
+    conflicts: {
+      label: 'Entradas por revisar',
+      heading: (n: number) => `${n} ${n === 1 ? 'entrada' : 'entradas'} por revisar`,
+      results: {
+        Repeated: 'Ha entrado dos veces',
+        Cancelled: 'Ha entrado y estaba anulada',
+        Rejected: 'No ha quedado registrada',
+      },
+      once: (entry: Pick<DoorEntry, 'time' | 'name'>) => `La validó ${letIn(entry)}.`,
+      twice: (first: Pick<DoorEntry, 'time' | 'name'>, second: Pick<DoorEntry, 'time' | 'name'>) =>
+        `La validó ${letIn(first)} y ${letIn(second)}.`,
+      rejected: 'Seatline no tiene esta entrada para esta sesión.',
+      review: (n: number) => `${n} por revisar`,
+      unknownTicket: 'Entrada desconocida',
+      close: 'Entendido',
+      closeOne: (what: string) => `Entendido: ${what}`,
+      closeFailed: 'Este móvil no ha podido guardarlo. Inténtalo de nuevo.',
+    },
+    signOut: {
+      title: '¿Cerrar sesión?',
+      waiting: (n: number) => `${n === 1 ? 'Queda' : 'Quedan'} ${validated(n)} por enviar.`,
+      stays: (n: number): string =>
+        n === 1
+          ? 'Si cierras sesión, se queda en este móvil y se enviará cuando alguien inicie sesión en él y abra Puerta.'
+          : 'Si cierras sesión, se quedan en este móvil y se enviarán cuando alguien inicie sesión en él y abra Puerta.',
+      stay: 'Seguir aquí',
+    },
   },
   notFound: {
     title: 'Esta fila no existe',
@@ -409,6 +483,7 @@ export const es: Messages = {
       orders: 'Compras y ventas',
       emails: 'Correos',
       users: 'Usuarios',
+      door: 'Puerta',
     },
     from: 'Desde',
     to: 'Hasta',
@@ -468,6 +543,12 @@ export const es: Messages = {
       'user.role_changed': (a) => `${a.who} cambió el rol de ${a.label}: ${a.from} → ${a.to}`,
       'user.deactivated': (a) => `${a.who} desactivó la cuenta de ${a.label}`,
       'user.activated': (a) => `${a.who} reactivó la cuenta de ${a.label}`,
+      'door.repeated': (a) =>
+        `${a.label}, fila ${a.row}, butaca ${a.number}: entró dos veces, ${letInTwice(a.entries)}`,
+      'door.cancelled': (a) =>
+        `${a.label}, fila ${a.row}, butaca ${a.number}: entró con la entrada anulada, ${letInTwice(a.entries)}${a.otherScreening === null ? '' : `, en otra sesión${a.otherScreening && ` (${a.otherScreening})`}`}`,
+      'door.sent_for': (a) =>
+        `${a.who} envió ${validated(a.count)} sin conexión por ${a.label === '?' ? 'otra persona' : a.label}`,
     } as Record<string, (a: ActivitySentence) => string>,
     fields: {
       title: 'Título',

@@ -31,6 +31,15 @@ public static class ActivityActions
     public const string UserDeactivated = "user.deactivated";
     public const string UserActivated = "user.activated";
 
+    /// <summary>A ticket was let in twice: once offline, and once by another scan.</summary>
+    public const string DoorRepeated = "door.repeated";
+
+    /// <summary>Somebody was let in offline with a cancelled ticket, or to a cancelled screening.</summary>
+    public const string DoorCancelled = "door.cancelled";
+
+    /// <summary>The actor sent the offline scans of the person the subject names, as the phone reported them.</summary>
+    public const string DoorSentFor = "door.sent_for";
+
     private static readonly string[] All =
     [
         MovieCreated, MovieUpdated, MovieDeleted,
@@ -41,6 +50,7 @@ public static class ActivityActions
         OrderCancelled, CounterSold, OrderAutoCancelled,
         EmailRetried,
         UserCreated, UserRoleChanged, UserDeactivated, UserActivated,
+        DoorRepeated, DoorCancelled, DoorSentFor,
     ];
 
     /// <summary>The codes a category filter stands for, or null for an unknown category.</summary>
@@ -54,6 +64,7 @@ public static class ActivityActions
         "orders" => Starting("order.", "counter."),
         "emails" => Starting("email."),
         "users" => Starting("user."),
+        "door" => Starting("door."),
         _ => null,
     };
 

@@ -352,6 +352,21 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
     private Task<List<Guid>> UpcomingScreeningsAsync() => WithDbAsync(db => db.Screenings
         .Where(s => s.StartsAt > demo.Now.AddDays(1)).OrderBy(s => s.StartsAt).Select(s => s.Id).ToListAsync(Ct));
 
+    /// <summary>The first upcoming screening with at least <paramref name="count"/> free seats, and those seats.</summary>
+    private async Task<(Guid Screening, List<Guid> Seats)> ScreeningWithFreeSeatsAsync(int count)
+    {
+        foreach (var screening in await UpcomingScreeningsAsync())
+        {
+            var seats = await FreeSeatsAsync(screening);
+            if (seats.Count >= count)
+            {
+                return (screening, seats);
+            }
+        }
+
+        throw new InvalidOperationException($"No upcoming screening has {count} free seats.");
+    }
+
     // --- What is erased ------------------------------------------------------------------------
 
     [Fact]
@@ -394,11 +409,18 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
         await OkAsync(admin.PostAsJsonAsync(
             "/api/admin/counter-sales",
             new CounterSaleRequest(hold.HoldId, [], null, PaymentMethods.Cash, "someone@example.com", null), Ct));
+        await ExecuteAsync(
+            """
+            INSERT INTO "OfflineConflicts" ("Id", "TicketId", "ScreeningId", "Kind", "ScannedAt", "ScannedBy", "SentByUserId", "ReceivedAt")
+                SELECT gen_random_uuid(), "Id", "ScreeningId", 'repeated', now(), 'Sara', gen_random_uuid(), now() FROM "Tickets" LIMIT 1
+            """);
+        Assert.Equal(1, await WithDbAsync(db => db.OfflineConflicts.CountAsync(Ct)));
 
         await Reset.RunNowAsync(Ct);
 
         await AssertCleanDemoAsync();
         Assert.Equal(0, await WithDbAsync(db => db.ActivityEntries.CountAsync(Ct)));
+        Assert.Equal(0, await WithDbAsync(db => db.OfflineConflicts.CountAsync(Ct)));
         Assert.Equal(demo.Now, (await MarkAsync())!.LastResetAt);
         using var again = await SignInAsync("admin@seatline.dev");
         await OkAsync(again.GetAsync("/api/admin/users", Ct));
@@ -912,8 +934,8 @@ public sealed class DemoResetTests(DemoResetFixture demo) : IClassFixture<DemoRe
     public async Task A_reset_during_purchases_leaves_a_clean_demo()
     {
         const int Buyers = 20;
-        var screening = (await UpcomingScreeningsAsync())[0];
-        var seats = await FreeSeatsAsync(screening);
+        // The demo sells some screenings nearly out, and which one comes first depends on the day.
+        var (screening, seats) = await ScreeningWithFreeSeatsAsync(Buyers);
         var clients = new List<HttpClient>();
         for (var i = 0; i < Buyers; i++)
         {

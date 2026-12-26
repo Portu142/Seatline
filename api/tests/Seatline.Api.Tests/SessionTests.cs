@@ -249,7 +249,7 @@ public sealed class SessionTests(SeatlineApiFactory factory)
         await using var transaction = await db.Database.BeginTransactionAsync(Ct);
         await scope.ServiceProvider.GetRequiredService<TokenService>().CloseSessionsAsync(userId, Ct);
 
-        // The refresh still sees the token, then waits on the row the closing has deleted and not yet committed.
+        // The refresh still sees the token, then waits on the user row, which the closing has updated and not committed.
         var refresh = RefreshAsync(auth.RefreshToken);
         await WaitForABlockedQueryAsync();
         await transaction.CommitAsync(Ct);
@@ -257,7 +257,81 @@ public sealed class SessionTests(SeatlineApiFactory factory)
         Assert.Equal(HttpStatusCode.Unauthorized, (await refresh).StatusCode);
     }
 
-    private async Task WaitForABlockedQueryAsync()
+    [Fact]
+    public async Task A_repeated_refresh_that_overlaps_a_deactivation_is_refused()
+    {
+        var (userId, email) = await NewUserAsync();
+        var auth = await factory.LoginAsync(email);
+        (await RefreshAsync(auth.RefreshToken)).EnsureSuccessStatusCode();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+        await db.Users.Where(u => u.Id == userId)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.DeactivatedAt, DateTimeOffset.UtcNow), Ct);
+
+        // Within the grace, so only the deactivation it waits for can refuse it.
+        var refresh = RefreshAsync(auth.RefreshToken);
+        await factory.WaitUntilBlockedByAsync(db, refresh);
+        await transaction.CommitAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await refresh).StatusCode);
+        Assert.Equal(0, await UsableTokensAsync(userId));
+    }
+
+    [Fact]
+    public async Task Closing_sessions_also_ends_the_one_a_refresh_under_way_is_creating()
+    {
+        var (userId, email) = await NewUserAsync();
+        var auth = await factory.LoginAsync(email);
+
+        await WhileARefreshIsUnderWayAsync(auth, () => CloseSessionsAsync(userId));
+
+        Assert.Equal(0, await UsableTokensAsync(userId));
+    }
+
+    [Fact]
+    public async Task Signing_out_also_ends_the_session_a_refresh_under_way_is_creating()
+    {
+        var (userId, email) = await NewUserAsync();
+        var auth = await factory.LoginAsync(email);
+
+        await WhileARefreshIsUnderWayAsync(auth, async () =>
+        {
+            var logout = await _client.PostAsJsonAsync(
+                "/api/auth/logout", new RefreshRequest(auth.RefreshToken), Ct);
+            Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        });
+
+        Assert.Equal(0, await UsableTokensAsync(userId));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(auth.RefreshToken)).StatusCode);
+    }
+
+    private Task<int> UsableTokensAsync(Guid userId) => factory.WithDbAsync(db =>
+        db.RefreshTokens.CountAsync(t => t.UserId == userId && t.RevokedAt == null, Ct));
+
+    /// <summary>
+    /// Stops a refresh when it is about to write, by holding the row of its token, starts <paramref name="action"/>,
+    /// and lets both go once the second waits too.
+    /// </summary>
+    private async Task WhileARefreshIsUnderWayAsync(AuthResponse auth, Func<Task> action)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(Ct);
+        await db.Database.ExecuteSqlAsync(
+            $"""SELECT 1 FROM "RefreshTokens" WHERE "UserId" = {auth.User.Id} FOR UPDATE""", Ct);
+
+        var refresh = RefreshAsync(auth.RefreshToken);
+        await factory.WaitUntilBlockedByAsync(db, refresh);
+        var second = action();
+        await WaitForABlockedQueryAsync(waiters: 2);
+        await transaction.CommitAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.OK, (await refresh).StatusCode);
+        await second;
+    }
+
+    private async Task WaitForABlockedQueryAsync(int waiters = 1)
     {
         for (var attempt = 0; attempt < 200; attempt++)
         {
@@ -267,7 +341,7 @@ public sealed class SessionTests(SeatlineApiFactory factory)
                     WHERE wait_event_type = 'Lock' AND datname = current_database()
                     """)
                 .SingleAsync(Ct));
-            if (blocked > 0)
+            if (blocked >= waiters)
             {
                 return;
             }
@@ -275,6 +349,6 @@ public sealed class SessionTests(SeatlineApiFactory factory)
             await Task.Delay(50, Ct);
         }
 
-        Assert.Fail("No query ever waited on a lock.");
+        Assert.Fail($"There were never {waiters} queries waiting on a lock.");
     }
 }

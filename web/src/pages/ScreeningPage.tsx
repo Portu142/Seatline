@@ -194,7 +194,7 @@ function Screening({ id }: { id: string }) {
       total={total}
       remaining={panelRemaining}
       holdDiffers={hold !== null && !heldExactly}
-      anonymous={authStatus === 'anonymous'}
+      anonymous={authStatus === 'anonymous' || authStatus === 'offline'}
       waiting={authStatus === 'loading'}
       holding={holdMutation.isPending}
       paying={payMutation.isPending || payMutation.isSuccess}

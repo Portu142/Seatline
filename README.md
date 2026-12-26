@@ -63,6 +63,11 @@ of the same code says "Already used".
   <img src="docs/media/mobile-tickets.png" alt="My tickets on a phone: the scanned ticket shows Used, the other one Valid" width="390">
 </p>
 
+**Keep the door open when the connection drops.** The phone keeps the day's tickets, so staff go on scanning and get the
+same verdicts, and the page says that the phone is deciding. When the connection returns it sends its admissions by
+itself, and tells staff if a ticket was also let in by another phone. See
+[Checking tickets without a connection](#checking-tickets-without-a-connection).
+
 **Cancel a purchase, get your money back.** A customer can cancel a whole purchase, or just some of its seats, from
 its order page until 2 hours before the screening and is refunded for the seats cancelled; the seats go back on sale
 and a cancellation email confirms it. If the box office cancels a screening that has sales, every buyer is refunded
@@ -339,7 +344,8 @@ names that screening and its hall).
   `UPDATE "Tickets" SET "Status"='Used' ... WHERE "Id"=@id AND "Status"='Valid' AND "ScreeningId"=@screening`. Whoever
   gets one row back is the one that admitted the guest. When zero rows change, a follow-up read explains why, in this
   order: unknown ticket, cancelled, other screening, already used. No lock, no read-then-write gap: 20 parallel scans
-  of one code produce exactly one `Valid`. No other code path marks a ticket used.
+  of one code produce exactly one `Valid`. Only one other path marks a ticket used: receiving the admissions a phone made
+  [without a connection](#checking-tickets-without-a-connection), which locks the ticket's row.
 - **Door opening time.** Tickets of a screening can be scanned from 45 minutes before it starts
   (`Screenings:DoorOpensMinutesBefore`); an earlier scan answers "too early" with the opening time and changes nothing.
 - **One door, one hall.** The page opens on the screening it most likely wants and moves on to the next one of the same
@@ -358,14 +364,159 @@ names that screening and its hall).
   `BarcodeDetector` where it exists and zxing-wasm otherwise, served from our own assets (`html5-qrcode` was not used:
   last release in 2023). The camera starts only when staff tap the button and stops when they leave the page or the tab
   is hidden. Repeated reads of the same code within 3 seconds are ignored. Cameras need a **secure context**: `https`,
-  or `localhost` on the same machine. Phones therefore need an https deployment (not `http://<lan-ip>:4173`); a
-  manual code field works everywhere. With reduced motion the verdict is colour only.
-- **Endpoints.** `POST /api/door/validate` and `GET /api/door/screenings` (validator or admin);
+  or `localhost` on the same machine. A phone therefore needs an https deployment or, on Android, the USB cable, which makes
+  the computer's site `localhost` on the phone too ([how](#android-over-the-usb-cable)). `http://<lan-ip>:4173` does not
+  work for the camera; the manual code field works everywhere. With reduced motion the verdict is colour only.
+- **Endpoints.** `POST /api/door/validate`, `GET /api/door/screenings`, `GET /api/door/tickets` and
+  `POST /api/door/offline-scans` (validator or admin);
   `GET /api/admin/occupancy` and `GET /api/admin/screenings/{id}/occupancy-map` (admin). Every verdict is a 200;
   validate answers 404 for an unknown or cancelled screening and 400 for a malformed body, and is rate-limited per
   user (`RateLimiting:DoorRequestsPerMinute`, default 120 per minute).
 
 Full reasoning and alternatives: [ADR 0005](docs/adr/0005-door-validation.md).
+
+### Checking tickets without a connection
+
+The door must have been opened once with a connection that day. It is prepared when it says **Ready to work offline**
+with the time of its list; until then it says what is missing.
+
+- **What the phone keeps.** The day's tickets, downloaded when the door opens and every minute while it is on screen:
+  seat, type, status, who let each one in, and a SHA-256 of its code. No customer names, emails or prices, and no QR can
+  be made from it. The fullest day of the demo cinema, 702 tickets, is 213 KB, sent compressed as under 40 KB each time.
+- **When the phone decides.** When the server cannot be reached, fails (5xx) or takes more than 4 seconds. The phone then
+  applies the server's rules in the server's order, by the server's clock even if its own is wrong, and tries the server
+  again every 10 seconds. A ticket it does not have is "Not on this phone's list" and is not let in.
+- **Reloading.** A small service worker, limited to `/door`, opens the door page again without a connection. The other
+  pages need one and say so. It opens only while the session of the person who signed in is valid: 7 days from the last
+  time the phone had a connection and renewed it, or until they sign out.
+- **Coming back.** The phone goes on deciding until its admissions are sent, in order. Each is recorded with the time of
+  the scan and the name of who made it. Every scan has its own id, so when an answer is lost and the scan is sent again
+  it still counts once.
+- **Admissions to check.** A ticket that another phone also let in, or that had been cancelled, is shown at the door
+  until staff press "Got it", and stays in **Activity** (kind: Door).
+- **Signing out.** The list is deleted. Admissions not sent yet stay on the phone, with a warning, and the next member of
+  the door staff who signs in on it can send them; they keep the name of who made them.
+
+**Limits**
+
+- Phones without a connection do not know what the others let in: a copied QR can get in once through each. It is
+  reported afterwards, not prevented. A phone catches a repeat of its own,
+  except in the cases below.
+- One rare case with a connection: the server admits a ticket but the answer is lost, and the phone cannot decide either
+  (it has no list yet, or the ticket is newer than its list). The next time that code is shown on that phone it is let
+  in, since it is normally the same guest trying again. A copy shown first would get in once.
+- When the phone's storage cannot be read, the server decides, and it does not know what the phone has not sent. A copy
+  of a ticket let in without a connection before a reload, or in another tab, can then get in. It is reported later as
+  let in twice.
+- If the connection is lost just as the phone renews its session and does not come back within 60 seconds, the next
+  renewal is refused and closes every session of that account, on all its phones. Signing out on that phone after those
+  60 seconds does the same. No admissions are lost: sign in again on each phone and they are sent. Give each person at
+  the door an account of their own, so that one phone does not sign out the others.
+- Tickets bought or cancelled after the time of the list are not known until the connection returns.
+- If you work past midnight: until the last screening of the evening has ended, the phone only has the evening's tickets.
+  A screening that starts after midnight needs a connection until then, even though the page says "Ready to work offline".
+- A phone that is lost, broken or wiped before it sends its admissions loses them.
+- Safari can delete what a site stored when it has not been used for about a week, admissions included. The page asks the
+  browser to keep it, which is not a guarantee. Send them the same night.
+- Tested in Chromium only. Safari, Firefox and real phones have not been tried: do the test below first.
+
+To take this off the phones if it ever goes wrong, see
+[Taking the offline door off the phones](docs/deployment.md#taking-the-offline-door-off-the-phones).
+
+### Trying it on a phone, in flight mode
+
+You need a computer and a phone. Getting ready takes a while the first time; the [steps](#the-test) take about 10
+minutes for each phone. Nobody has done this test on a real phone yet, so trust what you see more than what is written
+here.
+
+#### Before you start
+
+Do this once, on the computer:
+
+1. **Start Seatline** with `docker compose up --build`, if it is not running, and open http://localhost:4173.
+2. **Let the door open at any hour.** Normally it admits people from 45 minutes before the screening. In the project
+   folder, put this line in the file `.env`:
+
+   ```
+   DOOR_OPENS_MINUTES_BEFORE=1440
+   ```
+
+   If there is no `.env`, create it with only that line. Do not copy `.env.example` for this: it has another database
+   password, and a database that already exists would refuse it. Then run `docker compose up -d`, or nothing changes. When
+   you have finished testing, delete the line and run it again.
+3. **Know the accounts.** You will use two of the [demo accounts](#demo-accounts): the customer on the computer and the
+   door staff on the phone. In a real cinema the box office creates the door account in **Users**, with **Add staff
+   member**.
+4. **Have a screening for today that has not started.** If it is late and there is none left, sign in as the box office,
+   open **Box office**, then **Screenings**, and add one that starts later today with **Add screening**.
+5. **Buy two seats for it.** Sign in as the customer, buy them (no real money is charged) and open **My tickets**. Each
+   ticket has a **Show QR** button. Leave this page open.
+
+#### Android, over the USB cable
+
+With the cable, the address `localhost` on the phone reaches your computer, so nothing has to be published.
+
+1. On the computer, install Google's
+   [platform-tools](https://developer.android.com/tools/releases/platform-tools), which contain `adb`. On Windows, unzip
+   them and open PowerShell in that folder; there, write `.\adb` where this guide says `adb`.
+2. On the phone, turn on **Developer options**: in Settings, find **Build number** (usually in About phone) and tap it 7
+   times. Then turn on **USB debugging** in Developer options.
+3. Connect the cable. The phone asks whether to allow USB debugging from this computer: accept. Run `adb devices`: you
+   should see one line that ends in `device`. If it ends in `unauthorized`, look at the phone and accept.
+4. Run both commands. The first is for the site and the second for its API:
+
+   ```bash
+   adb reverse tcp:4173 tcp:4173
+   adb reverse tcp:8080 tcp:8080
+   ```
+
+5. Open `http://localhost:4173` in Chrome on the phone. You should see the films.
+
+**On Windows with Docker inside WSL**, run the `docker compose` commands in WSL and `adb` in PowerShell, on Windows, where
+the phone is connected. Windows passes both ports on to WSL, so the commands are the same. To check it, open
+http://localhost:4173 and http://localhost:8080/health in a browser on Windows: both must open.
+
+In the test:
+
+- **Cut the connection** means: turn on flight mode **and** unplug the cable. With the cable in, the phone still reaches
+  the computer.
+- **Bring it back** means: plug the cable in, turn off flight mode and run the two `adb reverse` commands again. They are
+  forgotten when the cable is unplugged.
+
+#### iPhone
+
+**This cannot be done yet.** An iPhone needs Seatline published on the internet with `https`, and it is not published.
+That is a job of its own: [docs/deployment.md](docs/deployment.md). A tunnel to your computer is not a shortcut: the site
+is built with the API's address inside and the API only accepts the site's own address, so both would have to change.
+
+Once it is published, open the address of the **web** (not the API's), for example `https://<your-site>.vercel.app`, in
+Safari. Buy the tickets at that same address, and set `Screenings__DoorOpensMinutesBefore` to `1440` in the API's settings
+instead of step 2 of "Before you start". **Cut the connection** means flight mode with Wi-Fi off too; **bring it back**
+means turning flight mode off.
+
+#### The test
+
+1. **On the phone, sign in as the door staff and open Door** (in the menu). Choose your screening under "Screening".
+   You see: "Ready to work offline. List of" and the time, within a few seconds. If it says "Not ready to work offline
+   yet. Missing:", wait a little; if it does not change, stop here and note what is missing.
+2. **Press "Start camera"** and allow the camera. You see: the camera's picture and "Point the camera at the QR code on
+   the ticket."
+3. **On the computer, press "Show QR" on the first ticket and scan it.** You see: a green screen, "Valid", with the row
+   and the seat.
+4. **Cut the connection. Then show the second ticket's QR and scan it.** You see: green, "Valid", after 4 seconds at most.
+   Behind it, the page says "Offline: this phone decides." and "1 admission to send."
+5. **Scan both tickets again.** You see: an amber screen, "Already used", with "Let in at", the time and the name of the
+   door staff. The phone remembers both.
+6. **Close the browser completely** (remove it from the recent apps), open it again and type the same address with `/door`
+   at the end: on Android, `http://localhost:4173/door`. You see: the Door page, still with "Offline: this phone decides."
+   and "1 admission to send."
+7. **Choose your screening again, press "Start camera" and scan the second ticket.** You see: "Already used".
+8. **Bring the connection back** and wait about 10 seconds. You see: "All sent." or "Ready to work offline.", and no
+   admissions to send.
+9. **On the computer, reload My tickets.** You see: both tickets say "Used".
+
+If you see something else, write down the number of the step, what the phone said, its model and the version of its
+browser.
 
 ## Payments, email and settings
 
@@ -446,9 +597,10 @@ tariff and coupon; nothing is invented and no edit is seeded.
 Playwright drives the real stack in a browser: a customer buys two seats and the door admits one ticket once, a customer
 cancels one of two seats and keeps the other, the box office draws a hall, schedules a film in it and the door admits a
 ticket for it, the back button asks before an unsaved drawing is left, door staff created in the panel lose access as
-soon as their account is deactivated, and no page overflows at 375 px, with the widest plan in the editor too. The `e2e`
-job in CI runs them on every pull request. Locally, start a throwaway stack (its own project name and database volume,
-no demo catalogue) and point the specs at it:
+soon as their account is deactivated, the door goes on without a connection (after a reload, with two phones and with
+two tabs) and the server records each ticket used once, and no page overflows at 375 px, with the widest plan in the
+editor too. The `e2e` job in CI runs them on every pull request. Locally, start a throwaway stack (its own project name
+and database volume, no demo catalogue) and point the specs at it:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
@@ -458,8 +610,9 @@ docker compose -p seatline-e2e down -v
 
 The stack uses the same ports as the development one (stop it first with `docker compose stop`). Start from a fresh
 stack for every run: the specs schedule their screenings in Hall 1, so a second run soon after the first collides
-with it. `E2E_BASE_URL` and `E2E_API_URL` default to `http://localhost:4173` and `http://localhost:8080`;
-`PLAYWRIGHT_CHROMIUM_EXECUTABLE` points at an already installed Chromium.
+with it, and each run of `offline-door.spec.ts` adds 3 halls to a cinema that stops at 20. `E2E_BASE_URL` and
+`E2E_API_URL` default to `http://localhost:4173` and `http://localhost:8080`; `PLAYWRIGHT_CHROMIUM_EXECUTABLE` points at
+an already installed Chromium.
 
 ### Screenshots and GIF
 
@@ -506,9 +659,16 @@ docker compose up -d --no-build
 
 - `POST /api/auth/register` creates a **customer**, `POST /api/auth/login` returns a 15-minute access token (JWT) and
   a 7-day refresh token.
-- Refresh tokens are stored **hashed** (SHA-256) and are **single-use**: `POST /api/auth/refresh` rotates them.
-  Re-using an already rotated token is treated as theft and revokes the user's whole token family (except for the
-  shared accounts of a [public demo](#public-demo-mode)).
+- Refresh tokens are stored **hashed** (SHA-256) and `POST /api/auth/refresh` rotates them: each one is used once, with
+  one exception. For 60 seconds, and only while its replacement has not been used, the old token is accepted again.
+  Without it, a phone that loses the answer to a renewal would look like a thief and be signed out in the middle of a
+  shift. The cost is that a token stolen in that minute could also be renewed. Any other re-use of a rotated token is
+  treated as theft and revokes every refresh token of the account (except for the shared accounts of a [public
+  demo](#public-demo-mode)).
+- The minute only covers a brief loss of connection. If the answer to a renewal is lost and the phone stays without a
+  connection for longer, its next renewal is refused and closes every session of that account: this phone is signed out
+  at once and the others within 15 minutes, when their access tokens expire. Signing out on that phone after the minute
+  does the same. At the door nobody's admissions are lost: they stay on each phone and are sent after signing in again.
 - Login, register and refresh are rate-limited per IP, and 5 wrong passwords lock the account for 5 minutes. Door
   validation is rate-limited per user (120 per minute by default), and holds, quotes and checkouts share a per-user
   limit (30 per minute by default), which also stops coupon codes being guessed through checkout's 409 reasons.
@@ -534,7 +694,7 @@ docker compose up -d --no-build
 | Orders and payment | `POST /api/holds/{holdId}/checkout`, `GET /api/orders/{id}` (signed in); `POST /api/payments/stripe/webhook` (Stripe only, signed); `POST /api/orders/{id}/cancel` (owner, until 2 h before the screening: full refund); `POST /api/payments/simulated/{orderId}/pay` and `/cancel` (simulated gateway only) |
 | Tickets and email | `GET /api/tickets`, `GET /api/tickets/{id}/qr.svg`, `GET /api/orders/{id}/tickets.pdf`, `GET /api/orders/{id}/email` (signed in, owner only, 404 otherwise) |
 | Live seat map | SignalR hub `/hubs/seats` (`Watch` / `Unwatch`, event `SeatsChanged`); staff only: `WatchOccupancy` / `UnwatchOccupancy`, event `OccupancyChanged` |
-| Door (validator or admin) | `POST /api/door/validate`, `GET /api/door/screenings` |
+| Door (validator or admin) | `POST /api/door/validate` (optional `scanId`: repeating it answers the same), `GET /api/door/screenings?date=`, `GET /api/door/tickets?date=` (the day's list for the phone), `POST /api/door/offline-scans` (up to 200 admissions made without a connection, one result each) |
 | Counter sales (admin) | `POST /api/admin/counter-sales` (sell a held selection, cash or card), `POST /api/admin/counter-sales/quote`, `GET /api/admin/orders/{id}/tickets.pdf` |
 | Public demo | `GET /api/demo` (public: whether this is a public demo and when it resets next), `POST /api/demo/reset` (header `X-Demo-Reset-Key`; 404 outside a public demo or without a key) |
 | Users (admin) | `GET /api/admin/users?search=&role=&page=` (accounts, 50 per page with the total), `POST /api/admin/users` (create box office or door staff), `PUT /api/admin/users/{id}/role`, `POST /api/admin/users/{id}/deactivate`, `POST /api/admin/users/{id}/activate` |
@@ -592,10 +752,11 @@ email?".
 - **What is recorded.** Creating, editing and deleting films; creating, editing and cancelling screenings; creating,
   editing, activating, deactivating and deleting halls; creating, editing, activating and deactivating tariffs and
   coupons; box office cancels of an order; counter sales; creating staff accounts, changing roles, deactivating and
-  reactivating accounts; the order cancels the system makes when a confirmation email cannot be delivered; and email
-  retries. Each entry stores who (the staff member's name at that moment, or the system), what, the subject's label (a
-  film title, a coupon code, an order code, a person's name but never their email) and, for edits, each field's before
-  and after value. Long texts (synopsis, poster) are listed as changed, not shown.
+  reactivating accounts; the order cancels the system makes when a confirmation email cannot be delivered; email
+  retries; and, from the door without a connection, tickets let in twice or although cancelled, and admissions sent by
+  somebody other than who made them. Each entry stores who (the staff member's name at that moment, or the system),
+  what, the subject's label (a film title, a coupon code, an order code, a person's name but never their email) and, for
+  edits, each field's before and after value. Long texts (synopsis, poster) are listed as changed, not shown.
 - **What is not.** Reads, sign-ins, customer purchases and customer cancels (those are orders, visible in Purchases),
   and a save that changes nothing. Entries are append-only: no endpoint edits or deletes them.
 - **Same transaction.** An entry is added to the same `DbContext` as the change it describes and committed with it, so a
@@ -787,13 +948,13 @@ docker-compose.demo.yml  Override to rehearse the public demo mode: own project 
   - [x] **10d. Users and roles** (done 22/12/2026): the box office creates staff, changes roles and deactivates accounts, effective on the next request, with demo accounts locked and every change in the activity log
 - [x] **11. Several halls and plan editor** (done 23/12/2026): as many halls as the cinema has, each with its own plan, drawn cell by cell in the box office; screenings, seat maps, tickets, the door and the sales figures know their hall, and the demo cinema has three
 - [x] **12. Best-selling seats map** (done 23/12/2026): the overview draws the plan of each hall with every seat as dark as the share of the period's screenings it was sold in, with the rows that sell most and least, a detail per seat and a table
+- [x] **13. Offline door** (done 26/12/2026): the door goes on checking tickets without a connection from the day's list on the phone, opens again after a reload, sends each admission once when the connection returns and reports the tickets let in twice
 
 ### Next (phase 2 and later)
 
 Deliberately left out of the blocks above, so the demo does not offer them yet:
 
 - Door staff assigned to one hall.
-- Offline door validation (scanning without a connection and syncing later).
 - Several API instances (SignalR backplane, distributed locks for the background workers).
 
 ## License

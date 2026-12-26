@@ -2,8 +2,13 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { doorApi, doorKeys, type DoorScreening } from '../lib/door'
+import { memoryStore } from '../lib/offlineDoor/memoryStore'
+import { createDoorSession } from '../lib/offlineDoor/session'
+import { savedPage } from '../lib/offlineDoor/testKit'
+import { thisPhone } from '../lib/offlineDoor/thisPhone'
 import { mountAdmin, setValue } from './admin/adminTestKit'
 import { DoorPage } from './DoorPage'
+import { person, signedIn } from './doorTestKit'
 
 vi.mock('../components/QrScanner', () => ({ QrScanner: () => null }))
 vi.mock('../lib/useOccupancyUpdates', () => ({ useOccupancyUpdates: () => {} }))
@@ -26,6 +31,11 @@ const late3 = screening('late3', 'Hall 3', '21:00', '23:00')
 let kit: ReturnType<typeof mountAdmin>
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  // Only the choice of the screening is tested here: the phone has no list and none arrives.
+  thisPhone.session = createDoorSession(memoryStore())
+  thisPhone.pageSaver = savedPage()
+  vi.spyOn(doorApi, 'tickets').mockReturnValue(new Promise(() => {}))
+  vi.spyOn(doorApi, 'screenings').mockReturnValue(new Promise(() => {}))
   kit = mountAdmin()
 })
 afterEach(() => {
@@ -37,7 +47,7 @@ afterEach(() => {
 function open(time: string, list: DoorScreening[]) {
   vi.setSystemTime(at(time))
   kit.client.setQueryData(doorKeys.screenings(DAY), list)
-  kit.render(<DoorPage />)
+  kit.render(signedIn(person('Sara'), <DoorPage />))
 }
 const select = () => kit.container.querySelector('select')!
 async function settle() {

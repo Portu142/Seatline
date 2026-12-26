@@ -107,11 +107,17 @@ describe('createDuplicateFilter', () => {
     expect(accept('A', 5_000)).toBe(false)
   })
 
-  test('reset forgets the last code so it can be retried at once', () => {
+  test('after an error the same code waits for the pause, though it stays in view, and another goes at once', () => {
     const accept = createDuplicateFilter()
     expect(accept('A', 0)).toBe(true)
-    accept.reset()
-    expect(accept('A', 100)).toBe(true)
+    accept.retryAt(2_100)
+    expect(accept('A', 100)).toBe(false)
+    expect(accept('A', 2_000)).toBe(false)
+    expect(accept('A', 2_100)).toBe(true)
+    expect(accept('A', 2_200)).toBe(false)
+    accept.retryAt(4_200)
+    expect(accept('B', 2_300)).toBe(true)
+    expect(accept('B', 4_500)).toBe(false)
   })
 })
 
@@ -125,6 +131,16 @@ describe('verdictView', () => {
     otherScreening: null,
   }
   const now = new Date('2026-12-04T18:00:00Z')
+
+  test('a ticket that the phone does not have is a doubt to solve at the box office, with the time of its list', () => {
+    const listAt = '2026-12-24T18:42:00Z'
+    expect(verdictView({ ...base, result: 'NotValid', reason: 'not_in_list', listAt }, now)).toEqual({
+      tone: 'warn',
+      title: 'Not on this phone’s list',
+      detail: t.door.notInListWhy('19:42'),
+      stays: true,
+    })
+  })
 
   test('verdictView maps each result and reason to tone and copy', () => {
     expect(verdictView({ ...base, result: 'Valid', ticket: { id: 't', row: 'F', number: 12 } }, now)).toEqual({

@@ -39,6 +39,14 @@ public sealed class Ticket
 
     public Guid? UsedByUserId { get; set; }
 
+    /// <summary>The scan that admitted it, as identified by the phone; null when the phone sent no id.</summary>
+    public Guid? UsedScanId { get; set; }
+
+    /// <summary>
+    /// The name the phone gave for who scanned it, when somebody else (<see cref="UsedByUserId"/>) sent the scan.
+    /// </summary>
+    public string? UsedReportedBy { get; set; }
+
     /// <summary>The refund record this ticket belongs to once it is cancelled (or covered by a refund); null otherwise.</summary>
     public Guid? RefundId { get; set; }
 

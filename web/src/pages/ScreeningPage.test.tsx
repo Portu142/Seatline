@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router'
+import { t } from '../i18n'
 import { queryKeys } from '../lib/catalog'
 import type { ScreeningDetail, SeatMap } from '../lib/purchase'
 import { mountAdmin } from './admin/adminTestKit'
 import { ScreeningPage } from './ScreeningPage'
 
-vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ status: 'anonymous' }) }))
+const auth = vi.hoisted(() => ({ status: 'anonymous' }))
+vi.mock('../auth/useAuth', () => ({ useAuth: () => auth }))
 vi.mock('../lib/useSeatUpdates', () => ({ useSeatUpdates: () => {} }))
 
 const screening: ScreeningDetail = {
@@ -39,7 +42,7 @@ beforeEach(() => {
 })
 afterEach(() => kit.unmount())
 
-test('the title line and the map say which hall it is', () => {
+const open = () => {
   kit.client.setQueryData(queryKeys.screening('s1'), screening)
   kit.client.setQueryData(queryKeys.seatMap('s1'), seatMap)
   kit.render(
@@ -49,6 +52,19 @@ test('the title line and the map say which hall it is', () => {
       </Routes>
     </MemoryRouter>,
   )
+}
+
+test('the title line and the map say which hall it is', () => {
+  open()
   expect([...kit.container.querySelectorAll('header span')].map((span) => span.textContent)).toContain('Hall 3')
   expect(kit.container.querySelector('svg[role="group"]')?.getAttribute('aria-label')).toBe('Seat map of Hall 3')
+})
+
+test('when nobody answered about the session, somebody with a seat is asked to sign in, as if signed out', async () => {
+  auth.status = 'offline'
+  open()
+  const seat = kit.container.querySelector('svg[role="group"] [role=button]')!
+  await act(async () => void seat.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  auth.status = 'anonymous'
+  expect(kit.container.textContent).toContain(t.screening.signInFirst)
 })
