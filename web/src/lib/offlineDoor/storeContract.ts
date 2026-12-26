@@ -149,6 +149,27 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
     })
   })
 
+  describe(`${name}: a list marked to be deleted`, () => {
+    test('one that has taken its place stays, whoever comes late to delete it; the next mark is for it', async () => {
+      const openTab = await openPhone()
+      const store = openTab()
+      await save(store, await dayList())
+      const { turn } = await store.beginList()
+      expect(await store.saveList(await dayList(), 0, turn, NOW, 'mark-1')).toBe(true)
+      expect(await openTab().clearList('mark-1')).toBe(false)
+      expect(await store.readList(NOW)).not.toBeNull()
+      expect(await openTab().clearList('mark-2')).toBe(true)
+      expect(await store.readList(NOW)).toBeNull()
+    })
+
+    test('without a mark it is always deleted', async () => {
+      const store = (await openPhone())()
+      await save(store, await dayList())
+      expect(await store.clearList()).toBe(true)
+      expect(await store.readList(NOW)).toBeNull()
+    })
+  })
+
   describe(`${name}: admissions`, () => {
     test('one marks the ticket, counts as inside and waits to be sent', async () => {
       const openTab = await openPhone()

@@ -387,10 +387,12 @@ with the time of its list; until then it says what is missing.
   applies the server's rules in the server's order, by the server's clock even if its own is wrong, and tries the server
   again every 10 seconds. A ticket it does not have is "Not on this phone's list" and is not let in.
 - **Reloading.** A small service worker, limited to `/door`, opens the door page again without a connection. The other
-  pages need one and say so. It opens only while the session of the person who signed in is valid: 7 days from the last
+  pages need one and say so. The saved page also opens when the host answers with an error or a notice of its own. It
+  opens only while the session of the person who signed in is valid: 7 days from the last
   time the phone had a connection and renewed it, or until they sign out.
-- **Coming back.** The phone goes on deciding until its admissions are sent, in order. Each is recorded with the time of
-  the scan and the name of who made it. Every scan has its own id, so when an answer is lost and the scan is sent again
+- **Coming back.** The phone goes on deciding until its admissions are sent, in order, except that those of a ticket
+  that is locked in the database are left for the end. Each is recorded with the time of the scan and the name of who
+  made it. Every scan has its own id, so when an answer is lost and the scan is sent again
   it still counts once.
 - **Admissions to check.** A ticket that another phone also let in, or that had been cancelled, is shown at the door
   until staff press "Got it", and stays in **Activity** (kind: Door).
@@ -405,9 +407,9 @@ with the time of its list; until then it says what is missing.
 - One rare case with a connection: the server admits a ticket but the answer is lost, and the phone cannot decide either
   (it has no list yet, or the ticket is newer than its list). The next time that code is shown on that phone it is let
   in, since it is normally the same guest trying again. A copy shown first would get in once.
-- When the phone's storage cannot be read, the server decides, and it does not know what the phone has not sent. A copy
-  of a ticket let in without a connection before a reload, or in another tab, can then get in. It is reported later as
-  let in twice.
+- When the phone's storage cannot be read, not even at a second try, the server decides, and it does not know what the
+  phone has not sent. A copy of a ticket let in without a connection before a reload, or in another tab, can then get
+  in. It is reported later as let in twice. The page warns when it noted that admissions were waiting.
 - If the connection is lost just as the phone renews its session and does not come back within 60 seconds, the next
   renewal is refused and closes every session of that account, on all its phones. Signing out on that phone after those
   60 seconds does the same. No admissions are lost: sign in again on each phone and they are sent. Give each person at

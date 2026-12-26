@@ -684,8 +684,14 @@ describe('whoDecides', () => {
     expect(await whoDecides(store, true)).toBe('phone')
   })
 
-  test('a store that cannot say gives the turn to the server at once', async () => {
+  test('a store that cannot say gives the turn to the server', async () => {
     expect(await whoDecides(failing(new DoorStoreError('gone')), true)).toBe('server')
+  })
+
+  test('but one read that fails is only that: it is read again', async () => {
+    await checkOffline(store, check(1), NOW)
+    const waiting = vi.fn(store.waiting).mockRejectedValueOnce(new DoorStoreError('once'))
+    expect(await whoDecides({ ...store, waiting }, true)).toBe('phone')
   })
 
   test('and so does one that has failed, but only with a connection', async () => {

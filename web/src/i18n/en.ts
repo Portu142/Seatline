@@ -440,6 +440,8 @@ export const en = {
       unsent: 'Some admissions could not be sent yet. This phone will try again.',
       /** `names` when some are of another person. */
       waiting: (n: number, names: string | null) => `${admissions(n)}${names ? ` by ${names}` : ''} to send.`,
+      /** The phone cannot read them, so the server checks the tickets without knowing. */
+      mayWait: (n: number) => `${admissions(n)} may not have been sent. A copy of one of those tickets could get in.`,
       send: 'Send',
       sending: 'Sending…',
       allSent: 'All sent.',

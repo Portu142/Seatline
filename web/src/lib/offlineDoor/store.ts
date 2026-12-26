@@ -38,9 +38,16 @@ export interface DoorStore {
    * Stores the list asked for in `turn`, unless one of a later turn is stored or the list was deleted since. It frees
    * what this phone admitted before that turn, which it has if the server did. What waits to be sent is never freed.
    * A list of another day is refused while the stored one is in use, except for the clock; when it takes its place, the
-   * ids of checks at screenings that it does not have are deleted. Returns whether it was stored.
+   * ids of checks at screenings that it does not have are deleted. `mark` is the one that said, before asking for it, that
+   * the list of then had to be deleted: this one takes its place. Returns whether it was stored.
    */
-  saveList(list: DoorTicketList, clockOffset: number, turn: number, now?: number): Promise<boolean>
+  saveList(
+    list: DoorTicketList,
+    clockOffset: number,
+    turn: number,
+    now?: number,
+    mark?: string | null,
+  ): Promise<boolean>
   /**
    * Lets somebody in without the server: marks the ticket used and queues the scan to be sent. Not if this phone had let
    * somebody in with it, the list says that another scan used it, or the id is no longer the one of `scanIdFor`.
@@ -76,8 +83,11 @@ export interface DoorStore {
   conflicts(): Promise<DoorConflict[]>
   /** Closes the conflict of a scan, by its id. */
   closeConflict(id: string): Promise<void>
-  /** Deletes the list, for signing out. What waits to be sent and the conflicts stay. */
-  clearList(): Promise<void>
+  /**
+   * Deletes the list, for signing out. What waits to be sent and the conflicts stay. With the `mark` that asked for it, a
+   * list that has taken the place of the marked one is not deleted. Returns whether there is no list now.
+   */
+  clearList(mark?: string | null): Promise<boolean>
 }
 
 export const DOOR_TABLES = ['state', 'admissions', 'scanIds', 'conflicts'] as const
@@ -130,7 +140,8 @@ const scanKey = (hash: string, screeningId: string) => `${hash} ${screeningId}`
 
 /**
  * Counts turns in table `state`: `turn` is the last one given and `listTurn` the one of the list stored or deleted. Its
- * other key, `day`, is the day of the last list stored, and stays when that is deleted.
+ * other keys are `day`, the day of the last list stored, which stays when that is deleted, and `replaced`, the last mark
+ * whose list was replaced.
  */
 async function nextTurn(tx: DoorTransaction): Promise<number> {
   const turn = ((await tx.get<number>('state', 'turn')) ?? 0) + 1
@@ -221,7 +232,7 @@ export function createDoorStore(run: RunTransaction): DoorStore {
         return { turn: await nextTurn(tx), date: row && !isOver(row, now) ? row.list.date : null }
       }),
 
-    saveList: (list, clockOffset, turn, now = Date.now()) =>
+    saveList: (list, clockOffset, turn, now = Date.now(), mark = null) =>
       run('readwrite', async (tx) => {
         if (turn <= ((await tx.get<number>('state', 'listTurn')) ?? 0)) return false
         const stored = await tx.get<ListRow>('state', 'list')
@@ -244,6 +255,7 @@ export function createDoorStore(run: RunTransaction): DoorStore {
         await tx.put('state', 'day', list.date)
         await tx.put('state', 'list', { list, clockOffset } satisfies ListRow)
         await tx.put('state', 'listTurn', turn)
+        if (mark !== null) await tx.put('state', 'replaced', mark)
         // The browser may have emptied the store since the turn was given: the next ones still have to be later.
         if (turn > ((await tx.get<number>('state', 'turn')) ?? 0)) await tx.put('state', 'turn', turn)
         for (const row of await tx.getAll<AdmissionRow>('admissions')) {
@@ -370,13 +382,15 @@ export function createDoorStore(run: RunTransaction): DoorStore {
       await run('readwrite', (tx) => tx.delete('conflicts', id))
     },
 
-    clearList: () =>
+    clearList: (mark = null) =>
       run('readwrite', async (tx) => {
+        if (mark !== null && (await tx.get<string>('state', 'replaced')) === mark) return false
         await tx.delete('state', 'list')
         await tx.put('state', 'listTurn', await nextTurn(tx))
         for (const row of await tx.getAll<AdmissionRow>('admissions')) {
           if (row.code === null) await tx.delete('admissions', row.codeHash)
         }
+        return true
       }),
   }
 }

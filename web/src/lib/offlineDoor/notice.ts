@@ -27,7 +27,9 @@ function waitingNote(waiting: OfflineScan[], staffId: string): string | undefine
 export function noticeOf(state: DoorState, staffId: string, saved: SavedPage): Notice {
   const { connected, storeFailed, list, waiting, prepared } = state
   const copy = t.door.offline
-  const note = waitingNote(waiting, staffId)
+  // It is the server that decides then, and it does not know them.
+  const unread = connected && storeFailed && state.unread > 0
+  const note = unread ? copy.mayWait(state.unread) : waitingNote(waiting, staffId)
   const listNote = list ? copy.listOf(formatCinemaTime(list.asOf)) : undefined
   const both = [listNote, note].filter(Boolean).join(' ')
   if (!connected) {

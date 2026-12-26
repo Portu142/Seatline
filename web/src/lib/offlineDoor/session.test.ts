@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { t } from '../../i18n'
 import { ApiError } from '../api'
 import type { TicketVerdict } from '../door'
 import { CHECK_LIMIT_MS } from './check'
 import { memoryStore } from './memoryStore'
-import { isListToForget, markListToForget, waitingHint } from './marks'
+import { forgetMark, isListToForget, markListToForget, waitingHint } from './marks'
 import { noticeOf } from './notice'
 import { ALL_SENT_MS, createDoorSession, LIST_EVERY_MS, NoListError, RETRY_EVERY_MS, type DoorSession } from './session'
 import type { DoorStore } from './store'
@@ -1221,6 +1222,52 @@ describe('somebody signed out and the page closed before the list was deleted', 
     expect(await store.readList()).toBeNull()
   })
 
+  test('a page that closed with the new list stored and the mark still there: the next one keeps the list', async () => {
+    stop()
+    markListToForget()
+    const mark = forgetMark()!
+    const { turn } = await store.beginList()
+    await store.saveList(await dayList(), 0, turn, undefined, mark)
+    api.down()
+    await open()
+    expect(isListToForget()).toBe(false)
+    expect(door.state().list).not.toBeNull()
+    expect(await result(1)).toBe('Valid')
+  })
+
+  test('the deletion of another tab that comes late does not take the new list away', async () => {
+    stop()
+    markListToForget()
+    let go!: () => void
+    const late = new Promise<void>((resolve) => (go = resolve))
+    const slow = createDoorSession({ ...store, clearList: (mark) => late.then(() => store.clearList(mark)) }, api)
+    const deleting = slow.forgetList()
+    await open({ ...store, clearList: () => Promise.reject(new DoorStoreError('no')) })
+    expect(door.state().list).not.toBeNull()
+    go()
+    await deleting
+    expect(await store.readList()).not.toBeNull()
+    expect(slow.state().list).not.toBeNull()
+  })
+
+  test('somebody signs out again during the deletion of the one before: theirs is deleted too', async () => {
+    markListToForget()
+    let go!: () => void
+    const late = new Promise<void>((resolve) => (go = resolve))
+    const clearList = vi.fn(store.clearList).mockImplementationOnce(async () => {
+      await late
+      return false
+    })
+    const other = createDoorSession({ ...store, clearList }, api)
+    const deleting = other.forgetList()
+    markListToForget()
+    void other.forgetList()
+    go()
+    await deleting
+    expect(isListToForget()).toBe(false)
+    expect(await store.readList()).toBeNull()
+  })
+
   test('a list that the phone refuses does not take its place', async () => {
     stop()
     markListToForget()
@@ -1260,6 +1307,44 @@ test('signing out deletes the list, also one on its way, and keeps what waits', 
   expect(await store.readList()).toBeNull()
   expect(door.state().list).toBeNull()
   expect(await door.waiting()).toHaveLength(1)
+})
+
+describe('after a reload with admissions to send, the phone cannot read them', () => {
+  /** How many of the next reads fail. */
+  let failures: number
+  const failing = () => ({
+    ...store,
+    waiting: async () => {
+      if (failures-- > 0) throw new DoorStoreError('no')
+      return store.waiting()
+    },
+  })
+  beforeEach(async () => {
+    api.down()
+    await result(1)
+    stop()
+    api.up()
+    api.sendOfflineScans.mockResolvedValue([])
+    api.validate.mockClear()
+    failures = Infinity
+  })
+
+  test('once more when a ticket is checked: it reads again, and a copy of the ticket does not get in', async () => {
+    await open(failing())
+    failures = 1
+    expect(await result(1)).toBe('AlreadyUsed')
+    expect(api.validate).not.toHaveBeenCalled()
+  })
+
+  test('at all: the server decides, and the staff are told what may not have been sent', async () => {
+    await open(failing())
+    expect(await result(2)).toBe('Valid')
+    expect(api.validate).toHaveBeenCalledTimes(1)
+    expect(noticeOf(door.state(), staff.id, PAGE_SAVED)).toMatchObject({
+      tone: 'warn',
+      note: t.door.offline.mayWait(1),
+    })
+  })
 })
 
 describe('signed out in another tab', () => {

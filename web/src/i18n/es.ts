@@ -407,6 +407,8 @@ export const es: Messages = {
       unsent: 'Aún no se ha podido enviar todo. Este móvil lo volverá a intentar.',
       waiting: (n: number, names: string | null) =>
         `${validated(n)}${names ? ` por ${names}` : ''}, ${n === 1 ? 'pendiente' : 'pendientes'} de enviar.`,
+      mayWait: (n: number) =>
+        `Puede quedar sin enviar: ${validated(n)}. Una copia de una de esas entradas podría pasar.`,
       send: 'Enviar',
       sending: 'Enviando…',
       allSent: 'Todo enviado.',
