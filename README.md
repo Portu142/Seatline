@@ -381,7 +381,7 @@ with the time of its list; until then it says what is missing.
 
 - **What the phone keeps.** The day's tickets, downloaded when the door opens and every minute while it is on screen:
   seat, type, status, who let each one in, and a SHA-256 of its code. No customer names, emails or prices, and no QR can
-  be made from it. The fullest day of the demo cinema, 702 tickets, is a download of 213 KB each time.
+  be made from it. The fullest day of the demo cinema, 702 tickets, is 213 KB, sent compressed as about 32 KB each time.
 - **When the phone decides.** When the server cannot be reached, fails (5xx) or takes more than 4 seconds. The phone then
   applies the server's rules in the server's order, by the server's clock even if its own is wrong, and tries the server
   again every 10 seconds. A ticket it does not have is "Not on this phone's list" and is not let in.

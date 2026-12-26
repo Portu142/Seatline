@@ -182,6 +182,8 @@ services.AddScoped<DoorValidation>();
 services.AddScoped<OccupancyQueries>();
 services.AddScoped<DoorTickets>();
 services.AddScoped<OfflineScans>();
+// Also over https: the list repeats nothing of the request that could be used to guess a secret in it.
+services.AddResponseCompression(options => options.EnableForHttps = true);
 services.AddScoped<SalesQueries>();
 services.AddScoped<OverviewQueries>();
 services.AddScoped<SeatSalesQueries>();
@@ -304,6 +306,10 @@ if (app.Configuration.GetValue("Swagger:Enabled", true))
     });
 }
 
+// Only the door's list, which every phone downloads each minute: some 210 KB, 32 compressed.
+app.UseWhen(
+    context => context.Request.Path.StartsWithSegments("/api/door/tickets"),
+    list => list.UseResponseCompression());
 app.UseCors();
 app.UseMiddleware<DemoPauseMiddleware>();
 app.UseAuthentication();

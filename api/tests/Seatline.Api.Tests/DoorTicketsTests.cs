@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -82,6 +83,55 @@ public sealed class DoorTicketsTests(SeatlineApiFactory factory)
     private Task<List<Ticket>> BuyGeneralAsync(
         WebApplicationFactory<Program> host, Guid screeningId, params string[] seats) =>
         BuyAsync(host, screeningId, [.. seats.Select(s => (s, DefaultTicketTypes.GeneralId))]);
+
+    [Theory]
+    [InlineData("http://localhost", null, "gzip")]
+    [InlineData("http://localhost", null, "br")]
+    [InlineData("https://localhost", null, "gzip")]
+    // A proxy that ends the TLS, as nginx does.
+    [InlineData("http://localhost", "https", "br")]
+    public async Task The_list_is_sent_compressed_to_whom_accepts_it(string address, string? forwarded, string encoding)
+    {
+        using var door = await factory.CreateClientAsAsync(Validator);
+        using var plain = await door.GetAsync("/api/door/tickets", Ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{address}/api/door/tickets");
+        request.Headers.Add("Accept-Encoding", encoding);
+        if (forwarded is not null)
+        {
+            request.Headers.Add("X-Forwarded-Proto", forwarded);
+        }
+
+        using var response = await door.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal([encoding], response.Content.Headers.ContentEncoding);
+        Assert.Contains("Accept-Encoding", response.Headers.Vary);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        await using var body = await response.Content.ReadAsStreamAsync(Ct);
+        await using Stream text = encoding == "br"
+            ? new BrotliStream(body, CompressionMode.Decompress)
+            : new GZipStream(body, CompressionMode.Decompress);
+        var list = await JsonSerializer.DeserializeAsync<DoorTicketsDto>(text, JsonSerializerOptions.Web, Ct);
+        Assert.NotNull(list);
+        Assert.Empty(plain.Content.Headers.ContentEncoding);
+    }
+
+    [Theory]
+    [InlineData("/api/door/screenings")]
+    [InlineData("/api/movies")]
+    [InlineData("/api/auth/me")]
+    [InlineData("/openapi/v1.json")]
+    public async Task No_other_route_is_compressed(string path)
+    {
+        using var door = await factory.CreateClientAsAsync(Validator);
+        door.DefaultRequestHeaders.Add("Accept-Encoding", "gzip, br");
+
+        using var response = await door.GetAsync(path, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Empty(response.Content.Headers.ContentEncoding);
+        Assert.DoesNotContain("Accept-Encoding", response.Headers.Vary);
+    }
 
     private string CodeOf(Ticket ticket) => factory.Services.GetRequiredService<TicketCodes>().Create(ticket.Id);
 
