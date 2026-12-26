@@ -228,21 +228,63 @@ test('a version that can never be saved is still opened: the site is not stuck o
   await tell('save')
   publish(2)
   full = (path) => path === '/assets/index-2.js'
-  expect(await text(open())).toBe(html(2))
   // Unless something else did not arrive either.
+  const arrives = site.get('/assets/door-2.js')!
   site.set('/assets/door-2.js', () => Promise.reject(new TypeError('Failed to fetch')))
   expect(await text(open())).toBe(html(1))
+  site.set('/assets/door-2.js', arrives)
+  expect(await text(open())).toBe(html(2))
   expect([...stored.keys()]).toEqual(['seatline-door-v1'])
   full = null
   // A deployment from before the door worked offline has no list. A server that fails may have it.
-  publish(2)
+  publish(3)
   for (const list of [reply('<html>', 'text/html'), reply('', 'text/html', 404)]) {
     site.set('/door-assets.json', list)
-    expect(await text(open())).toBe(html(2))
+    expect(await text(open())).toBe(html(3))
   }
   site.set('/door-assets.json', reply('', 'text/html', 503))
   expect(await text(open())).toBe(html(1))
 })
+
+for (const where of ['on the phone', 'in the worker, if not even that fits']) {
+  test(`a version that did not fit is remembered ${where}, and opened at once from then on`, async () => {
+    await tell('save')
+    vi.useFakeTimers()
+    publish(2)
+    full = (path) => path === '/assets/index-2.js' || (where !== 'on the phone' && !path.startsWith('/assets/'))
+    // Without an ETag every try brings it whole, and that takes longer than the page is waited for.
+    const file = site.get('/assets/index-2.js')!
+    site.set('/assets/index-2.js', () => new Promise((resolve) => setTimeout(() => resolve(file()), 10_000)))
+    const first = text(open())
+    await vi.advanceTimersByTimeAsync(4_100)
+    expect(await first).toBe(html(1))
+    await vi.advanceTimersByTimeAsync(10_000)
+    // The browser ends an idle worker, and starts it again for the next page.
+    if (where === 'on the phone') start(source)
+    asked = []
+    expect(await text(open())).toBe(html(2))
+    expect(asked).toEqual(['/door'])
+
+    // The one before is still there for when there is no connection.
+    const site2 = site
+    disconnect()
+    expect(await text(open())).toBe(html(1))
+    // The open page tries to save it again, and there is space now.
+    site = site2
+    site.set('/assets/index-2.js', file)
+    full = null
+    expect(await tell('save')).toEqual(whole)
+    await vi.advanceTimersByTimeAsync(61_000)
+    await tell('save')
+    expect([...stored.keys()]).toEqual(['seatline-door-v2'])
+    // Another one is not taken for it.
+    publish(3)
+    site.set('/assets/index-3.js', () => new Promise(() => {}))
+    const third = text(open())
+    await vi.advanceTimersByTimeAsync(4_100)
+    expect(await third).toBe(html(2))
+  })
+}
 
 test('a browser that cannot read what it saved opens the page of the server', async () => {
   await tell('save')

@@ -12,6 +12,8 @@ const PREFIX = 'seatline-door-'
 const PAGE = '/door'
 const LIST = '/door-assets.json'
 const ICON = '/favicon.svg'
+/** In the cache of the version that is in use: the files of the page of a newer one that did not fit on the phone. */
+const TOO_BIG = '/door-too-big.json'
 
 /** How long the page of the server is waited for, with all its files, when there is one saved. */
 const PAGE_LIMIT_MS = 4_000
@@ -22,6 +24,9 @@ const OPENING_MS = 60_000
 
 /** When each version was last opened. */
 const openedAt = new Map()
+
+/** The same as `TOO_BIG`, for when not even that fits. */
+let tooBig = null
 
 // Any version of this worker can serve any version of the page, so a new one takes over at once.
 self.addEventListener('install', () => void self.skipWaiting())
@@ -73,11 +78,14 @@ async function openPage(event) {
 async function canOpen(event, answer, limit) {
   const type = answer.headers.get('content-type') ?? ''
   if (!answer.ok || !type.includes('text/html')) return true
-  if (!(await newestWhole())) return true
+  const before = await newestWhole()
+  if (!before) return true
   const html = await Promise.race([answer.clone().text(), limit]).catch(() => null)
   if (html === null) return false
   const files = filesIn(html)
   if (await isSaved(files)) return true
+  // Bringing it all again would only end in the version before, each time. The page still tries, once it is open.
+  if (await isTooBig(files, before)) return true
   const saving = alone(saveVersion).then(
     () => null,
     (error) => error,
@@ -99,6 +107,23 @@ async function isSaved(files) {
     return true
   }
   return false
+}
+
+const sameFiles = (files, others) => files.join() === others?.join()
+
+async function isTooBig(files, before) {
+  if (sameFiles(files, tooBig)) return true
+  const noted = await (await caches.open(before)).match(TOO_BIG, { ignoreVary: true })
+  return Boolean(noted) && sameFiles(files, await noted.json())
+}
+
+/** Remembers the files of a page that did not fit. What it had saved is deleted by now, so there should be some space. */
+async function rememberTooBig(files) {
+  tooBig = files
+  const before = await newestWhole()
+  if (!before) return
+  const note = new Response(JSON.stringify(files), { headers: { 'content-type': 'application/json' } })
+  await (await caches.open(before)).put(TOO_BIG, note)
 }
 
 async function openFile(request, path) {
@@ -151,11 +176,10 @@ async function saveVersion() {
   if (!(await wholeList(name))) {
     const cache = await caches.open(name)
     const files = [...list.page, ...list.reader]
+    let used = []
     try {
       const page = await download(PAGE, true)
-      const used = [...(await page.clone().text()).matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(
-        ([, path]) => path,
-      )
+      used = filesIn(await page.clone().text())
       // In the middle of a deployment the page can be of another version than the list.
       if (used.length === 0 || !used.every((path) => list.page.includes(path))) throw new Error('Two versions at once.')
 
@@ -173,7 +197,9 @@ async function saveVersion() {
     } catch (error) {
       // The files that did arrive are used by the next try, unless they take the space that the admissions need.
       if (isFull(error) || isFull(error.cause)) await caches.delete(name)
-      throw isFull(error) ? unsavable('No space.') : error
+      if (!isFull(error)) throw error
+      await rememberTooBig(used).catch(() => undefined)
+      throw unsavable('No space.')
     }
   }
   await tidy(name, true)
