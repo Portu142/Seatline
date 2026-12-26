@@ -90,6 +90,7 @@ test('the layout puts the strip, a labelled region, above the header and keeps t
     user: null,
     login: vi.fn(),
     logout: vi.fn(),
+    retry: async () => {},
     hasRole: () => false,
   }
   kit.render(

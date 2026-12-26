@@ -1,8 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test as always, vi } from 'vitest'
 
-const source = readFileSync(join(import.meta.dirname, '../public/door-sw.js'), 'utf8')
+const read = (path: string) => readFileSync(join(import.meta.dirname, path), 'utf8')
+const source = read('../public/door-sw.js')
+const emergency = read('../emergency/door-sw.js')
+/** With the emergency worker published (see docs/deployment.md) there is nothing of the usual one to test. */
+const test = always.skipIf(source === emergency)
 const SITE = 'https://seatline.test'
 const at = (path: string) => new URL(path, SITE).href
 
@@ -52,6 +56,10 @@ let openPages: string[]
 type Answer = () => Response | Promise<Response>
 let site: Map<string, Answer>
 let asked: string[]
+let queue: Promise<unknown>
+const kept = vi.fn()
+let start: (code: string) => void
+const unregister = vi.fn(async () => true)
 let listeners: Record<string, (event: unknown) => void>
 
 const reply =
@@ -83,6 +91,8 @@ beforeEach(() => {
   full = null
   openPages = []
   asked = []
+  queue = Promise.resolve()
+  kept.mockClear()
   listeners = {}
   publish(1)
   const fetch = async (input: string | { url: string }) => {
@@ -93,17 +103,22 @@ beforeEach(() => {
   const self = {
     location: { origin: SITE },
     skipWaiting: vi.fn(async () => {}),
+    registration: { unregister },
     clients: { claim: vi.fn(async () => {}) },
     navigator: {
       locks: {
-        request: (_name: string, work: () => unknown) => work(),
+        request: (_name: string, work: () => Promise<unknown>) => (queue = queue.then(work, work)),
         query: async () => ({ held: openPages.map((path) => ({ name: `seatline.door-page:${path}` })) }),
       },
     },
     addEventListener: (type: string, listener: (event: unknown) => void) => (listeners[type] = listener),
   }
-  // oxlint-disable-next-line no-new-func
-  new Function('self', 'caches', 'fetch', source)(self, caches, fetch)
+  start = (code) => {
+    listeners = {}
+    // oxlint-disable-next-line no-new-func
+    new Function('self', 'caches', 'fetch', code)(self, caches, fetch)
+  }
+  start(source)
 })
 afterEach(() => vi.useRealTimers())
 
@@ -117,6 +132,7 @@ function request(url: string, more: { mode?: string; method?: string } = {}): Pr
   let answer: Promise<Response> | null = null
   listeners.fetch({
     request: { url: new URL(url, SITE).href, method: 'GET', mode: 'cors', ...more },
+    waitUntil: kept,
     respondWith: (response: Promise<Response>) => (answer = response),
   })
   return answer
@@ -137,13 +153,122 @@ test('it saves a version whole, and then the page and its files open without a c
   }
 })
 
-test('with a connection the page is the one of the server, and the files are the saved ones', async () => {
+test('with a connection and the version of the server on the phone, its page is used and nothing else is asked for', async () => {
   await tell('save')
-  publish(2)
+  site.set('/door', reply(`${html(1)}<p>New`, 'text/html'))
   asked = []
-  expect(await text(open())).toBe(html(2))
+  expect(await text(open())).toBe(`${html(1)}<p>New`)
   expect(await text(request('/assets/door-1.js'))).toBe('/assets/door-1.js of 1')
   expect(asked).toEqual(['/door'])
+})
+
+test('a new version that arrives in time is opened, and it is whole on the phone by then', async () => {
+  await tell('save')
+  publish(2)
+  expect(await text(open())).toBe(html(2))
+  disconnect()
+  for (const path of filesOf(2).page) expect(await text(request(path)), path).toContain(path)
+  expect(await text(open())).toBe(html(2))
+})
+
+for (const path of ['/assets/index-2.js', '/assets/door-2.js', '/door-assets.json']) {
+  test(`a new version whose ${path} hangs: the saved page after 4 seconds, and the new one once it has arrived`, async () => {
+    await tell('save')
+    vi.useFakeTimers()
+    publish(2)
+    const late = deferred<void>()
+    const arrive = site.get(path)!
+    site.set(path, () => late.promise.then(arrive))
+    asked = []
+    const load = async () => {
+      const page = text(open())
+      const opened = vi.fn()
+      void page.then(opened)
+      await vi.advanceTimersByTimeAsync(3_900)
+      expect(opened).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(200)
+      return page
+    }
+    expect(await load()).toBe(html(1))
+    expect(await load()).toBe(html(1))
+    // The browser is told to leave the worker running for what is left.
+    expect(kept).toHaveBeenCalledTimes(2)
+    // The files of the page that did open are still here, although it has not said yet which version it runs.
+    late.resolve()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await text(request('/assets/door-1.js'))).toBe('/assets/door-1.js of 1')
+    expect(await text(open())).toBe(html(2))
+    for (const file of ['/assets/index-2.js', '/assets/door-2.js']) {
+      expect(asked.filter((one) => one === file)).toHaveLength(1)
+    }
+    // Later nobody runs the old one.
+    await vi.advanceTimersByTimeAsync(120_000)
+    await tell('save')
+    expect([...stored.keys()]).toEqual(['seatline-door-v2'])
+  })
+}
+
+test('the text of the page hangs: the saved one', async () => {
+  await tell('save')
+  vi.useFakeTimers()
+  site.set('/door', () => new Response(new ReadableStream(), { headers: { 'content-type': 'text/html' } }))
+  const page = text(open())
+  await vi.advanceTimersByTimeAsync(4_100)
+  expect(await page).toBe(html(1))
+})
+
+test('a file of the new version fails: the saved page, without waiting', async () => {
+  await tell('save')
+  publish(2)
+  site.set('/assets/door-2.js', reply('<html>', 'text/html'))
+  expect(await text(open())).toBe(html(1))
+})
+
+test('a version that can never be saved is still opened: the site is not stuck on the one before', async () => {
+  await tell('save')
+  publish(2)
+  full = (path) => path === '/assets/index-2.js'
+  expect(await text(open())).toBe(html(2))
+  // Unless something else did not arrive either.
+  site.set('/assets/door-2.js', () => Promise.reject(new TypeError('Failed to fetch')))
+  expect(await text(open())).toBe(html(1))
+  expect([...stored.keys()]).toEqual(['seatline-door-v1'])
+  full = null
+  // A deployment from before the door worked offline has no list. A server that fails may have it.
+  publish(2)
+  for (const list of [reply('<html>', 'text/html'), reply('', 'text/html', 404)]) {
+    site.set('/door-assets.json', list)
+    expect(await text(open())).toBe(html(2))
+  }
+  site.set('/door-assets.json', reply('', 'text/html', 503))
+  expect(await text(open())).toBe(html(1))
+})
+
+test('a browser that cannot read what it saved opens the page of the server', async () => {
+  await tell('save')
+  vi.spyOn(caches, 'keys').mockRejectedValue(new Error('broken'))
+  expect(await text(open())).toBe(html(1))
+  vi.restoreAllMocks()
+})
+
+test('with nothing saved, the page of the server does not wait for its files', async () => {
+  site.set('/assets/index-1.js', () => new Promise(() => {}))
+  expect(await text(open())).toBe(html(1))
+  expect(asked).toEqual(['/door'])
+})
+
+test('an answer that is not the page is given as it is', async () => {
+  await tell('save')
+  site.set('/door', reply(html(9), 'text/html', 404))
+  asked = []
+  expect(await text(open())).toBe(html(9))
+  expect(asked).toEqual(['/door'])
+})
+
+test('a page without files of the site is the one of the server', async () => {
+  await tell('save')
+  site.set('/door', reply('<h1>Back soon</h1>', 'text/html'))
+  expect(await text(open())).toBe('<h1>Back soon</h1>')
 })
 
 test('a server that fails or takes over 4 seconds is no answer; a refusal is one', async () => {
@@ -306,4 +431,19 @@ test('a version that lost a file is not offered', async () => {
   stored.get('seatline-door-v1')!.entries.delete(at('/assets/reader-1.wasm'))
   expect(await tell('status')).toEqual({ page: false, reader: false })
   expect(await tell('save')).toEqual(whole)
+})
+
+always('the emergency worker deletes what was saved, unregisters itself and answers nothing but the page', async () => {
+  start(source)
+  stored.set('seatline-door-v1', new FakeCache())
+  stored.set('of something else', new FakeCache())
+  start(emergency)
+  expect(listeners.fetch).toBeUndefined()
+  let done: Promise<unknown> | undefined
+  listeners.activate({ waitUntil: (work: Promise<unknown>) => (done = work) })
+  await done
+  expect([...stored.keys()]).toEqual(['of something else'])
+  expect(unregister).toHaveBeenCalledTimes(1)
+  expect(await tell('status')).toEqual({ page: false, reader: false })
+  expect(await tell('save')).toEqual({ page: false, reader: false })
 })

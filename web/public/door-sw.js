@@ -6,18 +6,22 @@
  * build makes (see build/doorAssets.ts). A cache without its list is unfinished and is never opened as a page. File
  * names carry a hash of what is in them, so a file is right whatever the version of the page that asks for it.
  *
- * To take this worker off every phone, publish in its place one that deletes the caches and unregisters itself: a
- * browser asks the server for this file each time the door is opened.
+ * To take this worker off every phone, publish emergency/door-sw.js in its place (see docs/deployment.md).
  */
 const PREFIX = 'seatline-door-'
 const PAGE = '/door'
 const LIST = '/door-assets.json'
 const ICON = '/favicon.svg'
 
-/** How long the page of the server is waited for when there is one saved. */
+/** How long the page of the server is waited for, with all its files, when there is one saved. */
 const PAGE_LIMIT_MS = 4_000
 /** How long one file can take. */
 const FILE_LIMIT_MS = 120_000
+/** How long a page that was just opened can take to say which version it runs: it restores the session before. */
+const OPENING_MS = 60_000
+
+/** When each version was last opened. */
+const openedAt = new Map()
 
 // Any version of this worker can serve any version of the page, so a new one takes over at once.
 self.addEventListener('install', () => void self.skipWaiting())
@@ -28,7 +32,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
   if (request.method !== 'GET' || url.origin !== self.location.origin) return
   if (request.mode === 'navigate') {
-    if (url.pathname === PAGE || url.pathname === `${PAGE}/`) event.respondWith(openPage(request))
+    if (url.pathname === PAGE || url.pathname === `${PAGE}/`) event.respondWith(openPage(event))
   } else if (url.pathname.startsWith('/assets/') || url.pathname === ICON) {
     event.respondWith(openFile(request, url.pathname))
   }
@@ -46,16 +50,55 @@ self.addEventListener('message', (event) => {
   )
 })
 
-async function openPage(request) {
-  const network = fetch(request)
-  const answer = await Promise.race([
-    network.catch(() => null),
-    new Promise((resolve) => setTimeout(resolve, PAGE_LIMIT_MS, null)),
-  ])
-  if (answer && answer.status < 500) return answer
+/**
+ * The page of the server if it comes with everything it needs, else the saved one. On weak coverage the page, which is
+ * small, arrives and its files do not, and it would stay blank.
+ */
+async function openPage(event) {
+  const limit = new Promise((resolve) => setTimeout(resolve, PAGE_LIMIT_MS, null))
+  const network = fetch(event.request)
+  const answer = await Promise.race([network.catch(() => null), limit])
+  if (answer && answer.status < 500 && (await canOpen(event, answer, limit).catch(() => true))) return answer
   const name = await newestWhole().catch(() => null)
   const saved = name && (await (await caches.open(name)).match(PAGE, { ignoreVary: true }))
-  return saved || network
+  if (!saved) return network
+  openedAt.set(name, Date.now())
+  return saved
+}
+
+/**
+ * Whether the page of the server has its files on the phone, once they have been asked for if they were not. What does
+ * not arrive before the `limit` goes on arriving, for the next time the door is opened.
+ */
+async function canOpen(event, answer, limit) {
+  const type = answer.headers.get('content-type') ?? ''
+  if (!answer.ok || !type.includes('text/html')) return true
+  if (!(await newestWhole())) return true
+  const html = await Promise.race([answer.clone().text(), limit]).catch(() => null)
+  if (html === null) return false
+  const files = filesIn(html)
+  if (await isSaved(files)) return true
+  const saving = alone(saveVersion).then(
+    () => null,
+    (error) => error,
+  )
+  event.waitUntil(saving)
+  const failure = await Promise.race([saving, limit])
+  // Of a version that can never be saved, the saved one would stay for ever.
+  return Boolean(failure?.unsavable) || isSaved(files)
+}
+
+const filesIn = (html) => [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(([, path]) => path)
+
+/** Whether a whole version has all these files, which are those of the page that is about to open. */
+async function isSaved(files) {
+  for (const name of await versions()) {
+    const list = await wholeList(name)
+    if (!list || !files.every((path) => list.page.includes(path))) continue
+    openedAt.set(name, Date.now())
+    return true
+  }
+  return false
 }
 
 async function openFile(request, path) {
@@ -63,8 +106,14 @@ async function openFile(request, path) {
   return saved || fetch(request)
 }
 
-/** One tab at a time. A browser without locks has at most two savings of the same files. */
-const alone = (work) => (self.navigator.locks ? self.navigator.locks.request('seatline.door-saving', work) : work())
+let last = Promise.resolve()
+
+/** One saving at a time, so that none asks for what another is bringing. Without locks, one in this worker. */
+function alone(work) {
+  if (self.navigator.locks) return self.navigator.locks.request('seatline.door-saving', work)
+  last = last.then(work, work)
+  return last
+}
 
 /** The list of a version that is all here, or `null`. */
 async function wholeList(name) {
@@ -111,9 +160,10 @@ async function saveVersion() {
       if (used.length === 0 || !used.every((path) => list.page.includes(path))) throw new Error('Two versions at once.')
 
       const results = await Promise.allSettled(files.map((path) => keep(cache, path)))
-      if (results.some(({ status }) => status === 'rejected')) {
-        const noSpace = results.find(({ reason }) => isFull(reason))
-        if (noSpace) throw noSpace.reason
+      const failures = results.filter(({ status }) => status === 'rejected').map(({ reason }) => reason)
+      if (failures.length > 0) {
+        const full = failures.find(isFull)
+        if (full) throw failures.every(isFull) ? full : new Error('No space, and not all arrived.', { cause: full })
         await tidy(name, false)
         const all = (paths) => paths.every((path) => results[files.indexOf(path)].status === 'fulfilled')
         return { page: all(list.page), reader: all(list.reader) }
@@ -122,14 +172,16 @@ async function saveVersion() {
       await cache.put(LIST, answer)
     } catch (error) {
       // The files that did arrive are used by the next try, unless they take the space that the admissions need.
-      if (isFull(error)) await caches.delete(name)
-      throw error
+      if (isFull(error) || isFull(error.cause)) await caches.delete(name)
+      throw isFull(error) ? unsavable('No space.') : error
     }
   }
   await tidy(name, true)
   return { page: true, reader: true }
 }
 
+/** An error that trying again would not mend: everything arrived, or there is nothing to ask for. */
+const unsavable = (message) => Object.assign(new Error(message), { unsavable: true })
 const isFull = (error) => error?.name === 'QuotaExceededError'
 
 /** Puts a file in the cache of its version, from another version that has the very same one or from the server. */
@@ -148,6 +200,10 @@ async function download(path, page = false) {
   // `no-cache` asks the server even for what the browser has: it may have kept that page as the file.
   const response = await fetch(path, { cache: 'no-cache', signal: controller.signal })
   const type = response.headers.get('content-type') ?? ''
+  // A deployment from before the door worked offline.
+  if (path === LIST && (response.status === 404 || (response.ok && type.includes('text/html')))) {
+    throw unsavable('This version has no list.')
+  }
   if (!response.ok || response.redirected || !type || type.includes('text/html') !== page) {
     throw new Error(`${path} is not what was asked for: ${response.status} ${type}`)
   }
@@ -156,17 +212,20 @@ async function download(path, page = false) {
 
 /**
  * Deletes what is left of other versions. Once the `current` one is whole that includes the whole ones, except those an
- * open page still runs (see `savedPage.ts`): the server may no longer have the files that it has not loaded yet.
+ * open page still runs (see `savedPage.ts`) or was opened just now: the server may no longer have the files that it has
+ * not loaded yet.
  */
 async function tidy(current, whole) {
   const open = await openEntries()
   for (const name of await versions()) {
     if (name === current) continue
     const list = await wholeList(name)
-    if (list && (!whole || list.page.some((path) => open.has(path)))) continue
+    if (list && (!whole || isOpening(name) || list.page.some((path) => open.has(path)))) continue
     await caches.delete(name)
   }
 }
+
+const isOpening = (name) => Date.now() - (openedAt.get(name) ?? -Infinity) < OPENING_MS
 
 /** The main script of each open door page, which holds a lock with its name. */
 async function openEntries() {

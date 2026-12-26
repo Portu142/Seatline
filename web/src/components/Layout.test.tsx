@@ -23,7 +23,14 @@ afterEach(() => {
 test('staff can sign out although the code of the door cannot be loaded', async () => {
   const logout = vi.fn(async () => {})
   const user = { id: 'sara-id', email: 'sara@seatline.dev', displayName: 'Sara', roles: ['validator' as const] }
-  const auth = { status: 'authenticated' as const, user, login: async () => user, logout, hasRole: () => true }
+  const auth = {
+    status: 'authenticated' as const,
+    user,
+    login: async () => user,
+    logout,
+    retry: async () => {},
+    hasRole: () => true,
+  }
   kit.render(
     <AuthContext value={auth}>
       <MemoryRouter>
@@ -41,6 +48,7 @@ const nobody = {
   user: null,
   login: () => Promise.reject(new Error('not here')),
   logout: async () => {},
+  retry: async () => {},
   hasRole: () => false,
 }
 const noticeAt = (path: string) => {

@@ -5,7 +5,7 @@ export const DOOR_DATABASE = 'seatline-door'
 export const loadPhone = () => import('./thisPhone').then(({ thisPhone }) => thisPhone.session).catch(() => null)
 
 /**
- * Deletes the list when the server refuses the session, as signing out does: nobody is signed in on this phone any more.
+ * Deletes the list when the server refuses the session or the person no longer works at the door, as signing out does: nobody is signed in on this phone any more.
  * What waits to be sent and the conflicts stay. After a reload nobody knows whose session it was, so a browser that never
  * had the door is told by its databases, and loads nothing.
  */

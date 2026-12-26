@@ -183,6 +183,14 @@ test('no worker, one that cannot be registered or one that does not answer: not 
   const failed = open()
   await settle()
   expect(failed.saver.state()).toEqual({ ...NOTHING, tried: true })
+  register.mockReturnValue(new Promise(() => {}))
+  const hung = open()
+  await settle()
+  for (let i = 0; i < 2; i++) {
+    vi.advanceTimersByTime(10_000)
+    await settle()
+  }
+  expect(hung.saver.state()).toEqual({ ...NOTHING, tried: true })
   register.mockResolvedValue({ active: { postMessage: () => {} }, waiting: null, installing: null, update })
   const silent = open()
   await settle()

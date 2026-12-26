@@ -1,9 +1,9 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router'
 import { DOOR_ROLES } from './auth/doorStaff'
 import { RequireAuth } from './auth/RequireAuth'
 import { Layout } from './components/Layout'
-import { PageNotLoaded } from './components/NeedsConnection'
+import { lazyPage } from './lib/lazyPage'
 import { AccountPage } from './pages/AccountPage'
 import { HomePage } from './pages/HomePage'
 import { LoginPage } from './pages/LoginPage'
@@ -14,62 +14,25 @@ import { SimulatedPaymentPage } from './pages/SimulatedPaymentPage'
 
 // ScreeningPage stays eager: the seat map is the core customer page, and lazy loading it cost the >= 90 mobile score.
 
-/** In place of a page whose code did not arrive: no connection, or a file that a newer version took away. */
-const notLoaded = () => ({ default: PageNotLoaded })
-
 // The door page carries the SignalR client and, once the camera starts, a QR reader.
-const DoorPage = lazy(() =>
-  import('./pages/DoorPage').then((module) => ({ default: module.DoorPage })).catch(notLoaded),
-)
+const DoorPage = lazyPage(() => import('./pages/DoorPage'), 'DoorPage')
 // The admin console is for one role: its pages stay out of the bundle everyone downloads.
-const AdminLayout = lazy(() =>
-  import('./pages/admin/AdminLayout').then((module) => ({ default: module.AdminLayout })).catch(notLoaded),
-)
-const MoviesPage = lazy(() =>
-  import('./pages/admin/MoviesPage').then((module) => ({ default: module.MoviesPage })).catch(notLoaded),
-)
-const ScreeningsPage = lazy(() =>
-  import('./pages/admin/ScreeningsPage').then((module) => ({ default: module.ScreeningsPage })).catch(notLoaded),
-)
-const HallsPage = lazy(() =>
-  import('./pages/admin/HallsPage').then((module) => ({ default: module.HallsPage })).catch(notLoaded),
-)
-const HallEditorPage = lazy(() =>
-  import('./pages/admin/HallEditorPage').then((module) => ({ default: module.HallEditorPage })).catch(notLoaded),
-)
-const OccupancyPage = lazy(() =>
-  import('./pages/admin/OccupancyPage').then((module) => ({ default: module.OccupancyPage })).catch(notLoaded),
-)
-const OverviewPage = lazy(() =>
-  import('./pages/admin/OverviewPage').then((module) => ({ default: module.OverviewPage })).catch(notLoaded),
-)
-const SalesPage = lazy(() =>
-  import('./pages/admin/SalesPage').then((module) => ({ default: module.SalesPage })).catch(notLoaded),
-)
-const SellPage = lazy(() =>
-  import('./pages/admin/SellPage').then((module) => ({ default: module.SellPage })).catch(notLoaded),
-)
-const OrdersPage = lazy(() =>
-  import('./pages/admin/OrdersPage').then((module) => ({ default: module.OrdersPage })).catch(notLoaded),
-)
-const ActivityPage = lazy(() =>
-  import('./pages/admin/ActivityPage').then((module) => ({ default: module.ActivityPage })).catch(notLoaded),
-)
-const EmailsPage = lazy(() =>
-  import('./pages/admin/EmailsPage').then((module) => ({ default: module.EmailsPage })).catch(notLoaded),
-)
-const TariffsPage = lazy(() =>
-  import('./pages/admin/TariffsPage').then((module) => ({ default: module.TariffsPage })).catch(notLoaded),
-)
-const CouponsPage = lazy(() =>
-  import('./pages/admin/CouponsPage').then((module) => ({ default: module.CouponsPage })).catch(notLoaded),
-)
-const UsersPage = lazy(() =>
-  import('./pages/admin/UsersPage').then((module) => ({ default: module.UsersPage })).catch(notLoaded),
-)
-const TicketsPage = lazy(() =>
-  import('./pages/TicketsPage').then((module) => ({ default: module.TicketsPage })).catch(notLoaded),
-)
+const AdminLayout = lazyPage(() => import('./pages/admin/AdminLayout'), 'AdminLayout')
+const MoviesPage = lazyPage(() => import('./pages/admin/MoviesPage'), 'MoviesPage')
+const ScreeningsPage = lazyPage(() => import('./pages/admin/ScreeningsPage'), 'ScreeningsPage')
+const HallsPage = lazyPage(() => import('./pages/admin/HallsPage'), 'HallsPage')
+const HallEditorPage = lazyPage(() => import('./pages/admin/HallEditorPage'), 'HallEditorPage')
+const OccupancyPage = lazyPage(() => import('./pages/admin/OccupancyPage'), 'OccupancyPage')
+const OverviewPage = lazyPage(() => import('./pages/admin/OverviewPage'), 'OverviewPage')
+const SalesPage = lazyPage(() => import('./pages/admin/SalesPage'), 'SalesPage')
+const SellPage = lazyPage(() => import('./pages/admin/SellPage'), 'SellPage')
+const OrdersPage = lazyPage(() => import('./pages/admin/OrdersPage'), 'OrdersPage')
+const ActivityPage = lazyPage(() => import('./pages/admin/ActivityPage'), 'ActivityPage')
+const EmailsPage = lazyPage(() => import('./pages/admin/EmailsPage'), 'EmailsPage')
+const TariffsPage = lazyPage(() => import('./pages/admin/TariffsPage'), 'TariffsPage')
+const CouponsPage = lazyPage(() => import('./pages/admin/CouponsPage'), 'CouponsPage')
+const UsersPage = lazyPage(() => import('./pages/admin/UsersPage'), 'UsersPage')
+const TicketsPage = lazyPage(() => import('./pages/TicketsPage'), 'TicketsPage')
 
 export function App() {
   return (

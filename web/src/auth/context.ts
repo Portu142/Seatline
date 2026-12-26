@@ -12,6 +12,8 @@ export interface AuthContextValue {
   user: User | null
   login: (email: string, password: string) => Promise<User>
   logout: () => Promise<void>
+  /** Asks again about a session that nobody answered for. */
+  retry: () => Promise<void>
   hasRole: (...roles: Role[]) => boolean
 }
 

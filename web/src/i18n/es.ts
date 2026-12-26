@@ -287,7 +287,9 @@ export const es: Messages = {
   connection: {
     offline: 'Sin conexión. Esta página no funciona sin ella.',
     title: 'No se ha podido abrir esta página',
-    body: 'Necesita conexión con Seatline. Comprueba la tuya y vuelve a probar.',
+    check: 'Necesita conexión con Seatline. Comprueba la tuya y vuelve a probar.',
+    noAnswer: 'Seatline no responde. Espera un momento y vuelve a probar.',
+    missing: 'Una parte no ha llegado. Vuelve a probar.',
   },
   auth: {
     restoring: 'Recuperando tu sesión…',

@@ -17,15 +17,23 @@ interface DoorStaff {
 /** The door page, the only one that opens without a connection. */
 export const isDoorAddress = (pathname: string) => /^\/door\/?$/i.test(pathname)
 
-/** Remembers the person of this session if they work at the door, and forgets whoever was there before. */
-export function rememberStaff({ user, refreshTokenExpiresAt }: AuthResponse) {
-  if (!user.roles.some((role) => DOOR_ROLES.includes(role))) return forgetStaff()
+/**
+ * Remembers the person of this session if they work at the door, and forgets whoever was there before. Returns whether
+ * the phone was of somebody at the door and no longer is.
+ */
+export function rememberStaff({ user, refreshTokenExpiresAt }: AuthResponse): boolean {
+  if (!user.roles.some((role) => DOOR_ROLES.includes(role))) {
+    const lost = localStorage.getItem(STAFF_KEY) !== null
+    forgetStaff()
+    return lost
+  }
   const staff: DoorStaff = { id: user.id, name: user.displayName, roles: user.roles, until: refreshTokenExpiresAt }
   try {
     localStorage.setItem(STAFF_KEY, JSON.stringify(staff))
   } catch {
     // Without space the door still works, but does not open without a connection.
   }
+  return false
 }
 
 export function forgetStaff() {

@@ -158,6 +158,20 @@ Browsers only allow camera access in a **secure context**: `https`, or `localhos
 field on `/door` works everywhere. The QR reader's WebAssembly files are served from the web app's own assets, so no
 extra CSP or CDN entry is needed.
 
+### Taking the offline door off the phones
+
+The door page saves itself on the phones that open it (`web/public/door-sw.js`). If that ever goes wrong, publish the
+worker that undoes it:
+
+1. `cp web/emergency/door-sw.js web/public/door-sw.js`
+2. Commit and deploy the web. The tests need no change: those of the usual worker are skipped while this one is in its
+   place.
+3. Leave it there. Each phone drops the saved page and the worker when it next opens the door with a connection. The
+   door goes on working online, and says that it is not ready to work offline.
+
+Deleting `web/public/door-sw.js` is not enough: the phones would keep the worker they have. The list of tickets and the
+admissions waiting to be sent are not touched. To go back, restore the file with git and deploy.
+
 ## Option A (recommended): Render + Neon + Vercel
 
 1. **Neon**: create a project (region: Frankfurt) and copy the *pooled* connection string

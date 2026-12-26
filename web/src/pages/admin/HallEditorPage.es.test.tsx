@@ -31,6 +31,7 @@ const auth: AuthContextValue = {
   user: { id: 'ana', email: 'ana@seatline.dev', displayName: 'Ana', roles: ['admin'] },
   login: () => Promise.reject(new Error('not here')),
   logout: () => Promise.resolve(),
+  retry: async () => {},
   hasRole: () => true,
 }
 

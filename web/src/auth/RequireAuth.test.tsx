@@ -174,6 +174,11 @@ test('another page says that it needs a connection, and opens when there is one'
   open('/tickets')
   await until(() => expect(text()).toContain(t.connection.title))
   expect(auth).toMatchObject({ status: 'offline', user: null })
+  expect(text()).toContain(t.connection.noAnswer)
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  act(() => void window.dispatchEvent(new Event('offline')))
+  expect(text()).toContain(t.connection.check)
+  expect(text()).not.toContain(t.connection.noAnswer)
   fetched.mockImplementation(async () => answer(200, session(['customer'])))
   await click(button(kit.container, t.errors.retry))
   await until(() => expect(text()).toBe('tickets of Sara'))
@@ -218,4 +223,44 @@ test('a session that is refused for another reason is as before, whoever is reme
   open('/door')
   await until(() => expect(text()).toBe('login'))
   expect(localStorage.getItem(TOKEN_KEY)).toBe('old')
+})
+
+const NOT_SESSIONS: [string, () => void][] = [
+  ['another tab signed out', () => localStorage.removeItem(TOKEN_KEY)],
+  ['there were too many tries', () => fetched.mockImplementation(async () => answer(429))],
+  ['the server refuses the session', () => fetched.mockImplementation(async () => answer(401))],
+]
+for (const [what, change] of NOT_SESSIONS) {
+  test(`trying again when ${what} goes to the sign-in`, async () => {
+    open('/tickets')
+    await until(() => expect(text()).toContain(t.connection.title))
+    change()
+    await click(button(kit.container, t.errors.retry))
+    await until(() => expect(text()).toBe('login'))
+  })
+}
+
+test('trying again without an answer stays, and can be tried again', async () => {
+  open('/tickets')
+  await until(() => expect(text()).toContain(t.connection.title))
+  await click(button(kit.container, t.errors.retry))
+  await until(() => expect(button(kit.container, t.errors.retry).disabled).toBe(false))
+  expect(fetched).toHaveBeenCalledTimes(2)
+  expect(text()).toContain(t.connection.title)
+})
+
+test('the session of who has the door open without a connection ends: it closes within a minute', async () => {
+  remember(later(90_000))
+  open('/door')
+  await until(() => expect(text()).toBe('door of Sara'))
+  kit.unmount()
+  kit = mountAdmin()
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  open('/door')
+  await until(() => expect(text()).toBe('door of Sara'))
+  act(() => void vi.advanceTimersByTime(60_000))
+  expect(text()).toBe('door of Sara')
+  act(() => void vi.advanceTimersByTime(60_000))
+  expect(text()).toContain(t.connection.title)
+  expect(remembered()).toBeNull()
 })

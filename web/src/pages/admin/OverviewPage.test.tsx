@@ -294,6 +294,7 @@ test('/admin lands on the Overview', async () => {
     user: { id: 'u1', email: 'admin@seatline.dev', displayName: 'Admin', roles: ['admin'] },
     login: vi.fn(),
     logout: vi.fn(),
+    retry: async () => {},
     hasRole: (...roles) => roles.includes('admin'),
   }
   vi.spyOn(demoApi, 'status').mockResolvedValue({ publicDemo: false, resetEveryHours: null, nextResetAt: null })

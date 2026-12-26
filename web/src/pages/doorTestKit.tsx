@@ -88,6 +88,7 @@ export function signedIn(user: User, children: ReactNode, logout: () => Promise<
     user,
     login: async () => user,
     logout,
+    retry: async () => {},
     hasRole: (...roles: Role[]) => roles.some((role) => user.roles.includes(role)),
   }
   return <AuthContext value={value}>{children}</AuthContext>

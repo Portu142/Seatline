@@ -326,7 +326,9 @@ export const en = {
   connection: {
     offline: 'You’re offline. This page needs a connection.',
     title: 'This page couldn’t open',
-    body: 'It needs a connection to Seatline. Check yours and try again.',
+    check: 'It needs a connection to Seatline. Check yours and try again.',
+    noAnswer: 'Seatline isn’t answering. Wait a moment and try again.',
+    missing: 'Part of it didn’t arrive. Try again.',
   },
   auth: {
     restoring: 'Restoring your session…',

@@ -22,7 +22,8 @@ export const WORKER_SCOPE = '/door'
 /** How often the page makes sure that it is still saved, or tries again if it is not. */
 export const LOOK_EVERY_MS = 60_000
 const STATUS_LIMIT_MS = 10_000
-const UPDATE_LIMIT_MS = 10_000
+/** Registering the worker, and looking for a newer one. */
+const WORKER_LIMIT_MS = 10_000
 /** A saving can bring 2 MB over a slow network, after waiting for the one of another tab. */
 const SAVE_LIMIT_MS = 180_000
 
@@ -54,12 +55,17 @@ async function askToKeep() {
   }
 }
 
-/** Brings the worker that the server has now, if it is another. Registering it does not. */
-async function update(registration: ServiceWorkerRegistration) {
+/** The outcome of `work`, or a rejection if it takes longer than `limitMs`. */
+async function within<T>(limitMs: number, work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const limit = new Promise((resolve) => (timer = setTimeout(resolve, UPDATE_LIMIT_MS)))
-  await Promise.race([registration.update().catch(() => undefined), limit])
-  clearTimeout(timer)
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('It took too long.')), limitMs)
+  })
+  try {
+    return await Promise.race([work, limit])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Registers the door's worker, has it save the page, and tells what is saved. */
@@ -81,29 +87,23 @@ export function createPageSaver(workers = browserWorkers): PageSaver {
   const ask = async (type: 'status' | 'save', limitMs: number): Promise<Saved> => {
     const container = workers()
     if (!container) return NOTHING
-    const registration = await container.register(WORKER_URL, { scope: WORKER_SCOPE, updateViaCache: 'none' })
-    if (type === 'save') await update(registration)
+    const registration = await within(
+      WORKER_LIMIT_MS,
+      container.register(WORKER_URL, { scope: WORKER_SCOPE, updateViaCache: 'none' }),
+    )
+    // Registering it again does not bring a newer one. Without an answer, the one there is does the work.
+    if (type === 'save') await within(WORKER_LIMIT_MS, registration.update()).catch(() => undefined)
     // Not `container.ready`: it never comes for a page that was loaded at another address and moved to the door. A new
     // worker takes over at once, and could end the one before it in the middle of a saving.
     const { installing, waiting, active } = registration
     const worker = type === 'save' ? (installing ?? waiting ?? active) : (active ?? waiting ?? installing)
     if (!worker) return NOTHING
-    return new Promise((resolve, reject) => {
-      const { port1, port2 } = new MessageChannel()
-      const end = () => {
-        clearTimeout(timer)
-        port1.close()
-      }
-      const timer = setTimeout(() => {
-        end()
-        reject(new Error(`The worker did not answer to ${type}.`))
-      }, limitMs)
-      port1.onmessage = ({ data }: MessageEvent<Saved>) => {
-        end()
-        resolve(data)
-      }
-      worker.postMessage({ type }, [port2])
+    const { port1, port2 } = new MessageChannel()
+    const answer = new Promise<Saved>((resolve) => {
+      port1.onmessage = ({ data }: MessageEvent<Saved>) => resolve(data)
     })
+    worker.postMessage({ type }, [port2])
+    return within(limitMs, answer).finally(() => port1.close())
   }
 
   const look = async () => {
@@ -137,21 +137,21 @@ export function createPageSaver(workers = browserWorkers): PageSaver {
         holdVersion()
         void askToKeep()
       }
-      const update = () => {
+      const refreshNow = () => {
         refresh = true
         void look()
       }
       const onLook = () => {
         if (!document.hidden) void look()
       }
-      update()
+      refreshNow()
       const timer = setInterval(onLook, LOOK_EVERY_MS)
       document.addEventListener('visibilitychange', onLook)
-      window.addEventListener('online', update)
+      window.addEventListener('online', refreshNow)
       return () => {
         clearInterval(timer)
         document.removeEventListener('visibilitychange', onLook)
-        window.removeEventListener('online', update)
+        window.removeEventListener('online', refreshNow)
       }
     },
   }

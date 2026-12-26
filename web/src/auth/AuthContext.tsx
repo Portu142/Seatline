@@ -13,6 +13,9 @@ import { timeLimit } from '../lib/timeLimit'
 import { AuthContext, type AuthStatus } from './context'
 import { forgetStaff, isDoorAddress, rememberedStaff, rememberStaff } from './doorStaff'
 
+/** How often the end of the session is looked at while the door is open without a connection. */
+const STAFF_TICK_MS = 60_000
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [{ status, user }, setAuth] = useState<{ status: AuthStatus; user: User | null }>({
     status: tokens.refreshToken ? 'loading' : 'anonymous',
@@ -20,9 +23,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   })
 
   const applySession = useCallback((session: AuthResponse | null) => {
-    if (session) rememberStaff(session)
+    // Their role was taken away: the list is no longer theirs to have.
+    if (session && rememberStaff(session)) void forgetRefused()
     setAuth({ status: session ? 'authenticated' : 'anonymous', user: session?.user ?? null })
   }, [])
+
+  const restore = useCallback(async () => {
+    // The door opens as the person this phone remembers when nobody answers. The renewal goes on, and what comes of it
+    // arrives through the subscription.
+    const staff = isDoorAddress(window.location.pathname) ? rememberedStaff() : null
+    const patience = staff ? timeLimit(navigator.onLine ? DOOR_RENEWAL_WAIT_MS : 0) : undefined
+    const { session, unanswered } = await renewSession(patience)
+    if (!unanswered) return applySession(session)
+    // Somebody may have signed in meanwhile.
+    setAuth((now) => (now.status === 'loading' ? { status: 'offline', user: staff } : now))
+  }, [applySession])
 
   // Restore the session after a reload using the stored refresh token.
   useEffect(() => {
@@ -33,18 +48,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       forgetStaff()
       void forgetRefused()
     })
-    const restore = async () => {
-      // The door opens as the person this phone remembers when nobody answers. The renewal goes on, and what comes of it
-      // arrives through the subscription.
-      const staff = isDoorAddress(window.location.pathname) ? rememberedStaff() : null
-      const patience = staff ? timeLimit(navigator.onLine ? DOOR_RENEWAL_WAIT_MS : 0) : undefined
-      const { session, unanswered } = await renewSession(patience)
-      if (!unanswered) return applySession(session)
-      // Somebody may have signed in meanwhile.
-      setAuth((now) => (now.status === 'loading' ? { status: 'offline', user: staff } : now))
-    }
+    // oxlint-disable-next-line react/set-state-in-effect -- It sets the state when the server answers.
     if (tokens.refreshToken) void restore()
-  }, [applySession])
+  }, [applySession, restore])
+
+  const unanswered = status === 'offline' && user !== null
+  useEffect(() => {
+    if (!unanswered) return
+    const timer = setInterval(() => {
+      if (!rememberedStaff()) setAuth((now) => (now.status === 'offline' ? { ...now, user: null } : now))
+    }, STAFF_TICK_MS)
+    return () => clearInterval(timer)
+  }, [unanswered])
 
   const login = useCallback(
     async (email: string, password: string) => {
@@ -66,7 +81,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const hasRole = useCallback((...roles: Role[]) => !!user && roles.some((r) => user.roles.includes(r)), [user])
 
-  const value = useMemo(() => ({ status, user, login, logout, hasRole }), [status, user, login, logout, hasRole])
+  const value = useMemo(
+    () => ({ status, user, login, logout, retry: restore, hasRole }),
+    [status, user, login, logout, restore, hasRole],
+  )
 
   return <AuthContext value={value}>{children}</AuthContext>
 }

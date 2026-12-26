@@ -1,9 +1,9 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, expect, test } from 'vitest'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { build } from 'vite'
-import { DOOR_ASSETS, type DoorAssets } from './doorAssets.ts'
+import { DOOR_ASSETS, doorAssets, type DoorAssets } from './doorAssets.ts'
 
 const root = join(import.meta.dirname, '..')
 const outDir = mkdtempSync(join(tmpdir(), 'seatline-build-'))
@@ -57,4 +57,44 @@ test('the reader: ZXing and its .wasm', () => {
 test('nothing of the box office', () => {
   const names = [...assets.page, ...assets.reader].join()
   expect(names).not.toMatch(/AdminLayout|OverviewPage|SellPage|TicketsPage/)
+})
+
+/** Runs the plugin on a made-up build. */
+function write(change: (bundle: Record<string, unknown>) => void) {
+  const chunk = (more: object) => ({
+    type: 'chunk',
+    isEntry: false,
+    facadeModuleId: null,
+    imports: [],
+    dynamicImports: [],
+    ...more,
+  })
+  const bundle: Record<string, unknown> = {
+    'index.html': { type: 'asset', source: '<html>' },
+    'main.js': chunk({ isEntry: true, dynamicImports: ['door.js'] }),
+    'door.js': chunk({ facadeModuleId: '/web/src/pages/DoorPage.tsx', dynamicImports: ['reader.js'] }),
+    'reader.js': chunk({ viteMetadata: { importedCss: new Set(), importedAssets: new Set(['reader.wasm']) } }),
+    'reader.wasm': { type: 'asset', source: new Uint8Array() },
+  }
+  change(bundle)
+  const emitFile = vi.fn()
+  const plugin = doorAssets() as unknown as {
+    configResolved(config: object): void
+    generateBundle: { handler(this: object, options: object, bundle: object): void }
+  }
+  plugin.configResolved({ publicDir: join(root, 'public') })
+  const error = (message: string) => {
+    throw new Error(message)
+  }
+  plugin.generateBundle.handler.call({ error, emitFile }, {}, bundle)
+  return emitFile
+}
+
+test('the build fails if the door page or its reader is not there', () => {
+  expect(write(() => {})).toHaveBeenCalledTimes(1)
+  expect(() => write((bundle) => delete bundle['door.js'])).toThrow('The door page is not in the build.')
+  expect(() => write((bundle) => delete bundle['index.html'])).toThrow('The door page is not in the build.')
+  expect(() => write((bundle) => Object.assign(bundle['reader.js'] as object, { viteMetadata: undefined }))).toThrow(
+    'The QR reader is not in the build.',
+  )
 })
