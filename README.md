@@ -363,8 +363,9 @@ names that screening and its hall).
   `BarcodeDetector` where it exists and zxing-wasm otherwise, served from our own assets (`html5-qrcode` was not used:
   last release in 2023). The camera starts only when staff tap the button and stops when they leave the page or the tab
   is hidden. Repeated reads of the same code within 3 seconds are ignored. Cameras need a **secure context**: `https`,
-  or `localhost` on the same machine. Phones therefore need an https deployment (not `http://<lan-ip>:4173`); a
-  manual code field works everywhere. With reduced motion the verdict is colour only.
+  or `localhost` on the same machine. A phone therefore needs an https deployment or, on Android, the USB cable, which makes
+  the computer's site `localhost` on the phone too ([how](#android-over-the-usb-cable)). `http://<lan-ip>:4173` does not
+  work for the camera; the manual code field works everywhere. With reduced motion the verdict is colour only.
 - **Endpoints.** `POST /api/door/validate`, `GET /api/door/screenings`, `GET /api/door/tickets` and
   `POST /api/door/offline-scans` (validator or admin);
   `GET /api/admin/occupancy` and `GET /api/admin/screenings/{id}/occupancy-map` (admin). Every verdict is a 200;
@@ -385,7 +386,8 @@ with the time of its list; until then it says what is missing.
   applies the server's rules in the server's order, by the server's clock even if its own is wrong, and tries the server
   again every 10 seconds. A ticket it does not have is "Not on this phone's list" and is not let in.
 - **Reloading.** A small service worker, limited to `/door`, opens the door page again without a connection. The other
-  pages need one and say so.
+  pages need one and say so. It opens only while the session of the person who signed in is valid: 7 days from the last
+  time the phone had a connection and renewed it, or until they sign out.
 - **Coming back.** The phone goes on deciding until its admissions are sent, in order. Each is recorded with the time of
   the scan and the name of who made it. Every scan has its own id, so when an answer is lost and the scan is sent again
   it still counts once.
@@ -402,8 +404,8 @@ with the time of its list; until then it says what is missing.
   (it has no list yet, or the ticket is newer than its list). The next time that code is shown on that phone it is let
   in, since it is normally the same guest trying again. A copy shown first would get in once.
 - Tickets bought or cancelled after the time of the list are not known until the connection returns.
-- After midnight the phone keeps the evening's list until the last screening on it ends. Until then, a screening that
-  starts after midnight can only be checked with a connection, also when the page says it is ready.
+- If you work past midnight: until the last screening of the evening has ended, the phone only has the evening's tickets.
+  A screening that starts after midnight needs a connection until then, even though the page says "Ready to work offline".
 - A phone that is lost, broken or wiped before it sends its admissions loses them.
 - Safari can delete what a site stored when it has not been used for about a week, admissions included. The page asks the
   browser to keep it, which is not a guarantee. Send them the same night.
@@ -414,32 +416,98 @@ To take this off the phones if it ever goes wrong, see
 
 ### Trying it on a phone, in flight mode
 
-About 10 minutes for each phone. The camera and the saved page need `https` or `localhost`, so first reach the site:
+You need a computer and a phone. Getting ready takes a while the first time; the [steps](#the-test) take about 10
+minutes for each phone. Nobody has done this test on a real phone yet, so trust what you see more than what is written
+here.
 
-- **Android, from your computer.** Turn on USB debugging, connect the cable and run
-  `adb reverse tcp:4173 tcp:4173` and `adb reverse tcp:8080 tcp:8080`. Then open `http://localhost:4173` in Chrome on the
-  phone. The cable is the connection here: "cut it" below means flight mode **and** unplugging it, and "bring it back"
-  means plugging it in and running both commands again. This way has not been tried on a real phone yet.
-- **iPhone (or Android without a cable).** Use an https deployment ([Deploy your own](#deploy-your-own)) in Safari. "Cut
-  it" means flight mode with Wi-Fi off too, since phones can keep it on.
+#### Before you start
 
-A screening only admits people from 45 minutes before it starts. To test at any hour, start the API with
-`DOOR_OPENS_MINUTES_BEFORE=1440` in `.env` (`Screenings__DoorOpensMinutesBefore` in a deployment).
+Do this once, on the computer:
 
-1. On the computer, sign in as the customer, buy two seats for a screening of today that has not started, and open **My
-   tickets**. Each ticket has a button that shows its QR.
-2. On the phone, sign in as the door staff, open **Door** and choose that screening. Within a few seconds it says "Ready
-   to work offline. List of" and the time. If it does not, stop: it says what is missing.
-3. Press **Start camera**, allow it, and scan the first QR. Green: "Valid".
-4. Cut the connection and scan the second QR. After 4 seconds at most, green: "Valid". The page now says "Offline: this
-   phone decides" and "1 admission to send".
-5. Scan both again. Amber: "Already used", with the time and the name.
-6. Close the browser completely, open it and go to the same address with `/door` at the end. The door opens, still
-   offline, with "1 admission to send". Choose the screening and start the camera again: the second QR is "Already used".
-7. Bring the connection back. In about 10 seconds it says "All sent" or "Ready to work offline".
-8. On the computer, reload **My tickets**. Both tickets are "Used".
+1. **Start Seatline** with `docker compose up --build`, if it is not running, and open http://localhost:4173.
+2. **Let the door open at any hour.** Normally it admits people from 45 minutes before the screening. In the project
+   folder, put this line in the file `.env`:
 
-If a step shows something else, write down the step, the phone and its browser version.
+   ```
+   DOOR_OPENS_MINUTES_BEFORE=1440
+   ```
+
+   If there is no `.env`, create it with only that line. Do not copy `.env.example` for this: it has another database
+   password, and a database that already exists would refuse it. Then run `docker compose up -d`, or nothing changes. When
+   you have finished testing, delete the line and run it again.
+3. **Know the accounts.** You will use two of the [demo accounts](#demo-accounts): the customer on the computer and the
+   door staff on the phone. In a real cinema the box office creates the door account in **Users**, with **Add staff
+   member**.
+4. **Have a screening for today that has not started.** If it is late and there is none left, sign in as the box office,
+   open **Box office**, then **Screenings**, and add one that starts later today with **Add screening**.
+5. **Buy two seats for it.** Sign in as the customer, buy them (no real money is charged) and open **My tickets**. Each
+   ticket has a **Show QR** button. Leave this page open.
+
+#### Android, over the USB cable
+
+With the cable, the address `localhost` on the phone reaches your computer, so nothing has to be published.
+
+1. On the computer, install Google's
+   [platform-tools](https://developer.android.com/tools/releases/platform-tools), which contain `adb`. On Windows, unzip
+   them and open PowerShell in that folder; there, write `.\adb` where this guide says `adb`.
+2. On the phone, turn on **Developer options**: in Settings, find **Build number** (usually in About phone) and tap it 7
+   times. Then turn on **USB debugging** in Developer options.
+3. Connect the cable. The phone asks whether to allow USB debugging from this computer: accept. Run `adb devices`: you
+   should see one line that ends in `device`. If it ends in `unauthorized`, look at the phone and accept.
+4. Run both commands. The first is for the site and the second for its API:
+
+   ```bash
+   adb reverse tcp:4173 tcp:4173
+   adb reverse tcp:8080 tcp:8080
+   ```
+
+5. Open `http://localhost:4173` in Chrome on the phone. You should see the films.
+
+**On Windows with Docker inside WSL**, run the `docker compose` commands in WSL and `adb` in PowerShell, on Windows, where
+the phone is connected. Windows passes both ports on to WSL, so the commands are the same. To check it, open
+http://localhost:4173 and http://localhost:8080/health in a browser on Windows: both must open.
+
+In the test:
+
+- **Cut the connection** means: turn on flight mode **and** unplug the cable. With the cable in, the phone still reaches
+  the computer.
+- **Bring it back** means: plug the cable in, turn off flight mode and run the two `adb reverse` commands again. They are
+  forgotten when the cable is unplugged.
+
+#### iPhone
+
+**This cannot be done yet.** An iPhone needs Seatline published on the internet with `https`, and it is not published.
+That is a job of its own: [docs/deployment.md](docs/deployment.md). A tunnel to your computer is not a shortcut: the site
+is built with the API's address inside and the API only accepts the site's own address, so both would have to change.
+
+Once it is published, open the address of the **web** (not the API's), for example `https://<your-site>.vercel.app`, in
+Safari. Buy the tickets at that same address, and set `Screenings__DoorOpensMinutesBefore` to `1440` in the API's settings
+instead of step 2 of "Before you start". **Cut the connection** means flight mode with Wi-Fi off too; **bring it back**
+means turning flight mode off.
+
+#### The test
+
+1. **On the phone, sign in as the door staff and open Door** (in the menu). Choose your screening under "Screening".
+   You see: "Ready to work offline. List of" and the time, within a few seconds. If it says "Not ready to work offline
+   yet. Missing:", wait a little; if it does not change, stop here and note what is missing.
+2. **Press "Start camera"** and allow the camera. You see: the camera's picture and "Point the camera at the QR code on
+   the ticket."
+3. **On the computer, press "Show QR" on the first ticket and scan it.** You see: a green screen, "Valid", with the row
+   and the seat.
+4. **Cut the connection. Then show the second ticket's QR and scan it.** You see: green, "Valid", after 4 seconds at most.
+   Behind it, the page says "Offline: this phone decides." and "1 admission to send."
+5. **Scan both tickets again.** You see: an amber screen, "Already used", with "Let in at", the time and the name of the
+   door staff. The phone remembers both.
+6. **Close the browser completely** (remove it from the recent apps), open it again and type the same address with `/door`
+   at the end: on Android, `http://localhost:4173/door`. You see: the Door page, still with "Offline: this phone decides."
+   and "1 admission to send."
+7. **Choose your screening again, press "Start camera" and scan the second ticket.** You see: "Already used".
+8. **Bring the connection back** and wait about 10 seconds. You see: "All sent." or "Ready to work offline.", and no
+   admissions to send.
+9. **On the computer, reload My tickets.** You see: both tickets say "Used".
+
+If you see something else, write down the number of the step, what the phone said, its model and the version of its
+browser.
 
 ## Payments, email and settings
 
@@ -533,7 +601,7 @@ docker compose -p seatline-e2e down -v
 
 The stack uses the same ports as the development one (stop it first with `docker compose stop`). Start from a fresh
 stack for every run: the specs schedule their screenings in Hall 1, so a second run soon after the first collides
-with it. `E2E_BASE_URL` and `E2E_API_URL` default to `http://localhost:4173` and `http://localhost:8080`;
+with it, and each run of `offline-door.spec.ts` adds 3 halls to a cinema that stops at 20. `E2E_BASE_URL` and `E2E_API_URL` default to `http://localhost:4173` and `http://localhost:8080`;
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` points at an already installed Chromium.
 
 ### Screenshots and GIF
