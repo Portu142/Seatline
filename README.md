@@ -114,11 +114,11 @@ Production web container (`docker compose`, nginx), median of 3 runs with `node 
 
 | Page | Device | Performance | Accessibility | Best practices | SEO | CLS |
 |---|---|---|---|---|---|---|
-| Home | mobile | 99 | 100 | 100 | 100 | 0.076 |
-| Login | mobile | 100 | 100 | 100 | 100 | 0.011 |
-| Screening | mobile | 92 | 100 | 100 | 100 | 0.000 |
-| Home | desktop | 100 | 100 | 100 | 100 | 0.022 |
-| Login | desktop | 100 | 100 | 100 | 100 | 0.009 |
+| Home | mobile | 100 | 100 | 100 | 100 | 0.000 |
+| Login | mobile | 100 | 100 | 100 | 100 | 0.000 |
+| Screening | mobile | 100 | 100 | 100 | 100 | 0.000 |
+| Home | desktop | 100 | 100 | 100 | 100 | 0.000 |
+| Login | desktop | 100 | 100 | 100 | 100 | 0.000 |
 | Screening | desktop | 100 | 100 | 100 | 100 | 0.000 |
 
 ## The two hard problems
