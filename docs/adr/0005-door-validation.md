@@ -23,7 +23,7 @@ staff-only SignalR group, and make the cancel path refuse orders with a used tic
 1. **Atomic acceptance.** `UPDATE "Tickets" SET "Status"='Used', "UsedAt"=now, "UsedByUserId"=@staff WHERE "Id"=@id AND
    "Status"='Valid' AND "ScreeningId"=@screening`. One affected row means accepted. The database serialises concurrent
    updates of the same row: the second one re-evaluates the condition, finds `Used` and changes nothing. No other path
-   marks a ticket used.
+   marks a ticket used. *(No longer true since block 13: see the addendum of 2026-12-26.)*
 2. **Zero rows are explained by a read**, in this order: unknown ticket, `Cancelled`, other screening, already used.
    Forged codes (bad signature) are rejected before any ticket lookup; the one query that runs first checks that the
    chosen screening exists and is scheduled. Verdicts are `Valid`, `AlreadyUsed`, `NotValid` (reasons `forged`,
@@ -102,3 +102,25 @@ Real PostgreSQL (Testcontainers):
 Decision 5 still holds for customer cancels and for "no email, no charge": neither touches an order with a `Used`
 ticket. The one exception is a screening the box office cancels: every buyer is refunded in full, `Used` tickets
 included.
+
+## Addendum (2026-12-26, block 13)
+
+The door also works without a connection, so decision 1 has an exception. `POST /api/door/validate` still accepts with
+the single conditional UPDATE, but there is now a **second path that marks a ticket used**: `POST
+/api/door/offline-scans` receives the admissions a phone made on its own, when it has a connection again.
+
+- **It locks the ticket's row** (`SELECT ... FOR UPDATE`, one short transaction per scan). The conditional update was
+  enough to accept or refuse. Here the guest is already inside, so nothing is refused: the ticket is marked used or, if
+  it was already used or cancelled, the scan is stored as a conflict with its line in the activity log. The ticket must
+  not change between reading it and writing one or the other. An online check of the same ticket waits for that lock.
+- **The scan id is looked up first,** before the status of the ticket. Every scan has an id made on the phone, and the
+  online check sends it too. If an answer is lost and the scan is sent again, the ticket is `Used` by that same id, so
+  the answer is the one of the first time and not a repeat. Looking at the status first would report the guest as let
+  in twice. Sendings that share an id go one after the other.
+- **Every phone keeps checking without a connection, and the repeats are reported afterwards.** The alternative was to
+  let only one phone per screening admit without a connection. It avoids repeats between phones, but the queue comes
+  back when that phone fails or the hall has two doors.
+- **The limit is two phones.** Without a connection they cannot warn each other, so a copied QR can get in once through
+  each. It is detected when both have sent their admissions, not prevented. "Exactly one person" holds for the checks
+  the server makes; a phone always catches a repeat of its own, except in the cases listed in the
+  [README](../../README.md#checking-tickets-without-a-connection).

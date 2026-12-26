@@ -276,6 +276,47 @@ you deploy it:** its migrations keep every seat, order and ticket, but there is 
 SELECT lower("Name"), count(*) FROM "Auditoriums" GROUP BY 1 HAVING count(*) > 1;
 ```
 
+## Upgrading to the offline door
+
+The version with the offline door adds one migration, `AddOfflineScans`: two columns in `Tickets` and the table
+`OfflineConflicts`. It changes no existing data.
+
+**Deploy the API first and the web after it.** The new web asks the API for the day's list and sends it the admissions
+made without a connection. An earlier API has neither address, so the phones would never be ready to work offline. The
+other way round nothing breaks: the earlier web works with the new API.
+
+### Going back
+
+Go back in the opposite order, the web first.
+
+1. **Check that no phone has admissions to send.** On each phone of the door staff, open `/door` with a connection and
+   signed in, and wait until it no longer says that there are admissions to send. An earlier web cannot send them: they
+   would stay on the phone.
+2. **Deploy the earlier web together with the worker that takes the offline door off the phones.** Otherwise they keep
+   the page they saved. The earlier version does not have that file, so copy `web/emergency/door-sw.js` of this version
+   to its `web/public/door-sw.js` ([more about it](#taking-the-offline-door-off-the-phones)).
+3. **On a public demo, undo the migration before starting the earlier API.** Its reset empties `Tickets` without knowing
+   `OfflineConflicts`, which references it, and PostgreSQL refuses that even when the second table is empty, so the demo
+   would no longer reset. Back up the database and stop the API: this version would apply the migration again when it
+   starts. Then, with the code of **this** version (the earlier one does not know the migration) and the .NET SDK:
+
+   ```bash
+   cd api
+   dotnet tool restore
+   ConnectionStrings__Default='<connection string>' dotnet ef database update AddHallNameIndex --project src/Seatline.Api
+   ```
+
+   In PowerShell, set `$env:ConnectionStrings__Default = '<connection string>'` first and leave it out of the last line.
+   `AddHallNameIndex` is the migration before `AddOfflineScans`.
+4. Deploy the earlier API.
+
+Undoing the migration drops the tickets let in twice or after being cancelled (`OfflineConflicts`), the id of the scan
+that used each ticket, and the name of who let somebody in when another person sent the admission. The tickets stay used
+and the lines in **Activity** stay.
+
+Outside a public demo there is no reset, and the migration can stay: the earlier API ignores those columns and that
+table.
+
 ## Checklist before going public
 
 - [ ] `Jwt__SigningKey` is unique to production (never the dev key from `appsettings.Development.json`)

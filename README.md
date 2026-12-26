@@ -381,7 +381,7 @@ with the time of its list; until then it says what is missing.
 
 - **What the phone keeps.** The day's tickets, downloaded when the door opens and every minute while it is on screen:
   seat, type, status, who let each one in, and a SHA-256 of its code. No customer names, emails or prices, and no QR can
-  be made from it. The fullest day of the demo cinema, 702 tickets, is 213 KB, sent compressed as about 32 KB each time.
+  be made from it. The fullest day of the demo cinema, 702 tickets, is 213 KB, sent compressed as under 40 KB each time.
 - **When the phone decides.** When the server cannot be reached, fails (5xx) or takes more than 4 seconds. The phone then
   applies the server's rules in the server's order, by the server's clock even if its own is wrong, and tries the server
   again every 10 seconds. A ticket it does not have is "Not on this phone's list" and is not let in.
@@ -403,6 +403,13 @@ with the time of its list; until then it says what is missing.
 - One rare case with a connection: the server admits a ticket but the answer is lost, and the phone cannot decide either
   (it has no list yet, or the ticket is newer than its list). The next time that code is shown on that phone it is let
   in, since it is normally the same guest trying again. A copy shown first would get in once.
+- When the phone's storage cannot be read, the server decides, and it does not know what the phone has not sent. A copy
+  of a ticket let in without a connection before a reload, or in another tab, can then get in. It is reported later as
+  let in twice.
+- If the connection is lost just as the phone renews its session and does not come back within 60 seconds, the next
+  renewal is refused and closes every session of that account, on all its phones. Signing out on that phone after those
+  60 seconds does the same. No admissions are lost: sign in again on each phone and they are sent. Give each person at
+  the door an account of their own, so that one phone does not sign out the others.
 - Tickets bought or cancelled after the time of the list are not known until the connection returns.
 - If you work past midnight: until the last screening of the evening has ended, the phone only has the evening's tickets.
   A screening that starts after midnight needs a connection until then, even though the page says "Ready to work offline".
@@ -601,8 +608,9 @@ docker compose -p seatline-e2e down -v
 
 The stack uses the same ports as the development one (stop it first with `docker compose stop`). Start from a fresh
 stack for every run: the specs schedule their screenings in Hall 1, so a second run soon after the first collides
-with it, and each run of `offline-door.spec.ts` adds 3 halls to a cinema that stops at 20. `E2E_BASE_URL` and `E2E_API_URL` default to `http://localhost:4173` and `http://localhost:8080`;
-`PLAYWRIGHT_CHROMIUM_EXECUTABLE` points at an already installed Chromium.
+with it, and each run of `offline-door.spec.ts` adds 3 halls to a cinema that stops at 20. `E2E_BASE_URL` and
+`E2E_API_URL` default to `http://localhost:4173` and `http://localhost:8080`; `PLAYWRIGHT_CHROMIUM_EXECUTABLE` points at
+an already installed Chromium.
 
 ### Screenshots and GIF
 
@@ -653,8 +661,12 @@ docker compose up -d --no-build
   one exception. For 60 seconds, and only while its replacement has not been used, the old token is accepted again.
   Without it, a phone that loses the answer to a renewal would look like a thief and be signed out in the middle of a
   shift. The cost is that a token stolen in that minute could also be renewed. Any other re-use of a rotated token is
-  treated as theft and revokes the user's whole token family (except for the shared accounts of a [public
+  treated as theft and revokes every refresh token of the account (except for the shared accounts of a [public
   demo](#public-demo-mode)).
+- The minute only covers a brief loss of connection. If the answer to a renewal is lost and the phone stays without a
+  connection for longer, its next renewal is refused and closes every session of that account: this phone is signed out
+  at once and the others within 15 minutes, when their access tokens expire. Signing out on that phone after the minute
+  does the same. At the door nobody's admissions are lost: they stay on each phone and are sent after signing in again.
 - Login, register and refresh are rate-limited per IP, and 5 wrong passwords lock the account for 5 minutes. Door
   validation is rate-limited per user (120 per minute by default), and holds, quotes and checkouts share a per-user
   limit (30 per minute by default), which also stops coupon codes being guessed through checkout's 409 reasons.
