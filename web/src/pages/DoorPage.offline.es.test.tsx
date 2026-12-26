@@ -36,6 +36,7 @@ describeOfflineDoor(
     offlineWithoutList: 'Sin conexión. Este móvil no tiene la lista de hoy y no puede comprobar entradas.',
     offlineWithoutStore: 'Sin conexión. Este móvil no puede guardar datos ni comprobar entradas.',
     cannotSave: 'Este móvil no puede guardar datos. Si se va la conexión, no podrá comprobar entradas.',
+    looking: 'Buscando conexión…',
     returning: 'Hay conexión. Decide este móvil hasta que se envíe todo.',
     unsent: 'Aún no se ha podido enviar todo. Este móvil lo volverá a intentar.',
     waiting: '2 entradas validadas, pendientes de enviar.',
@@ -43,6 +44,7 @@ describeOfflineDoor(
     waitingByBoth: '2 entradas validadas por Marcos y Sara, pendientes de enviar.',
     allSent: 'Todo enviado.',
     send: 'Enviar',
+    sending: 'Enviando…',
     notInList: 'No está en la lista de este móvil',
     notInListWhy:
       'Puede ser de otro día, haberse comprado después de las 19:42 o no ser válida. Que la miren en taquilla.',

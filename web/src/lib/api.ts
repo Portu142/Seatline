@@ -86,11 +86,14 @@ export const tokens = {
   subscribe(listener: (session: AuthResponse | null) => void) {
     onSessionChange = listener
   },
-  /** Tells when another tab signs out or has its session refused. Returns how to stop listening. */
-  onSignedOutElsewhere(listener: () => void) {
+  /**
+   * Tells when another tab signs in or renews its session (`true`), and when it signs out or is refused (`false`).
+   * Returns how to stop listening.
+   */
+  onChangedElsewhere(listener: (signedIn: boolean) => void) {
     const onStorage = ({ key, newValue }: StorageEvent) => {
       // Without a key everything was cleared.
-      if ((key === REFRESH_KEY || key === null) && newValue === null) listener()
+      if (key === REFRESH_KEY || key === null) listener(newValue !== null)
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)

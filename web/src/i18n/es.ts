@@ -390,6 +390,7 @@ export const es: Messages = {
       withoutList: 'Sin conexión. Este móvil no tiene la lista de hoy y no puede comprobar entradas.',
       withoutStore: 'Sin conexión. Este móvil no puede guardar datos ni comprobar entradas.',
       cannotSave: 'Este móvil no puede guardar datos. Si se va la conexión, no podrá comprobar entradas.',
+      looking: 'Buscando conexión…',
       returning: 'Hay conexión. Decide este móvil hasta que se envíe todo.',
       unsent: 'Aún no se ha podido enviar todo. Este móvil lo volverá a intentar.',
       waiting: (n: number, names: string | null) =>

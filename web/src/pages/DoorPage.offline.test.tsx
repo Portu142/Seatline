@@ -31,6 +31,7 @@ describeOfflineDoor(
     offlineWithoutList: 'Offline. This phone has no list for today, so it can’t check tickets.',
     offlineWithoutStore: 'Offline. This phone can’t save data, so it can’t check tickets.',
     cannotSave: 'This phone can’t save data. It won’t check tickets without a connection.',
+    looking: 'Looking for a connection…',
     returning: 'Connected. This phone decides until everything is sent.',
     unsent: 'Some admissions could not be sent yet. This phone will try again.',
     waiting: '2 admissions to send.',
@@ -38,6 +39,7 @@ describeOfflineDoor(
     waitingByBoth: '2 admissions by Marcos and Sara to send.',
     allSent: 'All sent.',
     send: 'Send',
+    sending: 'Sending…',
     notInList: 'Not on this phone’s list',
     notInListWhy:
       'It may be for another day, have been bought after 19:42, or not be valid. Check it at the box office.',

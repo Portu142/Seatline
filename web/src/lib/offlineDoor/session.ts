@@ -1,18 +1,31 @@
-import { isNoAnswer, tokens } from '../api'
+import { isNoAnswer, renewSession, tokens } from '../api'
 import { cinemaDate, doorApi } from '../door'
 import { timeLimit } from '../timeLimit'
 import { CHECK_LIMIT_MS, checkOffline, checkOnline, whoDecides, type Decider, type DoorCheck } from './check'
 import { serverNow } from './decide'
 import type { DoorStore } from './store'
 import { storeHealth } from './storeHealth'
-import { downloadList, sendWaiting } from './sync'
-import type { DoorConflict, LocalVerdict, OfflineScan, StoredList } from './types'
+import { downloadList, sendWaiting, TRANSFER_LIMIT_MS } from './sync'
+import { DoorStoreError, type DoorConflict, type LocalVerdict, type OfflineScan, type StoredList } from './types'
 
 /** How often the list is asked for while the page is visible. */
 export const LIST_EVERY_MS = 60_000
 
 /** How often the server is tried without a connection, while something waits to be sent or while the store fails. */
 export const RETRY_EVERY_MS = 10_000
+
+/** How often what takes long is tried when the server does not answer in the time of a check. */
+export const LONG_EVERY_MS = 30_000
+
+/** A browser that goes online and offline all the time interrupts what is under way this often at most. */
+export const RESTART_GAP_MS = 10_000
+
+/**
+ * A connection lost twice in `UNSTABLE_MS` has to last `STEADY_MS` before the door trusts it again. Meanwhile the phone
+ * decides, and what waits is sent all the same.
+ */
+export const UNSTABLE_MS = 60_000
+export const STEADY_MS = 10_000
 
 /** How long the door says that everything was sent. */
 export const ALL_SENT_MS = 10_000
@@ -28,6 +41,8 @@ export class NoListError extends Error {
 /** What the door page shows of the connection and of what the phone keeps. */
 export interface DoorState {
   connected: boolean
+  /** The server has answered since the page opened. Until then `connected` is only a supposition. */
+  answered: boolean
   /** The phone cannot keep anything (see `StoreHealth.failed`). */
   storeFailed: boolean
   /** The list in use with this phone's admissions in it, as of the last look. */
@@ -63,6 +78,15 @@ export interface DoorSession {
   forgetList(): Promise<void>
 }
 
+/**
+ * How a request to the server ended: `late` is that its time passed, so it may only be slow, and `none` that there was
+ * no connection or no server, or that the page gave it up.
+ */
+type Answer = 'answered' | 'late' | 'none'
+
+const answerOf = (error: unknown): Answer =>
+  !isNoAnswer(error) ? 'answered' : error instanceof DOMException ? 'late' : 'none'
+
 type DoorServer = Pick<typeof doorApi, 'screenings' | 'validate' | 'tickets' | 'sendOfflineScans'>
 
 /** The door at work on this page: who decides, the list, what waits to be sent and when the server is tried again. */
@@ -72,6 +96,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   const listeners = new Set<() => void>()
   let state: DoorState = {
     connected: true,
+    answered: false,
     storeFailed: false,
     list: null,
     prepared: false,
@@ -90,8 +115,19 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   let started = false
   /** Another tab signed out: nothing else is asked for or stored here until the page opens again. */
   let ended = false
-  /** The server has answered something since the page opened. */
-  let heard = false
+  /** The next try has to find out whether there is a connection, whatever was known. */
+  let doubt = true
+  /** The server does answer, but not in the time of a check. */
+  let slow = false
+  let longAt = -Infinity
+  /** The try under way was started over because the server had begun to answer. */
+  let hurried = false
+  let restartedAt = -Infinity
+  /** When the door went offline, of late, and when it last found no connection. */
+  let losses: number[] = []
+  let lostAt = -Infinity
+  let unstable = false
+  let restartTimer: ReturnType<typeof setTimeout> | undefined
   let running: Promise<void> | null = null
   let giveUp = new AbortController()
   let again = false
@@ -138,42 +174,84 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
 
   const disconnect = (error: unknown) => {
     failure = error
+    lostAt = Date.now()
+    if (state.connected) losses = [...losses.filter((at) => Math.abs(lostAt - at) < UNSTABLE_MS), lostAt]
+    unstable ||= losses.length > 1
     publish({ connected: false, unsent: false, allSent: false })
     schedule()
   }
 
   /**
-   * Whether the server answers, found out in the time of a check: what is sent or downloaded afterwards can take much
-   * longer to fail.
+   * Whether the server answers in the time of a check: what is sent or downloaded can take much longer to fail. Without
+   * an answer the door is offline from here on.
    */
-  const reach = async (signal: AbortSignal): Promise<boolean> => {
+  const reach = async (signal: AbortSignal): Promise<Answer> => {
     const before = findings
     try {
       await api.screenings(cinemaDate(new Date()), timeLimit(CHECK_LIMIT_MS, signal))
+      return 'answered'
     } catch (error) {
-      if (signal.aborted) return false
-      if (isNoAnswer(error)) {
-        if (findings !== before) return state.connected
-        disconnect(error)
-        return false
+      if (signal.aborted) return 'none'
+      const answer = answerOf(error)
+      if (answer === 'answered') return answer
+      if (findings !== before) return state.connected ? 'answered' : answer
+      disconnect(error)
+      return answer
+    }
+  }
+
+  /** Whether an answer of the server is enough to say that there is a connection. */
+  const steady = () => {
+    if (Math.abs(Date.now() - lostAt) >= STEADY_MS) unstable = false
+    return !unstable
+  }
+
+  const download = async (signal: AbortSignal): Promise<Answer> => {
+    listAskedAt = Date.now()
+    const ask = async (request: () => Promise<unknown>): Promise<Answer> => {
+      try {
+        await request()
+        return 'answered'
+      } catch (error) {
+        if (error instanceof DoorStoreError) throw error
+        if (signal.aborted || isNoAnswer(error)) listAskedAt = -Infinity
+        return signal.aborted ? 'none' : answerOf(error)
       }
     }
-    heard = true
-    return findings === before || state.connected
-  }
-
-  const download = async (signal: AbortSignal) => {
-    listAskedAt = Date.now()
-    const before = findings
     try {
-      await downloadList(store, api, signal)
-      heard = true
-    } catch (error) {
-      if (!signal.aborted && findings === before && isNoAnswer(error)) disconnect(error)
+      return await ask(() => downloadList(store, api, signal))
+    } catch {
+      // The store failed, which says nothing of the connection.
+      return state.connected ? 'answered' : ask(() => api.tickets(null, timeLimit(TRANSFER_LIMIT_MS, signal)))
     }
   }
 
-  const work = async (signal: AbortSignal) => {
+  /**
+   * Goes on asking while something long is under way without knowing whether there is a connection. If the server begins
+   * to answer, what is under way may have been lost with the connection of before, so all starts over. Not twice in a
+   * row: something long has to end some time. Returns how to stop it.
+   */
+  const watch = (signal: AbortSignal): (() => void) => {
+    const watching = new AbortController()
+    const stop = () => {
+      clearTimeout(next)
+      watching.abort(new DOMException('No longer needed.', 'AbortError'))
+    }
+    const ask = async () => {
+      const answer = await reach(watching.signal)
+      if (watching.signal.aborted) return
+      if (answer === 'answered') {
+        hurried = true
+        restart()
+      } else next = setTimeout(() => void ask(), RETRY_EVERY_MS - CHECK_LIMIT_MS)
+    }
+    let next = setTimeout(() => void ask(), RETRY_EVERY_MS - CHECK_LIMIT_MS)
+    signal.addEventListener('abort', stop, { once: true })
+    return stop
+  }
+
+  /** One try: finds out about the connection, sends what waits and asks for the list. Returns what `finish` publishes. */
+  const work = async (signal: AbortSignal): Promise<Partial<DoorState>> => {
     // What the phone has is shown before asking for anything: an answer can take long, or never come.
     publish(await look())
     // Only something stored tells that a failing store works again.
@@ -182,42 +260,83 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     const wasConnected = state.connected
     if (before.length > 0) publish({ sending: true, waiting: before })
 
-    const sure = wasConnected && heard && before.length === 0
-    if (!sure && !(await reach(signal))) return
-    const found = findings
-    const { results, error } = await sendWaiting(store, api, signal)
-    if (signal.aborted) return
-    if (isNoAnswer(error) && !(await reach(signal))) return
-
-    // The connection and what is left are said together: until now the phone has decided.
-    const connected = state.connected || findings === found
-    const seen = await look()
-    const waiting = seen.waiting ?? state.waiting
-    const left = before.filter((scan) => waiting.some(({ id }) => id === scan.id))
-    const tried = error !== null || results.length > 0
-    const allSent = results.length > 0 && waiting.length === 0
-    publish({
-      ...seen,
-      connected,
-      sending: false,
-      unsent: connected && left.length > 0 && (tried || untouched),
-      allSent: allSent || (state.allSent && waiting.length === 0),
-    })
-    untouched = left.length > 0 && !tried
-    if (allSent) {
-      clearTimeout(sentTimer)
-      sentTimer = setTimeout(() => publish({ allSent: false }), ALL_SENT_MS)
+    const sure = !doubt && wasConnected && (before.length === 0 || slow)
+    let late = false
+    if (!sure) {
+      const answer = await reach(signal)
+      if (signal.aborted) return {}
+      doubt = false
+      slow = false
+      if (answer === 'none') return {}
+      late = answer === 'late'
+      // A server that is starting takes longer than a check, and so does one that is only slow.
+      if (late && state.list && Date.now() - longAt < LONG_EVERY_MS) return {}
     }
+    longAt = Date.now()
+    const found = findings
+    const stopWatching = late && !hurried ? watch(signal) : () => {}
+    hurried = false
+    try {
+      const { results, error } = await sendWaiting(store, api, signal)
+      const failed = error !== null && !(error instanceof DoorStoreError) && !signal.aborted ? answerOf(error) : null
+      if (signal.aborted && results.length === 0) return {}
+      if (failed === 'late' || failed === 'none') {
+        if (!late && (await reach(signal)) !== 'answered') return {}
+        // Without a list nothing can be checked, so it is asked for although the sending took too long.
+        if (late && (failed === 'none' || state.list)) return {}
+      }
+      const answered = !late || results.length > 0 || failed === 'answered'
+      if (late && answered) {
+        slow = true
+        stopWatching()
+      }
 
-    const listDue = Math.abs(Date.now() - listAskedAt) >= LIST_EVERY_MS
-    if (!wasConnected || results.length > 0 || listDue) await download(signal)
+      // The connection and what is left are said together: until now the phone has decided.
+      const connected = state.connected || (answered && findings === found && steady())
+      const seen = await look()
+      const waiting = seen.waiting ?? state.waiting
+      const left = before.filter((scan) => waiting.some(({ id }) => id === scan.id))
+      const tried = error !== null || results.length > 0
+      const allSent = results.length > 0 && waiting.length === 0
+      publish({
+        ...seen,
+        connected,
+        answered: state.answered || answered,
+        sending: false,
+        unsent: connected && left.length > 0 && (tried || untouched),
+        allSent: allSent || (state.allSent && waiting.length === 0),
+      })
+      untouched = left.length > 0 && !tried
+      if (allSent) {
+        clearTimeout(sentTimer)
+        sentTimer = setTimeout(() => publish({ allSent: false }), ALL_SENT_MS)
+      }
+      if (signal.aborted) return {}
+
+      const age = Math.abs(Date.now() - listAskedAt)
+      const due = late || results.length > 0 || age >= (wasConnected ? LIST_EVERY_MS : RETRY_EVERY_MS)
+      if (!due) return {}
+      const answer = await download(signal)
+      if (signal.aborted) return {}
+      if (answer === 'answered') {
+        if (!late) return {}
+        slow = true
+        return findings === found && steady() ? { connected: true, answered: true } : {}
+      }
+      // A server that answers without giving the list is still there to check the tickets: only the list is missing.
+      if (state.connected) await reach(signal)
+      return {}
+    } finally {
+      stopWatching()
+    }
   }
 
-  const finish = async (signal: AbortSignal) => {
+  const finish = async (signal: AbortSignal, found: Partial<DoorState>) => {
     const seen = await look()
     const waiting = seen.waiting ?? state.waiting
     publish({
       ...seen,
+      ...found,
       sending: false,
       allSent: state.allSent && waiting.length === 0,
       // One that was given up is followed by another.
@@ -233,7 +352,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     giveUp = new AbortController()
     const { signal } = giveUp
     running = work(signal)
-      .then(() => finish(signal))
+      .then((found) => finish(signal, found))
       .finally(() => {
         running = null
         if (again && started) {
@@ -244,9 +363,10 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     return running
   }
 
-  const catchUp = () => {
-    listAskedAt = -Infinity
-    // The one under way may be waiting for an answer that the lost connection took with it.
+  /** Tries now. What is under way may be waiting for an answer that the lost connection took with it, so it is given up. */
+  const restart = (): Promise<void> => {
+    doubt = true
+    longAt = -Infinity
     if (running) {
       again = true
       giveUp.abort(new DOMException('Starting again.', 'AbortError'))
@@ -254,11 +374,32 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     return run()
   }
 
+  const catchUp = () => {
+    listAskedAt = -Infinity
+    return restart()
+  }
+
+  /**
+   * The browser says that the connection came or went. If it does it all the time each try needs some time to end, so
+   * what would interrupt it too soon waits.
+   */
+  const onNetwork = () => {
+    clearTimeout(restartTimer)
+    if (!running) return void restart()
+    const wait = restartedAt + RESTART_GAP_MS - Date.now()
+    if (wait > 0 && wait <= RESTART_GAP_MS) {
+      restartTimer = setTimeout(onNetwork, wait)
+      return
+    }
+    restartedAt = Date.now()
+    void restart()
+  }
+
   const askServer = async (check: DoorCheck) => {
     try {
       const verdict = await checkOnline(store, api, check, state.list ? serverNow(state.list) : Date.now())
       findings += 1
-      heard = true
+      if (!state.answered) publish({ answered: true })
       return verdict
     } catch (error) {
       findings += 1
@@ -299,28 +440,48 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   }
 
   const start = () => {
-    started = true
-    ended = false
-    heard = false
-    const now = () => void catchUp()
+    let closed = false
+    let resumeTimer: ReturnType<typeof setTimeout> | undefined
     const onVisibility = () => {
       if (document.hidden) return
       if (Math.abs(Date.now() - listAskedAt) >= LIST_EVERY_MS) void run()
       else schedule()
     }
-    window.addEventListener('online', now)
-    // The browser can be wrong about it, so it is only a reason to look.
-    window.addEventListener('offline', now)
-    document.addEventListener('visibilitychange', onVisibility)
+    const begin = () => {
+      started = true
+      ended = false
+      restartedAt = -Infinity
+      // Told together with what the phone has.
+      state = { ...state, answered: false }
+      window.addEventListener('online', onNetwork)
+      // The browser can be wrong about it, so it is only a reason to look.
+      window.addEventListener('offline', onNetwork)
+      document.addEventListener('visibilitychange', onVisibility)
+      void catchUp()
+    }
     const stop = () => {
       started = false
       unschedule()
-      stopListening()
-      window.removeEventListener('online', now)
-      window.removeEventListener('offline', now)
+      clearTimeout(restartTimer)
+      window.removeEventListener('online', onNetwork)
+      window.removeEventListener('offline', onNetwork)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-    const stopListening = tokens.onSignedOutElsewhere(() => {
+    /** Somebody signed in in another tab. This one takes the new session, and goes on if it is of the staff. */
+    const resume = async () => {
+      const { session, unanswered } = await renewSession()
+      if (closed || !ended) return
+      if (session?.user.roles.some((role) => role === 'validator' || role === 'admin')) begin()
+      else if (unanswered) {
+        clearTimeout(resumeTimer)
+        resumeTimer = setTimeout(() => void resume(), RETRY_EVERY_MS)
+      }
+    }
+    const stopListening = tokens.onChangedElsewhere((signedIn) => {
+      if (signedIn) {
+        if (ended) void resume()
+        return
+      }
       stop()
       ended = true
       giveUp.abort(new DOMException('Signed out in another tab.', 'AbortError'))
@@ -328,8 +489,13 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
       // signed in since, which a tab that was asleep learns late, the list is theirs.
       if (tokens.refreshToken === null) void forgetList().catch(() => undefined)
     })
-    void catchUp()
-    return stop
+    begin()
+    return () => {
+      closed = true
+      clearTimeout(resumeTimer)
+      stopListening()
+      stop()
+    }
   }
 
   const forgetList = async () => {

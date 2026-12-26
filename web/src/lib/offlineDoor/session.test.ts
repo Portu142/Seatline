@@ -4,6 +4,7 @@ import { ApiError } from '../api'
 import type { TicketVerdict } from '../door'
 import { CHECK_LIMIT_MS } from './check'
 import { memoryStore } from './memoryStore'
+import { noticeOf } from './notice'
 import { ALL_SENT_MS, createDoorSession, LIST_EVERY_MS, NoListError, RETRY_EVERY_MS, type DoorSession } from './session'
 import type { DoorStore } from './store'
 import { STORE_PATIENCE_MS } from './storeHealth'
@@ -100,8 +101,10 @@ beforeEach(async () => {
   store = memoryStore()
   await open()
 })
-afterEach(() => {
+afterEach(async () => {
   stop()
+  // Only one sending at a time in a tab, also between tests: the one under way has to give up.
+  await vi.advanceTimersByTimeAsync(120_000)
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -416,7 +419,7 @@ describe('a network that never answers', () => {
     api.silent()
     await open()
     await pass(CHECK_LIMIT_MS)
-    expect(door.state()).toMatchObject({ connected: false, prepared: true })
+    expect(door.state().connected).toBe(false)
   })
 
   test('but a check that is answered meanwhile knows better', async () => {
@@ -424,21 +427,25 @@ describe('a network that never answers', () => {
     api.screenings.mockImplementation((_day, signal) => hang(signal))
     await open()
     expect(await result(1)).toBe('Valid')
+    expect(door.state().answered).toBe(true)
     await pass(CHECK_LIMIT_MS)
     expect(door.state()).toMatchObject({ connected: true, prepared: true })
   })
 
-  test('without a connection it is tried every 10 seconds, with nothing long', async () => {
+  test('without a connection it is asked every 10 seconds, also while something long is under way', async () => {
     api.silent()
     void result(1)
     await settle()
     await pass(CHECK_LIMIT_MS)
     expect(door.state().connected).toBe(false)
-    const asked = [api.screenings, api.sendOfflineScans, api.tickets].map((one) => one.mock.calls.length)
-    for (let i = 0; i < 40; i++) await pass(1_000)
-    expect(api.screenings).toHaveBeenCalledTimes(asked[0] + 4)
-    expect(api.sendOfflineScans).toHaveBeenCalledTimes(asked[1])
-    expect(api.tickets).toHaveBeenCalledTimes(asked[2])
+    const asked = api.screenings.mock.calls.length
+    for (let i = 0; i < 60; i++) await pass(1_000)
+    expect(api.screenings.mock.calls.length - asked).toBeGreaterThanOrEqual(5)
+    expect(api.screenings.mock.calls.length - asked).toBeLessThanOrEqual(7)
+    // It comes back without the browser saying anything, and nobody waits for the long one to give up.
+    api.up()
+    for (let i = 0; i < 15; i++) await pass(1_000)
+    expect(door.state()).toMatchObject({ connected: true, waiting: [] })
   })
 
   test('the online event gives up the sending under way and starts again', async () => {
@@ -465,6 +472,326 @@ describe('a network that never answers', () => {
     await settle()
     expect(api.tickets).toHaveBeenCalledTimes(before + 1)
     expect(door.state().connected).toBe(true)
+  })
+})
+
+describe('a server that takes longer than a check', () => {
+  /** Answers `value` after `ms`, unless it is given up. */
+  const after = <T>(ms: number, value: T, signal?: AbortSignal) =>
+    new Promise<T>((resolve, reject) => {
+      signal!.addEventListener('abort', () => reject(signal!.reason))
+      setTimeout(() => resolve(value), ms)
+    })
+  const seconds = async (n: number) => {
+    for (let i = 0; i < n; i++) await pass(1_000)
+  }
+  const online = () => window.dispatchEvent(new Event('online'))
+  const slowList = async (ms: number) => {
+    const list = await dayList()
+    api.screenings.mockImplementation((_day, signal) => hang(signal))
+    api.tickets.mockImplementation((_day, signal) => after(ms, list, signal))
+  }
+
+  test.each([true, false])('what is long is tried less often if there is a list (%s)', async (withList) => {
+    stop()
+    if (!withList) store = memoryStore()
+    api.screenings.mockImplementation((_day, signal) => hang(signal))
+    api.tickets.mockClear().mockRejectedValue(cut())
+    await open()
+    await seconds(65)
+    if (withList) expect(api.tickets.mock.calls.length).toBeLessThanOrEqual(3)
+    else expect(api.tickets.mock.calls.length).toBeGreaterThanOrEqual(6)
+  })
+
+  test('the online event does not wait for that', async () => {
+    stop()
+    api.screenings.mockImplementation((_day, signal) => hang(signal))
+    api.tickets.mockClear().mockRejectedValue(cut())
+    await open()
+    await seconds(8)
+    expect(api.tickets).toHaveBeenCalledTimes(1)
+    online()
+    await seconds(5)
+    expect(api.tickets).toHaveBeenCalledTimes(2)
+  })
+
+  test('questions that are answered now and then do not start a long one over for ever', async () => {
+    api.down()
+    await result(1)
+    let asked = 0
+    api.up()
+    api.screenings.mockImplementation((_day, signal) => (asked++ % 2 ? after(300, [], signal) : hang(signal)))
+    api.sendOfflineScans.mockImplementation((scans, signal) =>
+      after(
+        20_000,
+        scans.map((s) => resultOf(s)),
+        signal,
+      ),
+    )
+    online()
+    await seconds(60)
+    expect(await store.waiting()).toEqual([])
+    expect(api.sendOfflineScans).toHaveBeenCalledTimes(2)
+  })
+
+  test('without a list, it is asked for although the sending took too long', async () => {
+    api.down()
+    await result(1)
+    stop()
+    await store.clearList()
+    await slowList(20_000)
+    api.sendOfflineScans.mockImplementation((_scans, signal) => hang(signal))
+    await open()
+    await seconds(60)
+    expect(door.state().list).not.toBeNull()
+  })
+
+  test('the list is asked for although the last one is recent, to know whether there is a connection', async () => {
+    await seconds(20)
+    await slowList(5_000)
+    online()
+    await seconds(5)
+    expect(door.state().connected).toBe(false)
+    await seconds(6)
+    expect(door.state().connected).toBe(true)
+  })
+
+  test('a check that found no connection meanwhile is worth more than the list', async () => {
+    await slowList(5_000)
+    api.validate.mockImplementation((_screening, _code, _id, signal) => hang(signal))
+    online()
+    await seconds(2)
+    void result(1)
+    await seconds(9)
+    expect(api.tickets.mock.calls.length).toBeGreaterThan(1)
+    expect(door.state().connected).toBe(false)
+  })
+
+  test('nor does a sending overrule it', async () => {
+    api.down()
+    await result(1)
+    stop()
+    await store.clearList()
+    api.up()
+    api.tickets.mockImplementation((_day, signal) => hang(signal))
+    api.sendOfflineScans.mockImplementation((scans, signal) =>
+      after(
+        3_000,
+        scans.map((s) => resultOf(s)),
+        signal,
+      ),
+    )
+    api.validate.mockRejectedValue(cut())
+    await open()
+    await expect(door.check(one(2))).rejects.toThrow()
+    await seconds(4)
+    expect(await store.waiting()).toEqual([])
+    expect(door.state().connected).toBe(false)
+  })
+
+  test('one that has just been lost twice is not trusted for a list that arrives', async () => {
+    for (let i = 0; i < 2; i++) {
+      api.down()
+      online()
+      await seconds(1)
+      if (i === 0) {
+        api.up()
+        online()
+        await seconds(1)
+        expect(door.state().connected).toBe(true)
+      }
+    }
+    await slowList(5_000)
+    online()
+    const asked = api.tickets.mock.calls.length
+    await seconds(11)
+    expect(api.tickets.mock.calls.length).toBeGreaterThan(asked)
+    expect(door.state().connected).toBe(false)
+  })
+
+  test('a connection that comes back brings the list again', async () => {
+    await seconds(15)
+    api.down()
+    online()
+    await seconds(5)
+    const asked = api.tickets.mock.calls.length
+    api.up()
+    online()
+    await settle()
+    expect(api.tickets).toHaveBeenCalledTimes(asked + 1)
+  })
+
+  test('an event that came too soon interrupts later', async () => {
+    api.down()
+    await result(1)
+    api.up()
+    api.sendOfflineScans.mockClear().mockImplementation((_scans, signal) => hang(signal))
+    online()
+    await seconds(1)
+    online()
+    await seconds(1)
+    online()
+    await seconds(4)
+    const sendings = api.sendOfflineScans.mock.calls.length
+    await seconds(8)
+    expect(api.sendOfflineScans).toHaveBeenCalledTimes(sendings + 1)
+  })
+
+  test('opened again, nothing is known of the connection', () => {
+    expect(door.state().answered).toBe(true)
+    stop()
+    stop = door.start()
+    expect(door.state().answered).toBe(false)
+  })
+})
+
+describe('a network that answers by halves', () => {
+  const reopen = async () => {
+    stop()
+    const texts: string[] = []
+    door = createDoorSession(store, api)
+    door.subscribe(() => {
+      const { text } = noticeOf(door.state(), staff.id)
+      if (text !== texts.at(-1)) texts.push(text)
+    })
+    stop = door.start()
+    await settle()
+    return texts
+  }
+
+  test.each(['hangs', 'fails'])(
+    'the server answers but the list %s: connected, and it stays so',
+    async (how) => {
+      if (how === 'hangs') api.tickets.mockImplementation((_day, signal) => hang(signal))
+      else api.tickets.mockRejectedValue(new ApiError(502, 'bad gateway'))
+      const texts = await reopen()
+      for (let i = 0; i < 300; i++) await pass(1_000)
+      expect(door.state()).toMatchObject({ connected: true, prepared: true })
+      expect(api.tickets.mock.calls.length).toBeGreaterThan(3)
+      expect(texts).toHaveLength(1)
+      store = memoryStore()
+      const without = await reopen()
+      for (let i = 0; i < 300; i++) await pass(1_000)
+      expect(without).toHaveLength(2)
+    },
+    20_000,
+  )
+
+  test('a slow server that refuses the sending does not go on and off', async () => {
+    api.down()
+    await result(1)
+    const slow =
+      <T>(answer: () => T) =>
+      (signal?: AbortSignal) =>
+        new Promise<T>((resolve, reject) => {
+          signal!.addEventListener('abort', () => reject(signal!.reason))
+          setTimeout(() => {
+            try {
+              resolve(answer())
+            } catch (error) {
+              reject(error)
+            }
+          }, 5_000)
+        })
+    const list = await dayList()
+    api.screenings.mockImplementation((_day, signal) => slow(() => list.screenings)(signal))
+    api.tickets.mockImplementation((_day, signal) => slow(() => list)(signal))
+    api.sendOfflineScans.mockImplementation((_scans, signal) =>
+      slow((): OfflineScanResult[] => {
+        throw new ApiError(429, 'slow down')
+      })(signal),
+    )
+    const texts = await reopen()
+    for (let i = 0; i < 120; i++) await pass(1_000)
+    expect(door.state()).toMatchObject({ connected: true, unsent: true })
+    expect(texts).toHaveLength(3)
+  })
+
+  test('a browser that says online and offline all the time does not stop a sending', async () => {
+    api.down()
+    await result(1)
+    api.up()
+    api.sendOfflineScans.mockImplementation(
+      (scans, signal) =>
+        new Promise((resolve, reject) => {
+          signal!.addEventListener('abort', () => reject(signal!.reason))
+          setTimeout(() => resolve(scans.map((s) => resultOf(s))), 5_000)
+        }),
+    )
+    for (let i = 0; i < 15; i++) {
+      window.dispatchEvent(new Event(i % 2 ? 'offline' : 'online'))
+      await pass(2_000)
+    }
+    expect(await store.waiting()).toEqual([])
+  })
+
+  test('on a network that comes and goes the phone decides, what waits is sent, and it ends when the network is steady', async () => {
+    let up = true
+    const turn = async () => {
+      up = !up
+      if (up) api.up()
+      else api.down()
+      window.dispatchEvent(new Event(up ? 'online' : 'offline'))
+      await pass(2_000)
+    }
+    for (let i = 0; i < 4; i++) await turn()
+    expect(up).toBe(true)
+    expect(door.state().connected).toBe(false)
+    expect(await result(1)).toBe('Valid')
+    expect(api.validate).not.toHaveBeenCalled()
+    for (let i = 0; i < 40; i++) {
+      await turn()
+      expect(door.state().connected).toBe(false)
+    }
+    expect(await store.waiting()).toEqual([])
+    for (let i = 0; i < 20; i++) await pass(1_000)
+    expect(door.state().connected).toBe(true)
+  })
+
+  test('an event that came too soon to interrupt is not lost', async () => {
+    api.silent()
+    window.dispatchEvent(new Event('online'))
+    await pass(1_000)
+    window.dispatchEvent(new Event('online'))
+    await pass(1_000)
+    const asked = api.screenings.mock.calls.length
+    window.dispatchEvent(new Event('online'))
+    await settle()
+    expect(api.screenings).toHaveBeenCalledTimes(asked)
+    api.up()
+    for (let i = 0; i < 10; i++) await pass(1_000)
+    expect(door.state().connected).toBe(true)
+  })
+
+  test('given up between the answer and storing it, it still says that all was sent', async () => {
+    let go!: () => void
+    const slowStore: DoorStore = {
+      ...store,
+      settle: async (results) => {
+        await new Promise<void>((resolve) => (go = resolve))
+        return store.settle(results)
+      },
+    }
+    stop()
+    await open(slowStore)
+    api.down()
+    await result(1)
+    api.up()
+    await pass(RETRY_EVERY_MS)
+    window.dispatchEvent(new Event('online'))
+    go()
+    await settle()
+    expect(door.state()).toMatchObject({ connected: true, waiting: [], allSent: true })
+  })
+
+  test('opened with something waiting, it does not say that there is a connection before knowing', async () => {
+    api.down()
+    await result(1)
+    api.silent()
+    const texts = await reopen()
+    expect(texts).toEqual(['Looking for a connection…'])
+    await pass(CHECK_LIMIT_MS)
+    expect(texts).toEqual(['Looking for a connection…', 'Offline: this phone decides.'])
   })
 })
 
@@ -619,5 +946,68 @@ describe('signed out in another tab', () => {
     const asked = api.tickets.mock.calls.length
     await pass(LIST_EVERY_MS)
     expect(api.tickets).toHaveBeenCalledTimes(asked + 1)
+  })
+
+  describe('and somebody signs in there', () => {
+    const session = (role: string) => ({
+      accessToken: 'a',
+      accessTokenExpiresAt: new Date(at('20:30')).toISOString(),
+      refreshToken: 'newer',
+      refreshTokenExpiresAt: new Date(at('23:30')).toISOString(),
+      user: { id: 'marcos-id', email: 'marcos@seatline.dev', displayName: 'Marcos', roles: [role] },
+    })
+    const answers = vi.fn<() => Promise<Response>>()
+    const signIn = async () => {
+      stored('seatline.refreshToken', null)
+      await settle()
+      expect(await store.readList()).toBeNull()
+      localStorage.setItem('seatline.refreshToken', 'new')
+      stored('seatline.refreshToken', 'new')
+      await settle()
+    }
+    beforeEach(() => vi.stubGlobal('fetch', answers))
+    afterEach(() => {
+      localStorage.clear()
+      vi.unstubAllGlobals()
+    })
+
+    test('this one goes on, with the new session', async () => {
+      answers.mockImplementation(async () => Response.json(session('validator')))
+      await signIn()
+      expect(await store.readList()).not.toBeNull()
+      const asked = api.tickets.mock.calls.length
+      await pass(LIST_EVERY_MS)
+      expect(api.tickets).toHaveBeenCalledTimes(asked + 1)
+    })
+
+    test('also when the renewal has no answer at first', async () => {
+      answers.mockRejectedValueOnce(cut()).mockImplementation(async () => Response.json(session('admin')))
+      await signIn()
+      expect(await store.readList()).toBeNull()
+      await pass(RETRY_EVERY_MS)
+      expect(await store.readList()).not.toBeNull()
+    })
+
+    test('but not if the page is closed while the session is renewed', async () => {
+      let arrive!: () => void
+      answers.mockReturnValue(new Promise((resolve) => (arrive = () => resolve(Response.json(session('validator'))))))
+      await signIn()
+      stop()
+      arrive()
+      await settle()
+      expect(await store.readList()).toBeNull()
+    })
+
+    test('but not for a customer, nor once the page is closed', async () => {
+      answers.mockImplementation(async () => Response.json(session('customer')))
+      await signIn()
+      await pass(LIST_EVERY_MS)
+      expect(await store.readList()).toBeNull()
+      stop()
+      answers.mockImplementation(async () => Response.json(session('validator')))
+      stored('seatline.refreshToken', 'newest')
+      await pass(LIST_EVERY_MS)
+      expect(await store.readList()).toBeNull()
+    })
   })
 })

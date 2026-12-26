@@ -428,6 +428,7 @@ export const en = {
       withoutList: 'Offline. This phone has no list for today, so it can’t check tickets.',
       withoutStore: 'Offline. This phone can’t save data, so it can’t check tickets.',
       cannotSave: 'This phone can’t save data. It won’t check tickets without a connection.',
+      looking: 'Looking for a connection…',
       returning: 'Connected. This phone decides until everything is sent.',
       unsent: 'Some admissions could not be sent yet. This phone will try again.',
       /** `names` when some are of another person. */

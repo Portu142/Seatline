@@ -1,8 +1,6 @@
-import { locale, t } from '../i18n'
-import { formatCinemaTime } from '../lib/dates'
-import { missingOffline } from '../lib/offlineDoor/readiness'
+import { t } from '../i18n'
+import { noticeOf, type Notice } from '../lib/offlineDoor/notice'
 import type { DoorState } from '../lib/offlineDoor/session'
-import type { OfflineScan } from '../lib/offlineDoor/types'
 
 interface Props {
   state: DoorState
@@ -13,48 +11,11 @@ interface Props {
   onReview: () => void
 }
 
-interface Notice {
-  /** `warn` is amber: the staff member works differently now. */
-  tone: 'warn' | 'done' | 'plain'
-  /** Read out when it changes, so it carries nothing that changes by itself, such as a count or the time of the list. */
-  text: string
-  note?: string
-}
-
-const names = new Intl.ListFormat(locale, { type: 'conjunction' })
-
-/** "3 admissions to send", with everybody's names as soon as one is not of `staffId`. */
-function waitingNote(waiting: OfflineScan[], staffId: string): string | undefined {
-  if (waiting.length === 0) return undefined
-  const others = waiting.some((scan) => scan.scannedById !== staffId)
-  const people = others ? names.format(new Set(waiting.map((scan) => scan.scannedByName))) : null
-  return t.door.offline.waiting(waiting.length, people)
-}
-
-function noticeOf(state: DoorState, staffId: string): Notice {
-  const { connected, storeFailed, list, waiting, prepared } = state
-  const copy = t.door.offline
-  const note = waitingNote(waiting, staffId)
-  const listNote = list ? copy.listOf(formatCinemaTime(list.asOf)) : undefined
-  const both = [listNote, note].filter(Boolean).join(' ')
-  if (!connected) {
-    if (storeFailed) return { tone: 'warn', text: copy.withoutStore, note }
-    return { tone: 'warn', text: list ? copy.withList : copy.withoutList, note: both }
-  }
-  if (storeFailed) return { tone: 'warn', text: copy.cannotSave, note }
-  if (waiting.length > 0) return { tone: 'plain', text: state.unsent ? copy.unsent : copy.returning, note }
-  if (state.allSent) return { tone: 'done', text: copy.allSent, note: listNote }
-  const missing = missingOffline(state)
-  if (missing.length === 0) return { tone: 'done', text: copy.ready, note: listNote }
-  if (!prepared) return { tone: 'plain', text: copy.preparing }
-  return { tone: 'plain', text: copy.notReady(names.format(missing.map((need) => copy.missing[need]))) }
-}
-
 /** Who checks the tickets now, with which list, and what waits to be sent. */
 export function DoorConnection({ state, staffId, onSend, onReview }: Props) {
   const { tone, text, note } = noticeOf(state, staffId)
   const toReview = state.conflicts.length
-  const canSend = state.connected && state.waiting.length > 0
+  const canSend = state.connected && state.answered && state.waiting.length > 0
   return (
     <div
       className={`mt-2 flex items-center gap-2.5 text-sm ${

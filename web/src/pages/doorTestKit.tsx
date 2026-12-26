@@ -35,6 +35,7 @@ export interface OfflineDoorCopy {
   offlineWithoutList: string
   offlineWithoutStore: string
   cannotSave: string
+  looking: string
   returning: string
   unsent: string
   waiting: string
@@ -43,6 +44,7 @@ export interface OfflineDoorCopy {
   allSent: string
   listOf: string
   send: string
+  sending: string
   notInList: string
   notInListWhy: string
   errorWithoutList: string
@@ -621,6 +623,20 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
     await open()
     expect(kit.container.querySelector('select')?.value).toBe(EVENING)
     expect(field(kit.container, copy.codeField)).toBeTruthy()
+  })
+
+  test('opened with something to send, it looks for a connection before talking of one', async () => {
+    await open()
+    down()
+    await letIn(1)
+    await letIn(2)
+    for (const request of Object.values(api)) request.mockReturnValue(new Promise(() => {}))
+    await open()
+    expect(statuses()).toContain(copy.looking)
+    expect(text()).toContain(copy.waiting)
+    const buttons = [...kit.container.querySelectorAll('button')].map((one) => one.textContent)
+    expect(buttons).not.toContain(copy.send)
+    expect(buttons).not.toContain(copy.sending)
   })
 
   const signedInAt = async (user: User, logout: () => Promise<void>) => {
