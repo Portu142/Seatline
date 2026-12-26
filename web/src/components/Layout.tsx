@@ -4,7 +4,8 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { DOOR_ROLES, isDoorAddress } from '../auth/doorStaff'
 import { useAuth } from '../auth/useAuth'
 import { t } from '../i18n'
-import { loadPhone } from '../lib/offlineDoor/phone'
+import { waitingHint } from '../lib/offlineDoor/marks'
+import { forgetList, loadPhone } from '../lib/offlineDoor/phone'
 import { useOnline } from '../lib/useOnline'
 import { DemoStrip } from './DemoStrip'
 import { Logo } from './Logo'
@@ -16,6 +17,9 @@ const navLink = ({ isActive }: { isActive: boolean }) =>
   `relative py-1 text-sm font-medium whitespace-nowrap transition-colors after:absolute after:inset-x-0 after:-bottom-0.5 after:h-0.5 after:origin-left after:bg-ink after:transition-transform after:duration-300 after:ease-out ${
     isActive ? 'text-ink after:scale-x-100' : 'text-ink-soft after:scale-x-0 hover:text-ink'
   }`
+
+/** How long signing out waits for the phone to say what it has to send. */
+const ASK_LIMIT_MS = 2_000
 
 export function Layout() {
   const { user, hasRole, logout } = useAuth()
@@ -37,16 +41,24 @@ export function Layout() {
     setWaiting(0)
     const signedOut = logout()
     // After the session ends, so that no request still under way brings the list back.
-    if (doorStaff) await (await loadPhone())?.forgetList().catch(() => undefined)
+    if (doorStaff) void forgetList()
     await signedOut
     void navigate('/')
   }
 
   const askToSignOut = async () => {
-    const session = await loadPhone()
-    // If the phone cannot be read now, what the page last saw in it.
-    const scans = (await session?.waiting().catch(() => session.state().waiting)) ?? []
-    if (scans.length > 0) setWaiting(scans.length)
+    const hint = waitingHint()
+    // At the click: the page may close right after it, and nobody should walk away from an open session.
+    if (hint === 0) return signOut()
+    const counted = loadPhone()
+      .then((session) => session?.waiting())
+      .then(
+        (scans) => scans?.length,
+        () => undefined,
+      )
+    const limit = new Promise<undefined>((resolve) => setTimeout(resolve, ASK_LIMIT_MS))
+    const count = (await Promise.race([counted, limit])) ?? hint
+    if (count > 0) setWaiting(count)
     else await signOut()
   }
 

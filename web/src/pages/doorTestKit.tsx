@@ -7,6 +7,7 @@ import { ApiError, type Role, type User } from '../lib/api'
 import { t } from '../i18n'
 import { formatTime } from '../lib/dates'
 import { doorApi, type TicketVerdict } from '../lib/door'
+import { hintWaiting } from '../lib/offlineDoor/marks'
 import { memoryStore } from '../lib/offlineDoor/memoryStore'
 import { createDoorSession, LIST_EVERY_MS, RETRY_EVERY_MS } from '../lib/offlineDoor/session'
 import type { SavedPage } from '../lib/offlineDoor/savedPage'
@@ -205,6 +206,7 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
     kit.unmount()
     vi.useRealTimers()
     vi.restoreAllMocks()
+    localStorage.clear()
   })
 
   test('with a connection: ready, with the time of the list, which is not read out every minute', async () => {
@@ -693,6 +695,44 @@ export function describeOfflineDoor(copy: OfflineDoorCopy, camera: { read: (code
     expect(kit.container.querySelector('dialog')).toBeNull()
     expect(logout).toHaveBeenCalledTimes(1)
     expect(await store.readList()).toBeNull()
+  })
+
+  test('signing out with nothing to send does not wait for the phone', async () => {
+    await open()
+    const waiting = vi.spyOn(thisPhone.session, 'waiting').mockReturnValue(new Promise(() => {}))
+    const logout = vi.fn(async () => {})
+    kit.render(<MemoryRouter>{signedIn(person('Sara'), <Layout />, logout)}</MemoryRouter>)
+    await settle()
+    act(() => button(kit.container, copy.signOut).click())
+    expect(logout).toHaveBeenCalledTimes(1)
+    expect(waiting).not.toHaveBeenCalled()
+    await settle()
+    expect(await store.readList()).toBeNull()
+  })
+
+  test('if something seems to wait and the phone does not answer in 2 seconds, it is asked with that', async () => {
+    withDialogs()
+    await open()
+    down()
+    await letIn(1)
+    await letIn(2)
+    vi.spyOn(thisPhone.session, 'waiting').mockReturnValue(new Promise(() => {}))
+    const logout = vi.fn(async () => {})
+    await signedInAt(person('Sara'), logout)
+    await pass(1_900)
+    expect(kit.container.querySelector('dialog')).toBeNull()
+    await pass(100)
+    expect(kit.container.querySelector('dialog')?.textContent).toContain(copy.signOutBody)
+    expect(logout).not.toHaveBeenCalled()
+  })
+
+  test('if what seemed to wait does not, nothing is asked', async () => {
+    await open()
+    hintWaiting(2)
+    const logout = vi.fn(async () => {})
+    await signedInAt(person('Sara'), logout)
+    expect(kit.container.querySelector('dialog')).toBeNull()
+    expect(logout).toHaveBeenCalledTimes(1)
   })
 
   test('signing out with admissions waiting says how many and what happens to them', async () => {

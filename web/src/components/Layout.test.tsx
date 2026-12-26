@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { AuthContext } from '../auth/context'
 import { t } from '../i18n'
+import { hintWaiting, isListToForget } from '../lib/offlineDoor/marks'
 import { button, mountAdmin, until } from '../pages/admin/adminTestKit'
 import { Layout } from './Layout'
 
@@ -18,9 +19,10 @@ beforeEach(() => {
 afterEach(() => {
   kit.unmount()
   vi.restoreAllMocks()
+  localStorage.clear()
 })
 
-test('staff can sign out although the code of the door cannot be loaded', async () => {
+const layoutOfStaff = () => {
   const logout = vi.fn(async () => {})
   const user = { id: 'sara-id', email: 'sara@seatline.dev', displayName: 'Sara', roles: ['validator' as const] }
   const auth = {
@@ -38,9 +40,33 @@ test('staff can sign out although the code of the door cannot be loaded', async 
       </MemoryRouter>
     </AuthContext>,
   )
+  return logout
+}
+
+test('staff sign out at the click, although the code of the door cannot be loaded, and the list is left for later', async () => {
+  const logout = layoutOfStaff()
   act(() => button(kit.container, t.layout.signOut).click())
-  await until(() => expect(logout).toHaveBeenCalledTimes(1))
+  // The page may close right now.
+  expect(logout).toHaveBeenCalledTimes(1)
+  expect(isListToForget()).toBe(true)
+  await act(async () => {})
   expect(kit.container.querySelector('dialog')).toBeNull()
+  expect(isListToForget()).toBe(true)
+})
+
+test('if something seemed to wait and the code of the door cannot be loaded, it is asked with that', async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false
+  }
+  hintWaiting(3)
+  const logout = layoutOfStaff()
+  act(() => button(kit.container, t.layout.signOut).click())
+  await until(() => expect(kit.container.querySelector('dialog')?.textContent).toContain(t.door.signOut.waiting(3)))
+  expect(logout).not.toHaveBeenCalled()
+  expect(isListToForget()).toBe(false)
 })
 
 const nobody = {

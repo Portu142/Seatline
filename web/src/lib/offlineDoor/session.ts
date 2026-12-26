@@ -3,6 +3,7 @@ import { cinemaDate, doorApi } from '../door'
 import { timeLimit } from '../timeLimit'
 import { CHECK_LIMIT_MS, checkOffline, checkOnline, whoDecides, type Decider, type DoorCheck } from './check'
 import { serverNow } from './decide'
+import { isListToForget, listForgotten, withWaitingHint } from './marks'
 import type { DoorStore } from './store'
 import { storeHealth } from './storeHealth'
 import { downloadList, sendWaiting, TRANSFER_LIMIT_MS } from './sync'
@@ -95,7 +96,7 @@ type DoorServer = Pick<typeof doorApi, 'screenings' | 'validate' | 'tickets' | '
 /** The door at work on this page: who decides, the list, what waits to be sent and when the server is tried again. */
 export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi): DoorSession {
   const health = storeHealth(watched)
-  const { store } = health
+  const store = withWaitingHint(health.store)
   const listeners = new Set<() => void>()
   let state: DoorState = {
     connected: true,
@@ -131,6 +132,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   let unstable = false
   let restartTimer: ReturnType<typeof setTimeout> | undefined
   let running: Promise<void> | null = null
+  let forgetting: Promise<void> | null = null
   let giveUp = new AbortController()
   let again = false
   let stopWatching = () => {}
@@ -258,6 +260,8 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
 
   /** One try: finds out about the connection, sends what waits and asks for the list. Returns what `finish` publishes. */
   const work = async (signal: AbortSignal): Promise<Partial<DoorState>> => {
+    // Before it is shown to somebody else.
+    if (isListToForget()) await forgetList().catch(() => undefined)
     // What the phone has is shown before asking for anything: an answer can take long, or never come.
     publish(await look())
     // Only something stored tells that a failing store works again.
@@ -507,9 +511,16 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     }
   }
 
-  const forgetList = async () => {
-    await store.clearList()
-    publish({ list: null, prepared: false })
+  /** Once for all who ask at the same time: a second one could refuse the list that is asked for after the first. */
+  const forgetList = () => {
+    forgetting ??= store
+      .clearList()
+      .then(() => {
+        listForgotten()
+        publish({ list: null, prepared: false })
+      })
+      .finally(() => (forgetting = null))
+    return forgetting
   }
 
   return {

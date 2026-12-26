@@ -4,6 +4,7 @@ import { ApiError } from '../api'
 import type { TicketVerdict } from '../door'
 import { CHECK_LIMIT_MS } from './check'
 import { memoryStore } from './memoryStore'
+import { isListToForget, markListToForget, waitingHint } from './marks'
 import { noticeOf } from './notice'
 import { ALL_SENT_MS, createDoorSession, LIST_EVERY_MS, NoListError, RETRY_EVERY_MS, type DoorSession } from './session'
 import type { DoorStore } from './store'
@@ -107,6 +108,7 @@ afterEach(async () => {
   await vi.advanceTimersByTimeAsync(120_000)
   vi.useRealTimers()
   vi.restoreAllMocks()
+  localStorage.clear()
 })
 
 describe('with a connection', () => {
@@ -1123,6 +1125,81 @@ describe('a store that fails', () => {
     api.up()
     await pass(RETRY_EVERY_MS)
     expect(door.state().connected).toBe(true)
+  })
+})
+
+describe('what is known of the phone without reading its store', () => {
+  test('how many admissions wait, as soon as there is one and until they are sent', async () => {
+    expect(waitingHint()).toBe(0)
+    api.down()
+    await result(1)
+    expect(waitingHint()).toBe(1)
+    await result(2)
+    expect(waitingHint()).toBe(2)
+    api.up()
+    await pass(RETRY_EVERY_MS)
+    expect(await store.waiting()).toEqual([])
+    expect(waitingHint()).toBe(0)
+  })
+
+  test('a wrong count is put right by the next look, and loses nothing', async () => {
+    api.down()
+    await result(1)
+    localStorage.clear()
+    await pass(RETRY_EVERY_MS)
+    expect(waitingHint()).toBe(1)
+    expect(await door.waiting()).toHaveLength(1)
+  })
+
+  test('a browser that does not let it be written lets somebody in all the same', async () => {
+    api.down()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    expect(await result(1)).toBe('Valid')
+  })
+})
+
+describe('somebody signed out and the page closed before the list was deleted', () => {
+  test('it goes when the door opens, before it is shown, and today’s takes its place', async () => {
+    api.down()
+    await result(1)
+    stop()
+    markListToForget()
+    const lists: (string | undefined)[] = []
+    door = createDoorSession(store, api)
+    door.subscribe(() => lists.push(door.state().list?.asOf))
+    stop = door.start()
+    await settle()
+    expect(lists.length).toBeGreaterThan(0)
+    expect(lists.filter(Boolean)).toEqual([])
+    expect(isListToForget()).toBe(false)
+    expect(await store.waiting()).toHaveLength(1)
+    api.up()
+    await pass(RETRY_EVERY_MS)
+    await pass(RETRY_EVERY_MS)
+    expect(door.state().list).not.toBeNull()
+  })
+
+  test('asked for twice at once, it is deleted once', async () => {
+    stop()
+    const clearList = vi.fn(store.clearList)
+    await open({ ...store, clearList })
+    await Promise.all([door.forgetList(), door.forgetList()])
+    expect(clearList).toHaveBeenCalledTimes(1)
+    await door.forgetList()
+    expect(clearList).toHaveBeenCalledTimes(2)
+  })
+
+  test('if it cannot be deleted now, it is tried again', async () => {
+    stop()
+    markListToForget()
+    const clearList = vi.fn(store.clearList).mockRejectedValueOnce(new DoorStoreError('no'))
+    await open({ ...store, clearList })
+    expect(isListToForget()).toBe(true)
+    await pass(LIST_EVERY_MS)
+    expect(isListToForget()).toBe(false)
+    expect(door.state().list).not.toBeNull()
   })
 })
 

@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { DOOR_DATABASE } from '../lib/offlineDoor/idbStore'
+import { isListToForget, listForgotten, markListToForget } from '../lib/offlineDoor/marks'
 import { memoryStore } from '../lib/offlineDoor/memoryStore'
+import { forgetMarkedList } from '../lib/offlineDoor/phone'
 import { createDoorSession } from '../lib/offlineDoor/session'
 import { codeOf, dayList, EVENING, scan } from '../lib/offlineDoor/testKit'
 import { thisPhone } from '../lib/offlineDoor/thisPhone'
-import { mountAdmin, until } from '../pages/admin/adminTestKit'
+import { button, mountAdmin, until } from '../pages/admin/adminTestKit'
 import { AuthProvider } from './AuthContext'
 import { useAuth } from './useAuth'
 
@@ -105,4 +108,67 @@ test('a browser that never had the door does not load its code', async () => {
   await until(() => expect(kit.container.textContent).toBe('anonymous'))
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(forget).not.toHaveBeenCalled()
+})
+
+test('the list of somebody who signed out as the page closed is deleted when the site opens', async () => {
+  localStorage.removeItem('seatline.refreshToken')
+  markListToForget()
+  answer(503)
+  await vi.waitFor(() => expect(isListToForget()).toBe(false))
+  expect(await list()).toBeNull()
+  expect(await store.waiting()).toHaveLength(1)
+})
+
+test('nothing of the door is loaded without a list to delete, nor is one deleted that another tab took care of', async () => {
+  const { session } = thisPhone
+  const forget = vi.spyOn(session, 'forgetList')
+  const loaded = vi.spyOn(thisPhone, 'session', 'get').mockReturnValue(session)
+  await forgetMarkedList()
+  expect(loaded).not.toHaveBeenCalled()
+  markListToForget()
+  const forgetting = forgetMarkedList()
+  listForgotten()
+  await forgetting
+  expect(loaded).toHaveBeenCalled()
+  expect(forget).not.toHaveBeenCalled()
+})
+
+test('started on another page with the server down, trying again at the door opens it for who is remembered', async () => {
+  const staff = {
+    id: 'sara-id',
+    name: 'Sara',
+    roles: ['validator'],
+    until: new Date(Date.now() + 60_000).toISOString(),
+  }
+  localStorage.setItem('seatline.doorStaff', JSON.stringify(staff))
+  const Person = () => {
+    const { status, user, retry } = useAuth()
+    return (
+      <>
+        <p>{`${status} ${user?.displayName}`}</p>
+        <button onClick={() => void retry()}>Try again</button>
+      </>
+    )
+  }
+  vi.stubGlobal('fetch', async () => new Response('{}', { status: 503 }))
+  kit.render(
+    <AuthProvider>
+      <Person />
+    </AuthProvider>,
+  )
+  const shown = () => kit.container.querySelector('p')?.textContent
+  await until(() => expect(shown()).toBe('offline undefined'))
+  const tryAt = async (path: string) => {
+    window.history.replaceState(null, '', path)
+    act(() => button(kit.container, 'Try again').click())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+  }
+  await tryAt('/tickets')
+  expect(shown()).toBe('offline undefined')
+  await tryAt('/door')
+  expect(shown()).toBe('offline Sara')
+  // Another page of theirs that asks again does not close the door.
+  await tryAt('/tickets')
+  expect(shown()).toBe('offline Sara')
+  window.history.replaceState(null, '', '/')
 })

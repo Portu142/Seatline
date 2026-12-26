@@ -8,7 +8,7 @@ import {
   type Role,
   type User,
 } from '../lib/api'
-import { forgetRefused } from '../lib/offlineDoor/phone'
+import { forgetMarkedList, forgetRefused } from '../lib/offlineDoor/phone'
 import { timeLimit } from '../lib/timeLimit'
 import { AuthContext, type AuthStatus } from './context'
 import { forgetStaff, isDoorAddress, rememberedStaff, rememberStaff } from './doorStaff'
@@ -35,9 +35,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const patience = staff ? timeLimit(navigator.onLine ? DOOR_RENEWAL_WAIT_MS : 0) : undefined
     const { session, unanswered } = await renewSession(patience)
     if (!unanswered) return applySession(session)
-    // Somebody may have signed in meanwhile.
-    setAuth((now) => (now.status === 'loading' ? { status: 'offline', user: staff } : now))
+    // Somebody may have signed in or out meanwhile.
+    setAuth((now) =>
+      now.status === 'loading' || now.status === 'offline' ? { status: 'offline', user: staff ?? now.user } : now,
+    )
   }, [applySession])
+
+  // The page where somebody signed out may have closed before it deleted their list.
+  useEffect(() => void forgetMarkedList(), [])
 
   // Restore the session after a reload using the stored refresh token.
   useEffect(() => {
