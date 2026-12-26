@@ -571,6 +571,23 @@ describe('the page remembers who it let in', () => {
     expect(await checkOffline(store, check(1), NOW)).toMatchObject(inHere)
   })
 
+  test('the server admitted a ticket that is not on the list: a copy is already used, not unknown', async () => {
+    await checkOnline(store, server(verdict('Valid')), check(99), NOW)
+    expect(await checkOffline(store, check(99), NOW)).toMatchObject({
+      result: 'AlreadyUsed',
+      ticket: { id: 'seat' },
+      usedAt: iso('19:50'),
+      usedBy: 'Sara',
+    })
+    expect(await checkOffline(store, check(98), NOW)).toMatchObject({ result: 'NotValid', reason: 'not_in_list' })
+  })
+
+  test('what the list knows of a ticket this page let in still comes first', async () => {
+    await checkOnline(store, server(verdict('Valid')), check(1), NOW)
+    await save(await dayList({ tickets: [await ticket(1, { status: 'Cancelled' })] }))
+    expect(await checkOffline(store, check(1), NOW)).toMatchObject({ reason: 'cancelled' })
+  })
+
   test('another tab had let them in: it is not remembered as of this one', async () => {
     vi.spyOn(store, 'markUsed').mockResolvedValueOnce({ admitted: false, usedAt: null, usedBy: 'Leo' })
     expect(await copy()).toMatchObject({ result: 'AlreadyUsed', usedBy: 'Leo' })
@@ -656,32 +673,30 @@ describe('whoDecides', () => {
   const failing = (error: Error) => ({ ...store, waiting: async () => Promise.reject(error) })
 
   test('without a connection, the phone', async () => {
-    expect(await whoDecides(store, 'server', false)).toBe('phone')
-    expect(await whoDecides(failing(new DoorStoreError('', null, true)), 'server', false)).toBe('phone')
+    expect(await whoDecides(store, false)).toBe('phone')
+    expect(await whoDecides(failing(new DoorStoreError('', null, true)), false)).toBe('phone')
   })
 
   test('with it, the phone until its admissions are sent, whichever tab they are of', async () => {
-    expect(await whoDecides(store, 'phone', true)).toBe('server')
+    expect(await whoDecides(store, true)).toBe('server')
     await checkOffline(store, check(1), NOW)
-    expect(await whoDecides({ ...store }, 'server', true)).toBe('phone')
-    expect(await whoDecides(store, 'phone', true)).toBe('phone')
+    expect(await whoDecides({ ...store }, true)).toBe('phone')
+    expect(await whoDecides(store, true)).toBe('phone')
   })
 
-  test.each(['phone', 'server'] as const)('a store that cannot say changes nothing: %s', async (before) => {
-    expect(await whoDecides(failing(new DoorStoreError('gone')), before, true)).toBe(before)
+  test('a store that cannot say gives the turn to the server at once', async () => {
+    expect(await whoDecides(failing(new DoorStoreError('gone')), true)).toBe('server')
   })
 
-  test('a store that has failed for long enough gives the turn to the server, but only with a connection', async () => {
-    const failed = failing(new DoorStoreError('gone'))
-    expect(await whoDecides(failed, 'phone', true, true)).toBe('server')
-    expect(await whoDecides(failed, 'phone', false, true)).toBe('phone')
+  test('and so does one that has failed, but only with a connection', async () => {
     // It can still read that something waits, but not store another admission.
     await checkOffline(store, check(1), NOW)
-    expect(await whoDecides(store, 'phone', true, true)).toBe('server')
+    expect(await whoDecides(store, true, true)).toBe('server')
+    expect(await whoDecides(store, false, true)).toBe('phone')
   })
 
   test('on a page that can never store, nothing waits: the server', async () => {
     vi.stubGlobal('indexedDB', undefined)
-    expect(await whoDecides(idbStore(), 'phone', true)).toBe('server')
+    expect(await whoDecides(idbStore(), true)).toBe('server')
   })
 })

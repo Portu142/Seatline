@@ -18,11 +18,10 @@ export const RETRY_EVERY_MS = 10_000
 export const LONG_EVERY_MS = 30_000
 
 /**
- * A browser that goes online and offline all the time interrupts what is under way this often at most. The gap doubles,
- * up to the longest, each time that no try has finished since the last interruption: a sending can take long.
+ * A browser that goes online and offline all the time interrupts what is under way this often at most: more than a
+ * sending can take.
  */
-export const RESTART_GAP_MS = 10_000
-export const LONGEST_RESTART_GAP_MS = 40_000
+export const RESTART_GAP_MS = 40_000
 
 /**
  * A connection lost twice in `UNSTABLE_MS` has to last `STEADY_MS` before the door trusts it again. Meanwhile the phone
@@ -110,7 +109,6 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     allSent: false,
     conflicts: [],
   }
-  let decider: Decider = 'server'
   /** Why the server was last taken for unreachable. */
   let failure: unknown = null
   /** Counts what the checks found out of the connection. A slower request that began before one does not overrule it. */
@@ -127,9 +125,6 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   /** The try under way was started over because the server had begun to answer. */
   let hurried = false
   let restartedAt = -Infinity
-  let restartGap = RESTART_GAP_MS
-  /** No try has finished since the browser interrupted one. */
-  let interrupted = false
   /** When the door went offline, of late, and when it last found no connection. */
   let losses: number[] = []
   let lostAt = -Infinity
@@ -363,13 +358,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     giveUp = new AbortController()
     const { signal } = giveUp
     running = work(signal)
-      .then((found) => {
-        if (!signal.aborted) {
-          restartGap = RESTART_GAP_MS
-          interrupted = false
-        }
-        return finish(signal, found)
-      })
+      .then((found) => finish(signal, found))
       .finally(() => {
         running = null
         if (again && started) {
@@ -403,13 +392,11 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   const onNetwork = () => {
     clearTimeout(restartTimer)
     if (!running) return void restart()
-    const wait = restartedAt + restartGap - Date.now()
-    if (wait > 0 && wait <= restartGap) {
+    const wait = restartedAt + RESTART_GAP_MS - Date.now()
+    if (wait > 0 && wait <= RESTART_GAP_MS) {
       restartTimer = setTimeout(onNetwork, wait)
       return
     }
-    if (interrupted) restartGap = Math.min(2 * restartGap, LONGEST_RESTART_GAP_MS)
-    interrupted = true
     restartedAt = Date.now()
     void restart()
   }
@@ -439,8 +426,9 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   }
 
   const check = async (one: DoorCheck): Promise<LocalVerdict> => {
+    let decider: Decider = 'phone'
     try {
-      decider = await whoDecides(store, decider, state.connected, health.failed())
+      decider = await whoDecides(store, state.connected, health.failed())
       if (decider === 'server') {
         try {
           return await askServer(one)

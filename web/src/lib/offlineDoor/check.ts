@@ -12,7 +12,7 @@ import {
   storePending,
 } from './scanIdentity'
 import type { AdmitResult, DoorStore } from './store'
-import { DoorStoreError, type LocalVerdict, type StoredList } from './types'
+import type { LocalVerdict, StoredList } from './types'
 
 /** Without an answer in this time the phone decides. */
 export const CHECK_LIMIT_MS = 4_000
@@ -51,23 +51,18 @@ function entryHere(store: DoorStore, code: string, screeningId: string): Entry |
 export type Decider = 'phone' | 'server'
 
 /**
- * Who decides now, to be asked before each check. `before` is the last answer, and `server` when the page opens. The phone
- * decides without a connection, and with one until its own admissions are sent, whichever tab they are of. If the store
- * cannot say whether any waits, there may be: that alone does not give the turn back to the server, until it has failed for
- * so long (`storeFailed`, see `StoreHealth`) that the phone could let nobody in.
+ * Who decides now, to be asked before each check. The phone decides without a connection, and with one until its own
+ * admissions are sent, whichever tab they are of. With a store that cannot be read, or has failed (`storeFailed`, see
+ * `StoreHealth`), the phone could let nobody in, so the server decides although something may wait: `checkOnline` still
+ * refuses the copies of whom this page let in.
  */
-export async function whoDecides(
-  store: DoorStore,
-  before: Decider,
-  connected: boolean,
-  storeFailed = false,
-): Promise<Decider> {
+export async function whoDecides(store: DoorStore, connected: boolean, storeFailed = false): Promise<Decider> {
   if (!connected) return 'phone'
   if (storeFailed) return 'server'
   try {
     return (await store.waiting()).length > 0 ? 'phone' : 'server'
-  } catch (error) {
-    return error instanceof DoorStoreError && error.unsupported ? 'server' : before
+  } catch {
+    return 'server'
   }
 }
 
@@ -171,6 +166,8 @@ async function decideHere(
   if (!list) return here && alreadyUsed(here)
   const at = serverNow(list, now)
   const verdict = await decide(list, code, screeningId, at)
+  // The server let them in, and this list is from before their ticket was sold.
+  if (here && verdict.reason === 'not_in_list') return alreadyUsed(here)
   if (verdict.result === 'NotValid') return verdict
   // One the store knows can be free again by a newer list of another tab.
   if (here && insideWith(store, code, screeningId)?.state !== 'noted') {

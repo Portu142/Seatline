@@ -14,17 +14,22 @@ export interface StoreHealth {
   store: DoorStore
   /** Whether the last thing known of it is a failure. */
   failing(): boolean
-  /** Whether it has failed for `STORE_PATIENCE_MS` in a row, or can never store anything on this page. */
+  /**
+   * Whether it is of no use now: it cannot be read, has failed for `STORE_PATIENCE_MS` in a row, or can never store
+   * anything on this page.
+   */
   failed(): boolean
 }
 
 /**
  * Notes when a store fails and since when. A read that works does not end a failure, because a phone without space still
- * reads: only something stored does.
+ * reads: only something stored does. That it cannot be read ends as soon as it can.
  */
 export function storeHealth(watched: DoorStore): StoreHealth {
   let failure: { since: number; last: number } | null = null
   let unsupported = false
+  /** The reads that failed the last time. */
+  const unread = new Set<string>()
 
   const onError = (error: unknown) => {
     if (!(error instanceof DoorStoreError)) return
@@ -40,13 +45,15 @@ export function storeHealth(watched: DoorStore): StoreHealth {
       async (...args: unknown[]) => {
         try {
           const value = await operation(...args)
-          if (!READS.has(name)) {
+          if (READS.has(name)) unread.delete(name)
+          else {
             failure = null
             unsupported = false
           }
           return value
         } catch (error) {
           onError(error)
+          if (READS.has(name)) unread.add(name)
           throw error
         }
       },
@@ -56,6 +63,7 @@ export function storeHealth(watched: DoorStore): StoreHealth {
   return {
     store,
     failing: () => failure !== null,
-    failed: () => failure !== null && (unsupported || failure.last - failure.since >= STORE_PATIENCE_MS),
+    failed: () =>
+      unread.size > 0 || (failure !== null && (unsupported || failure.last - failure.since >= STORE_PATIENCE_MS)),
   }
 }

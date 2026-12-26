@@ -638,18 +638,9 @@ describe('a server that takes longer than a check', () => {
         await pass(2_000)
       }
     }
-    await burst(35)
+    await burst(20)
     expect(await store.waiting()).toEqual([])
-    expect(api.sendOfflineScans.mock.calls.length).toBeLessThanOrEqual(4)
-
-    // Once one has finished, the next events interrupt soon again.
-    await seconds(60)
-    api.down()
-    await result(2)
-    api.up()
-    api.sendOfflineScans.mockClear().mockImplementation((_scans, signal) => hang(signal))
-    await burst(8)
-    expect(api.sendOfflineScans.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(api.sendOfflineScans.mock.calls.length).toBeLessThanOrEqual(2)
   })
 
   test('and one that never ends is still started over every 40 s', async () => {
@@ -661,7 +652,7 @@ describe('a server that takes longer than a check', () => {
       window.dispatchEvent(new Event(i % 2 ? 'offline' : 'online'))
       await pass(2_000)
     }
-    expect(api.sendOfflineScans).toHaveBeenCalledTimes(5)
+    expect(api.sendOfflineScans).toHaveBeenCalledTimes(3)
   })
 
   test.each([
@@ -728,8 +719,13 @@ describe('a server that takes longer than a check', () => {
     await seconds(1)
     online()
     await seconds(4)
+    const early = api.sendOfflineScans.mock.calls.length
+    await seconds(20)
+    expect(api.sendOfflineScans).toHaveBeenCalledTimes(early)
+    // That one gives up after 30 s, and the next one is the one interrupted.
+    await seconds(12)
     const sendings = api.sendOfflineScans.mock.calls.length
-    await seconds(8)
+    await seconds(5)
     expect(api.sendOfflineScans).toHaveBeenCalledTimes(sendings + 1)
   })
 
@@ -920,31 +916,70 @@ describe('a store that fails', () => {
     expect(await store.waiting()).toHaveLength(1)
   })
 
-  test.each([false, true])(
-    'with a connection and an admission waiting, after 30 s the server decides again (only writes fail: %s)',
-    async (writes) => {
-      api.down()
-      await result(1)
-      await settle()
-      api.up()
-      Object.assign(broken, { now: true, writes })
-      await pass(RETRY_EVERY_MS)
-      expect(door.state().connected).toBe(true)
-      await expect(door.check(one(2))).rejects.toBeInstanceOf(DoorStoreError)
-      expect(door.state().storeFailed).toBe(false)
-      await pass(STORE_PATIENCE_MS)
-      expect(door.state()).toMatchObject({ storeFailed: true, connected: true })
-      expect(await result(2)).toBe('Valid')
-      const asked = api.validate.mock.calls.length
-      expect(await result(1)).toBe('AlreadyUsed')
-      expect(await result(2)).toBe('AlreadyUsed')
-      expect(api.validate).toHaveBeenCalledTimes(asked)
+  const said = () => noticeOf(door.state(), staff.id, PAGE_SAVED).text
+  const cannotSave = 'This phone can’t save data. It won’t check tickets without a connection.'
 
-      broken.now = false
-      await pass(RETRY_EVERY_MS)
-      expect(door.state()).toMatchObject({ storeFailed: false, waiting: [] })
-    },
-  )
+  test('with a connection and an admission waiting, after 30 s of failing to store the server decides again', async () => {
+    api.down()
+    await result(1)
+    await settle()
+    api.up()
+    Object.assign(broken, { now: true, writes: true })
+    await pass(RETRY_EVERY_MS)
+    expect(door.state().connected).toBe(true)
+    await expect(door.check(one(2))).rejects.toBeInstanceOf(DoorStoreError)
+    expect(door.state().storeFailed).toBe(false)
+    await pass(STORE_PATIENCE_MS)
+    expect(door.state()).toMatchObject({ storeFailed: true, connected: true })
+    expect(await result(2)).toBe('Valid')
+    const asked = api.validate.mock.calls.length
+    expect(await result(1)).toBe('AlreadyUsed')
+    expect(await result(2)).toBe('AlreadyUsed')
+    expect(api.validate).toHaveBeenCalledTimes(asked)
+
+    broken.now = false
+    await pass(RETRY_EVERY_MS)
+    expect(door.state()).toMatchObject({ storeFailed: false, waiting: [] })
+  })
+
+  test('if it cannot even be read, the server decides at once, and the page says so', async () => {
+    api.down()
+    await result(1)
+    api.up()
+    api.sendOfflineScans.mockResolvedValue([])
+    await pass(RETRY_EVERY_MS)
+    expect(said()).toBe('Connected. This phone decides until everything is sent.')
+    broken.now = true
+    const guests = [2, ...Array.from({ length: 24 }, (_, i) => 10 + i)]
+    for (const n of guests) {
+      expect(await result(n)).toBe('Valid')
+      await pass(1_000)
+      expect(said()).toBe(cannotSave)
+    }
+    const asked = api.validate.mock.calls.length
+    expect(await result(1)).toBe('AlreadyUsed')
+    expect(await result(2)).toBe('AlreadyUsed')
+    expect(api.validate).toHaveBeenCalledTimes(asked)
+
+    // It can be read again: something waits, so the phone has the turn.
+    broken.now = false
+    await door.check(one(2))
+    await settle()
+    expect(said()).toBe('Connected. This phone decides until everything is sent.')
+    await expect(door.check(one(3))).resolves.toMatchObject({ reason: 'other_screening' })
+    expect(api.validate).toHaveBeenCalledTimes(asked)
+  })
+
+  test('nor if only the list cannot be read', async () => {
+    api.down()
+    await result(1)
+    api.up()
+    api.sendOfflineScans.mockResolvedValue([])
+    stop()
+    await open({ ...store, readList: async () => Promise.reject(new DoorStoreError('no')) })
+    expect(await result(2)).toBe('Valid')
+    expect(said()).toBe(cannotSave)
+  })
 
   test('if the store has failed, a list that arrives gives the turn to the server though the sending fails', async () => {
     api.down()
@@ -980,7 +1015,7 @@ describe('a store that fails', () => {
     api.up()
     api.sendOfflineScans.mockResolvedValue([])
     await pass(RETRY_EVERY_MS)
-    broken.now = true
+    Object.assign(broken, { now: true, writes: true })
     await expect(door.check(one(2))).rejects.toBeInstanceOf(DoorStoreError)
     vi.setSystemTime(Date.now() + 60_000)
     await expect(door.check(one(2))).rejects.toBeInstanceOf(DoorStoreError)
