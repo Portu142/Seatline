@@ -307,7 +307,8 @@ Go back in the opposite order, the web first.
    ```
 
    In PowerShell, set `$env:ConnectionStrings__Default = '<connection string>'` first and leave it out of the last line.
-   `AddHallNameIndex` is the migration before `AddOfflineScans`.
+   `AddHallNameIndex` is the migration before `AddOfflineScans`. This command has not been tried on a real database yet,
+   only its SQL was read: try it on a copy first.
 4. Deploy the earlier API.
 
 Undoing the migration drops the tickets let in twice or after being cancelled (`OfflineConflicts`), the id of the scan

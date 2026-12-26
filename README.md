@@ -344,7 +344,8 @@ names that screening and its hall).
   `UPDATE "Tickets" SET "Status"='Used' ... WHERE "Id"=@id AND "Status"='Valid' AND "ScreeningId"=@screening`. Whoever
   gets one row back is the one that admitted the guest. When zero rows change, a follow-up read explains why, in this
   order: unknown ticket, cancelled, other screening, already used. No lock, no read-then-write gap: 20 parallel scans
-  of one code produce exactly one `Valid`. No other code path marks a ticket used.
+  of one code produce exactly one `Valid`. Only one other path marks a ticket used: receiving the admissions a phone made
+  [without a connection](#checking-tickets-without-a-connection), which locks the ticket's row.
 - **Door opening time.** Tickets of a screening can be scanned from 45 minutes before it starts
   (`Screenings:DoorOpensMinutesBefore`); an earlier scan answers "too early" with the opening time and changes nothing.
 - **One door, one hall.** The page opens on the screening it most likely wants and moves on to the next one of the same
