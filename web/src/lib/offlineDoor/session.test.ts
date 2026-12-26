@@ -621,6 +621,102 @@ describe('a server that takes longer than a check', () => {
     expect(api.tickets).toHaveBeenCalledTimes(asked + 1)
   })
 
+  test('a sending of 25 s is finished though the browser says online and offline all the time', async () => {
+    api.down()
+    await result(1)
+    api.up()
+    api.sendOfflineScans.mockImplementation((scans, signal) =>
+      after(
+        25_000,
+        scans.map((s) => resultOf(s)),
+        signal,
+      ),
+    )
+    const burst = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        window.dispatchEvent(new Event(i % 2 ? 'offline' : 'online'))
+        await pass(2_000)
+      }
+    }
+    await burst(35)
+    expect(await store.waiting()).toEqual([])
+    expect(api.sendOfflineScans.mock.calls.length).toBeLessThanOrEqual(4)
+
+    // Once one has finished, the next events interrupt soon again.
+    await seconds(60)
+    api.down()
+    await result(2)
+    api.up()
+    api.sendOfflineScans.mockClear().mockImplementation((_scans, signal) => hang(signal))
+    await burst(8)
+    expect(api.sendOfflineScans.mock.calls.length).toBeGreaterThanOrEqual(3)
+  })
+
+  test('and one that never ends is still started over every 40 s', async () => {
+    api.down()
+    await result(1)
+    api.silent()
+    api.sendOfflineScans.mockClear()
+    for (let i = 0; i < 60; i++) {
+      window.dispatchEvent(new Event(i % 2 ? 'offline' : 'online'))
+      await pass(2_000)
+    }
+    expect(api.sendOfflineScans).toHaveBeenCalledTimes(5)
+  })
+
+  test.each([
+    ['fails', () => Promise.reject(new ApiError(500, 'no'))],
+    ['takes too long', (signal?: AbortSignal) => hang(signal)],
+  ])('the list is renewed although the sending %s, and the notice stays', async (_how, sending) => {
+    api.down()
+    await result(1)
+    await slowList(5_000)
+    api.sendOfflineScans.mockImplementation((_scans, signal) => sending(signal))
+    const asked = api.tickets.mock.calls.length
+    const said: boolean[] = []
+    door.subscribe(() => {
+      if (said.at(-1) !== door.state().connected) said.push(door.state().connected)
+    })
+    await seconds(180)
+    expect(api.tickets.mock.calls.length - asked).toBeGreaterThanOrEqual(2)
+    expect(said).toEqual([false])
+    expect(await store.waiting()).toHaveLength(1)
+  })
+
+  test('a page that closes lets its sending finish, and asks nothing else', async () => {
+    api.down()
+    await result(1)
+    await slowList(5_000)
+    api.sendOfflineScans.mockImplementation((scans, signal) =>
+      after(
+        20_000,
+        scans.map((s) => resultOf(s)),
+        signal,
+      ),
+    )
+    online()
+    await seconds(6)
+    const asked = api.screenings.mock.calls.length
+    stop()
+    api.screenings.mockImplementation(async () => [])
+    await seconds(20)
+    expect(api.screenings).toHaveBeenCalledTimes(asked)
+    expect(await store.waiting()).toEqual([])
+  })
+
+  test('nor does it begin to ask if it closes during the first question', async () => {
+    api.down()
+    await result(1)
+    await slowList(20_000)
+    api.sendOfflineScans.mockImplementation((_scans, signal) => hang(signal))
+    online()
+    await seconds(2)
+    stop()
+    const asked = api.screenings.mock.calls.length
+    await seconds(25)
+    expect(api.screenings).toHaveBeenCalledTimes(asked)
+  })
+
   test('an event that came too soon interrupts later', async () => {
     api.down()
     await result(1)
@@ -850,6 +946,23 @@ describe('a store that fails', () => {
     },
   )
 
+  test('if the store has failed, a list that arrives gives the turn to the server though the sending fails', async () => {
+    api.down()
+    await result(1)
+    Object.assign(broken, { now: true, writes: true })
+    // Somebody comes, and that is how it is known.
+    await expect(door.check(one(2))).rejects.toBeInstanceOf(DoorStoreError)
+    for (let i = 0; i < 4; i++) await pass(RETRY_EVERY_MS)
+    expect(door.state()).toMatchObject({ storeFailed: true, connected: false })
+    api.up()
+    api.screenings.mockImplementation((_day, signal) => hang(signal))
+    api.sendOfflineScans.mockRejectedValue(new ApiError(500, 'no'))
+    window.dispatchEvent(new Event('online'))
+    await pass(CHECK_LIMIT_MS)
+    expect(door.state().connected).toBe(true)
+    expect(await result(2)).toBe('Valid')
+  })
+
   test('with nothing to send, it is noticed all the same, and so is that it works again', async () => {
     Object.assign(broken, { now: true, writes: true })
     await pass(LIST_EVERY_MS)
@@ -873,6 +986,94 @@ describe('a store that fails', () => {
     await expect(door.check(one(2))).rejects.toBeInstanceOf(DoorStoreError)
     await settle()
     expect(door.state().storeFailed).toBe(false)
+  })
+
+  describe('on a network that has just been lost twice the server decides', () => {
+    /** One guest a second. Their tickets are valid and not on the list. Tells how many did not get in. */
+    const refused = async (guests: number, first: number, network: (second: number) => void = () => {}) => {
+      let refusals = 0
+      for (let i = 0; i < guests; i++) {
+        network(i)
+        await pass(1_000)
+        const verdict = await door.check(one(first + i)).catch(() => null)
+        if (verdict?.result !== 'Valid') refusals++
+      }
+      return refusals
+    }
+    const change = (up: boolean) => {
+      if (up) api.up()
+      else api.down()
+      window.dispatchEvent(new Event(up ? 'online' : 'offline'))
+    }
+    beforeEach(async () => {
+      stop()
+      Object.assign(broken, { now: true, unsupported: true })
+      await open(failing())
+      for (const up of [false, true, false, true]) {
+        change(up)
+        await pass(1_000)
+      }
+    })
+
+    test.each(['the store can keep nothing', 'there is a list but nothing can be stored', 'the list never comes'])(
+      '3 s down and 5 s up, and %s: everybody who comes while it is up is answered',
+      async (why) => {
+        if (why !== 'the store can keep nothing') {
+          stop()
+          Object.assign(broken, { now: false, unsupported: false })
+          if (why === 'the list never comes') {
+            store = memoryStore()
+            api.tickets.mockRejectedValue(new ApiError(400, 'no'))
+          }
+          await open(failing())
+          expect(door.state().list === null).toBe(why === 'the list never comes')
+          if (why !== 'the list never comes') Object.assign(broken, { now: true, writes: true })
+        }
+        let refusals = 0
+        for (let i = 0; i < 15; i++) {
+          change(false)
+          await pass(3_000)
+          change(true)
+          if (why === 'the list never comes') api.tickets.mockRejectedValue(new ApiError(400, 'no'))
+          refusals += await refused(4, 10 + i * 4)
+          await pass(1_000)
+        }
+        expect(refusals).toBe(0)
+      },
+    )
+
+    test.each([
+      ['the list is quick', 300, 2],
+      ['the list is as late', 5_000, 6],
+    ])('checks are quick, the questions late and %s', async (_name, ms, limit) => {
+      const late = <T>(after: number, value: T, signal?: AbortSignal) =>
+        new Promise<T>((resolve, reject) => {
+          signal!.addEventListener('abort', () => reject(signal!.reason))
+          setTimeout(() => resolve(value), after)
+        })
+      const list = await dayList()
+      api.screenings.mockImplementation((_day, signal) => late(5_000, [], signal))
+      api.tickets.mockImplementation((_day, signal) => late(ms, list, signal))
+      window.dispatchEvent(new Event('online'))
+      // Nobody comes until the question is late.
+      await pass(CHECK_LIMIT_MS)
+      expect(door.state().connected).toBe(false)
+      expect(await refused(120, 100)).toBeLessThanOrEqual(limit)
+    })
+
+    test('a check that is answered in time tells that there is a connection', async () => {
+      api.silent()
+      window.dispatchEvent(new Event('online'))
+      await pass(CHECK_LIMIT_MS - 1_000)
+      let answer!: (verdict: typeof valid) => void
+      api.validate.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+      const checking = door.check(one(5))
+      await pass(1_000)
+      expect(door.state().connected).toBe(false)
+      answer(valid)
+      expect((await checking).result).toBe('Valid')
+      expect(door.state().connected).toBe(true)
+    })
   })
 
   test('a page that can never store says so at once and works with the server', async () => {

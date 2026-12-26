@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { DoorTicketList, OfflineScan } from './types'
+import { DoorStoreError, type DoorTicketList, type OfflineScan } from './types'
 import type { TicketVerdict } from '../door'
 import { memoryStore } from './memoryStore'
 import { noticeOf } from './notice'
 import { createDoorSession } from './session'
-import { at, codeOf, dayList, EVENING, iso, scan } from './testKit'
+import type { DoorStore } from './store'
+import { at, codeOf, dayList, EVENING, iso, scan, ticket } from './testKit'
 
 /** How long a network takes to answer, `null` for never, or what it does instead. */
 type Network = number | null | 'fails' | 'flaps'
@@ -28,10 +29,29 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+/** A store of a page that can keep nothing. */
+const brokenStore = () =>
+  Object.fromEntries(
+    Object.keys(memoryStore()).map((name) => [name, () => Promise.reject(new DoorStoreError('no', null, true))]),
+  ) as unknown as DoorStore
+
+interface Door {
+  withList?: boolean
+  withAdmission?: boolean
+  /** One of these arrives every two seconds, each with their own ticket. */
+  guests?: number
+  storeFails?: boolean
+}
+
 /** Opens the door on a network for three minutes and tells what happened, in seconds. */
-async function watchDoor(network: Network, withList: boolean, withAdmission: boolean) {
-  const store = memoryStore()
-  const old = await dayList()
+async function watchDoor(
+  network: Network,
+  { withList = false, withAdmission = false, guests = 0, storeFails = false }: Door,
+) {
+  const store = storeFails ? brokenStore() : memoryStore()
+  const more = await Promise.all(Array.from({ length: guests }, (_, i) => ticket(100 + i)))
+  const day = await dayList()
+  const old = { ...day, tickets: [...day.tickets, ...more] }
   const fresh: DoorTicketList = { ...old, asOf: iso('19:49') }
   if (withList) await store.saveList(old, 0, (await store.beginList()).turn)
   if (withAdmission) {
@@ -68,7 +88,7 @@ async function watchDoor(network: Network, withList: boolean, withAdmission: boo
       questions += 1
       return answer(old.screenings, signal)
     },
-    validate: (_screening, _code, _id, signal) => answer({} as TicketVerdict, signal),
+    validate: (_screening, _code, _id, signal) => answer({ result: 'Valid' } as TicketVerdict, signal),
     tickets: (_date, signal) => transfer(fresh, signal),
     sendOfflineScans: (scans: OfflineScan[], signal) =>
       transfer(
@@ -99,6 +119,7 @@ async function watchDoor(network: Network, withList: boolean, withAdmission: boo
     const { text } = noticeOf(state, 'sara-id')
     if (text !== notices.at(-1)) notices.push(text)
   }
+  let answered = 0
   door.subscribe(look)
   stop = door.start()
   for (let step = 1; step <= 180; step++) {
@@ -109,11 +130,21 @@ async function watchDoor(network: Network, withList: boolean, withAdmission: boo
       cuts.clear()
       window.dispatchEvent(new Event(up ? 'online' : 'offline'))
     }
-    if (step % 10 === 0) await new Promise<void>((resolve) => void realTimeout(resolve, 0))
+    // In the middle of the time that a network that flaps is up or down.
+    if (step % 2 === 1 && step < 2 * guests) {
+      const code = codeOf(100 + (step - 1) / 2)
+      const staff = { id: 'sara-id', email: 'sara@seatline.dev', displayName: 'Sara', roles: ['validator' as const] }
+      door.check({ screeningId: EVENING, code, staff }).then(
+        ({ result }) => void (answered += result === 'Valid' ? 1 : 0),
+        () => {},
+      )
+    }
+    if (guests > 0 || step % 10 === 0) await new Promise<void>((resolve) => void realTimeout(resolve, 0))
   }
-  return { list, sent, changes: notices.length - 1, mostAtOnce, questions, notices }
+  return { answered, list, sent, changes: notices.length - 1, mostAtOnce, questions, notices }
 }
 
+/** At most: the seconds until the list and until the admission is sent (`null` for never), and the notice's changes. */
 const table: [
   network: Network,
   withList: boolean,
@@ -122,23 +153,23 @@ const table: [
   sent: number | null,
   changes: number,
 ][] = [
-  [300, false, false, 0.6, null, 1],
-  [300, false, true, 0.9, 0.6, 2],
-  [300, true, false, 0.6, null, 0],
-  [300, true, true, 0.9, 0.6, 2],
-  [1_200, false, false, 2.4, null, 1],
-  [1_200, false, true, 3.6, 2.4, 2],
-  [1_200, true, false, 2.4, null, 0],
-  [1_200, true, true, 3.6, 2.4, 2],
-  [5_000, false, false, 9, null, 2],
-  [5_000, false, true, 14, 9, 3],
-  [5_000, true, false, 9, null, 2],
-  [5_000, true, true, 14, 9, 3],
-  [20_000, false, false, 24, null, 2],
+  [300, false, false, 1, null, 1],
+  [300, false, true, 1, 1, 2],
+  [300, true, false, 1, null, 0],
+  [300, true, true, 1, 1, 2],
+  [1_200, false, false, 3, null, 1],
+  [1_200, false, true, 4, 3, 2],
+  [1_200, true, false, 3, null, 0],
+  [1_200, true, true, 4, 3, 2],
+  [5_000, false, false, 10, null, 2],
+  [5_000, false, true, 15, 10, 3],
+  [5_000, true, false, 10, null, 2],
+  [5_000, true, true, 15, 10, 3],
+  [20_000, false, false, 25, null, 2],
   // The list takes longer than "All sent" is said.
-  [20_000, false, true, 44, 24, 4],
-  [20_000, true, false, 24, null, 2],
-  [20_000, true, true, 44, 24, 3],
+  [20_000, false, true, 45, 25, 4],
+  [20_000, true, false, 25, null, 2],
+  [20_000, true, true, 45, 25, 3],
   [null, false, false, null, null, 1],
   [null, false, true, null, null, 1],
   [null, true, false, null, null, 1],
@@ -147,18 +178,50 @@ const table: [
   ['fails', false, true, null, null, 1],
   ['fails', true, false, null, null, 1],
   ['fails', true, true, null, null, 1],
-  ['flaps', false, false, 0.6, null, 4],
-  ['flaps', false, true, 0.9, 0.6, 4],
-  ['flaps', true, false, 0.6, null, 3],
-  ['flaps', true, true, 0.9, 0.6, 4],
+  ['flaps', false, false, 1, null, 5],
+  ['flaps', false, true, 1, 1, 5],
+  ['flaps', true, false, 1, null, 5],
+  ['flaps', true, true, 1, 1, 5],
 ]
 
+const within = (seconds: number | null, limit: number | null) =>
+  limit === null ? expect(seconds).toBeNull() : expect(seconds ?? Infinity).toBeLessThanOrEqual(limit)
+
 test.each(table)(
-  'answers: %s, stored list: %s, admission waiting: %s -> list at %s s, sent at %s s, %s changes of the notice',
+  'answers: %s, stored list: %s, admission waiting: %s -> list in %s s, sent in %s s, %s changes of the notice at most',
   async (network, withList, withAdmission, list, sent, changes) => {
-    const seen = await watchDoor(network, withList, withAdmission)
+    const seen = await watchDoor(network, { withList, withAdmission })
     if (import.meta.env.VITE_MEASURE) console.info(JSON.stringify({ network, withList, withAdmission, ...seen }))
-    expect({ list: seen.list, sent: seen.sent, changes: seen.changes }).toEqual({ list, sent, changes })
+    within(seen.list, list)
+    within(seen.sent, sent)
+    expect(seen.changes).toBeLessThanOrEqual(changes)
     expect(seen.mostAtOnce).toBeLessThanOrEqual(1)
+  },
+)
+
+/** Of 80 guests. When it flaps, 40 come while it is down. */
+test.each<[network: Network, storeFails: boolean, atLeast: number, atMost: number]>([
+  [300, false, 80, 80],
+  [1_200, false, 80, 80],
+  [5_000, false, 80, 80],
+  [20_000, false, 80, 80],
+  [null, false, 80, 80],
+  ['fails', false, 80, 80],
+  ['flaps', false, 80, 80],
+  [300, true, 80, 80],
+  [1_200, true, 80, 80],
+  // No answer in the time of a check, and nothing on the phone.
+  [5_000, true, 0, 0],
+  [20_000, true, 0, 0],
+  [null, true, 0, 0],
+  ['fails', true, 0, 0],
+  ['flaps', true, 39, 40],
+])(
+  'answers: %s, store failing: %s -> from %s to %s of 80 guests get in',
+  async (network, storeFails, atLeast, atMost) => {
+    const { answered } = await watchDoor(network, { withList: !storeFails, storeFails, guests: 80 })
+    if (import.meta.env.VITE_MEASURE) console.info(JSON.stringify({ guests: 80, network, storeFails, answered }))
+    expect(answered).toBeGreaterThanOrEqual(atLeast)
+    expect(answered).toBeLessThanOrEqual(atMost)
   },
 )

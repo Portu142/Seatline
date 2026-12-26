@@ -17,12 +17,16 @@ export const RETRY_EVERY_MS = 10_000
 /** How often what takes long is tried when the server does not answer in the time of a check. */
 export const LONG_EVERY_MS = 30_000
 
-/** A browser that goes online and offline all the time interrupts what is under way this often at most. */
+/**
+ * A browser that goes online and offline all the time interrupts what is under way this often at most. The gap doubles,
+ * up to the longest, each time that no try has finished since the last interruption: a sending can take long.
+ */
 export const RESTART_GAP_MS = 10_000
+export const LONGEST_RESTART_GAP_MS = 40_000
 
 /**
  * A connection lost twice in `UNSTABLE_MS` has to last `STEADY_MS` before the door trusts it again. Meanwhile the phone
- * decides, and what waits is sent all the same.
+ * decides, if it can, and what waits is sent all the same.
  */
 export const UNSTABLE_MS = 60_000
 export const STEADY_MS = 10_000
@@ -123,6 +127,9 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   /** The try under way was started over because the server had begun to answer. */
   let hurried = false
   let restartedAt = -Infinity
+  let restartGap = RESTART_GAP_MS
+  /** No try has finished since the browser interrupted one. */
+  let interrupted = false
   /** When the door went offline, of late, and when it last found no connection. */
   let losses: number[] = []
   let lostAt = -Infinity
@@ -131,6 +138,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   let running: Promise<void> | null = null
   let giveUp = new AbortController()
   let again = false
+  let stopWatching = () => {}
   let timer: ReturnType<typeof setTimeout> | undefined
   let dueAt = Infinity
   let listAskedAt = -Infinity
@@ -200,10 +208,13 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     }
   }
 
-  /** Whether an answer of the server is enough to say that there is a connection. */
+  /**
+   * Whether an answer of the server is enough to say that there is a connection. It always is if the phone could not
+   * decide: without a list, or with a store that lets nobody in.
+   */
   const steady = () => {
     if (Math.abs(Date.now() - lostAt) >= STEADY_MS) unstable = false
-    return !unstable
+    return !unstable || !state.list || health.failing()
   }
 
   const download = async (signal: AbortSignal): Promise<Answer> => {
@@ -274,17 +285,15 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     }
     longAt = Date.now()
     const found = findings
-    const stopWatching = late && !hurried ? watch(signal) : () => {}
+    // A page that has closed only finishes what it was at.
+    if (late && !hurried && started) stopWatching = watch(signal)
     hurried = false
     try {
       const { results, error } = await sendWaiting(store, api, signal)
-      const failed = error !== null && !(error instanceof DoorStoreError) && !signal.aborted ? answerOf(error) : null
       if (signal.aborted && results.length === 0) return {}
-      if (failed === 'late' || failed === 'none') {
-        if (!late && (await reach(signal)) !== 'answered') return {}
-        // Without a list nothing can be checked, so it is asked for although the sending took too long.
-        if (late && (failed === 'none' || state.list)) return {}
-      }
+      const failed = error !== null && !(error instanceof DoorStoreError) && !signal.aborted ? answerOf(error) : null
+      const unanswered = failed === 'late' || failed === 'none'
+      if (unanswered && !late && (await reach(signal)) !== 'answered') return {}
       const answered = !late || results.length > 0 || failed === 'answered'
       if (late && answered) {
         slow = true
@@ -319,7 +328,9 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
       const answer = await download(signal)
       if (signal.aborted) return {}
       if (answer === 'answered') {
-        if (!late) return {}
+        // What waits could not be sent, so the phone goes on deciding if it can. Saying that there is a connection would
+        // last until the next sending.
+        if (!late || (unanswered && !health.failed())) return {}
         slow = true
         return findings === found && steady() ? { connected: true, answered: true } : {}
       }
@@ -352,7 +363,13 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     giveUp = new AbortController()
     const { signal } = giveUp
     running = work(signal)
-      .then((found) => finish(signal, found))
+      .then((found) => {
+        if (!signal.aborted) {
+          restartGap = RESTART_GAP_MS
+          interrupted = false
+        }
+        return finish(signal, found)
+      })
       .finally(() => {
         running = null
         if (again && started) {
@@ -386,11 +403,13 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
   const onNetwork = () => {
     clearTimeout(restartTimer)
     if (!running) return void restart()
-    const wait = restartedAt + RESTART_GAP_MS - Date.now()
-    if (wait > 0 && wait <= RESTART_GAP_MS) {
+    const wait = restartedAt + restartGap - Date.now()
+    if (wait > 0 && wait <= restartGap) {
       restartTimer = setTimeout(onNetwork, wait)
       return
     }
+    if (interrupted) restartGap = Math.min(2 * restartGap, LONGEST_RESTART_GAP_MS)
+    interrupted = true
     restartedAt = Date.now()
     void restart()
   }
@@ -399,7 +418,8 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     try {
       const verdict = await checkOnline(store, api, check, state.list ? serverNow(state.list) : Date.now())
       findings += 1
-      if (!state.answered) publish({ answered: true })
+      // Answered in the time of a check: whatever was found out before, there is a connection.
+      if (!state.answered || !state.connected) publish({ answered: true, connected: true })
       return verdict
     } catch (error) {
       findings += 1
@@ -462,6 +482,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     const stop = () => {
       started = false
       unschedule()
+      stopWatching()
       clearTimeout(restartTimer)
       window.removeEventListener('online', onNetwork)
       window.removeEventListener('offline', onNetwork)
