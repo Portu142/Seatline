@@ -696,6 +696,31 @@ public sealed class OfflineScansTests(SeatlineApiFactory factory)
     }
 
     [Fact]
+    public async Task Tickets_that_something_else_keeps_locked_are_left_for_later_in_5_seconds_each_and_do_not_stop_the_rest()
+    {
+        var tickets = await BuyAsync("A1", "A2", "A3");
+        var me = await MeAsync(Validator);
+        OfflineScanDto[] scans = [.. tickets.Select(t => ScanOf(t, me))];
+        Guid[] locked = [tickets[0].Id, tickets[1].Id];
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var other = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await using var transaction = await other.Database.BeginTransactionAsync(Ct);
+            await other.Database.ExecuteSqlAsync($"""SELECT 1 FROM "Tickets" WHERE "Id" = ANY({locked}) FOR UPDATE""", Ct);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+
+            var result = Assert.Single(await SendAsAsync(me.Id, scans));
+
+            Assert.Equal((scans[2].Id, "Admitted"), (result.Id, result.Result));
+            // The phone gives up after 30 seconds.
+            Assert.InRange(watch.Elapsed, TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(20));
+        }
+
+        Assert.All(await SendAsAsync(me.Id, scans), r => Assert.Equal("Admitted", r.Result));
+    }
+
+    [Fact]
     public async Task Scans_sent_for_somebody_are_named_in_the_log_when_their_line_cannot_be_saved()
     {
         var tickets = await BuyAsync("A1", "A2");

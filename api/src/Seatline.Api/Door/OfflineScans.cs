@@ -112,8 +112,8 @@ public sealed class OfflineScans(
                     logger.LogError(e, "Receiving the offline scan {ScanId} failed.", scan.Id);
                     failure = e;
 
-                    // One can be a ticket that something else keeps locked. Two in a row are taken for a database that
-                    // is gone: the next ones would fail too, each after its own wait.
+                    // Two in a row are taken for a database that is gone: the next ones would fail too, each after its
+                    // own wait. A ticket that something else keeps locked is not one of them: the database said so.
                     connectionFailures = IsConnectionFailure(e) ? connectionFailures + 1 : 0;
                     if (connectionFailures == MaxConnectionFailuresInARow)
                     {
@@ -202,6 +202,8 @@ public sealed class OfflineScans(
     {
         var scannedBy = reportedBy ?? sender.Name;
         await using var transaction = await db.Database.BeginTransactionAsync(CancellationToken.None);
+        // The phone waits 30 seconds for the whole sending.
+        await db.Database.ExecuteSqlAsync($"SET LOCAL lock_timeout = '5s'", CancellationToken.None);
         var ticket = (await db.Tickets
             .FromSql($"""SELECT * FROM "Tickets" WHERE "Id" = {ticketId} FOR UPDATE""")
             .ToListAsync(CancellationToken.None))
