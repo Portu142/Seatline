@@ -558,6 +558,7 @@ Everything has a working default in `docker-compose.yml`; copy `.env.example` to
 | `Email__From`, `Smtp__Host`, `Smtp__Port`, `Smtp__Username`, `Smtp__Password`, `Smtp__UseSsl` | Sender and SMTP server; docker-compose uses `mailpit:1025` without auth |
 | `Cors__AllowedOrigins__0`, `Web__BaseUrl` | The web app's origin, and where payment pages send customers back |
 | `VITE_API_URL` | Build-time API URL for the web app |
+| `VITE_SITE_URL` | Build-time public address of the web, for link previews (Open Graph) and `sitemap.xml`. On Vercel it is the production domain when left out; anywhere else, leaving it out means no sitemap and a relative preview image, which most sites ignore |
 | `VITE_DEMO_PASSWORD` | Build-time demo password that the sign-in buttons fill in (default `Seatline2026!`). Public: it ends up in the page |
 | `Demo__Public` | `true` runs a [public demo](#public-demo-mode) that erases itself (`false` by default) |
 | `Demo__ResetHours` | Hours between two resets of a public demo (1 to 168, default 24) |
@@ -685,6 +686,22 @@ docker compose up -d --no-build
   old device presenting one is not treated as theft and does not end the person's next session.
 - Signing in to a deactivated account with the right password answers 401 "Account deactivated"; with a wrong password
   it answers the usual 401.
+
+## Headers, search engines and the cookie notice
+
+- **Content policy.** The build writes it in the page (`web/build/pageHead.ts`), because only the build knows the API's
+  address and the hash of the one inline script. The page can only load its own scripts and talk to its API.
+- **Headers.** `web/security-headers.conf` (nginx) and `web/vercel.json` send the same ones: no framing, no type
+  guessing, a short referrer, and the camera for this site only. A test keeps both files alike. The API sends its own.
+- **Unknown addresses.** Both hosts answer 404 with the page that says so. They need the list of addresses of the app
+  for that: a new route in `App.tsx` goes in both files too, and `web/build/hosts.test.ts` fails until it does.
+- **Titles.** `web/src/lib/pageMeta.ts` gives each address its title and description in the visitor's language. Only
+  the billboard, the screenings, sign-in and the cookie page are for search engines; the rest say `noindex`.
+- **Link previews.** Sites that show previews do not run the page, so they get the English texts and image of
+  `index.html`, with absolute addresses when the build knows [`VITE_SITE_URL`](#settings).
+- **Cookie notice.** The site sets no cookies and has no analytics. It keeps in the browser what it needs to work and,
+  only for who accepts, the light or dark theme. `/cookies` lists it all and lets the visitor change the answer. Anything
+  new that is kept in the browser belongs in that list, and behind the answer if the site works without it.
 
 ## API endpoints
 
