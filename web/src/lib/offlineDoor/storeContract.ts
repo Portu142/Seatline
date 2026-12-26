@@ -60,8 +60,8 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
     test('the one asked for earlier never replaces the later one, in whatever order they arrive', async () => {
       const store = (await openPhone())()
       const [early, late] = [(await store.beginList()).turn, (await store.beginList()).turn]
-      await store.saveList(await dayList({ asOf: iso('19:43') }), 0, late)
-      await store.saveList(await dayList({ asOf: iso('19:44') }), 0, early)
+      expect(await store.saveList(await dayList({ asOf: iso('19:43') }), 0, late)).toBe(true)
+      expect(await store.saveList(await dayList({ asOf: iso('19:44') }), 0, early)).toBe(false)
       expect((await store.readList(NOW))!.asOf).toBe(iso('19:43'))
       await save(store, await dayList({ asOf: iso('19:42') }))
       expect((await store.readList(NOW))!.asOf).toBe(iso('19:42'))
@@ -107,7 +107,7 @@ export function storeContract(name: string, openPhone: () => Promise<() => DoorS
         screenings: [screening(next, '23:58', '23:59')],
         tickets: [await ticket(9, { screeningId: next })],
       })
-      await save(store, tomorrow, 0, at('00:30', '2026-12-26'))
+      expect(await save(store, tomorrow, 0, at('00:30', '2026-12-26'))).toBe(false)
       expect((await store.readList(at('00:30', '2026-12-26')))!.date).toBe('2026-12-25')
       expect(await store.scanIdFor(codeOf(5), EVENING)).toEqual(ended)
 

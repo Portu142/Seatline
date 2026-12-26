@@ -14,10 +14,13 @@ export async function forgetMarkedList(): Promise<void> {
   if (isListToForget()) await session?.forgetList().catch(() => undefined)
 }
 
-/** Deletes the list when somebody signs out. If the page closes first, the next one does it. */
-export function forgetList(): Promise<void> {
-  markListToForget()
-  return forgetMarkedList()
+/**
+ * Deletes the list when somebody signs out. If the page closes first, the next one does it, unless there was no space to
+ * note it.
+ */
+export async function forgetList(): Promise<void> {
+  if (markListToForget()) return forgetMarkedList()
+  await (await loadPhone())?.forgetList().catch(() => undefined)
 }
 
 /**

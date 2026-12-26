@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { DOOR_DATABASE } from '../lib/offlineDoor/idbStore'
 import { isListToForget, listForgotten, markListToForget } from '../lib/offlineDoor/marks'
 import { memoryStore } from '../lib/offlineDoor/memoryStore'
-import { forgetMarkedList } from '../lib/offlineDoor/phone'
+import { forgetList, forgetMarkedList } from '../lib/offlineDoor/phone'
 import { createDoorSession } from '../lib/offlineDoor/session'
 import { codeOf, dayList, EVENING, scan } from '../lib/offlineDoor/testKit'
 import { thisPhone } from '../lib/offlineDoor/thisPhone'
@@ -131,6 +131,15 @@ test('nothing of the door is loaded without a list to delete, nor is one deleted
   await forgetting
   expect(loaded).toHaveBeenCalled()
   expect(forget).not.toHaveBeenCalled()
+})
+
+test('the list is deleted although the phone has no space to note that it has to be', async () => {
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Full.', 'QuotaExceededError')
+  })
+  await forgetList()
+  expect(await list()).toBeNull()
+  expect(await store.waiting()).toHaveLength(1)
 })
 
 test('started on another page with the server down, trying again at the door opens it for who is remembered', async () => {

@@ -19,9 +19,13 @@ export function hintWaiting(count: number) {
   }
 }
 
-/** The same store, keeping the hint: `waiting` puts it right, and an admission counts before anybody reads it. */
-export const withWaitingHint = (store: DoorStore): DoorStore => ({
+/**
+ * The same store, keeping both: `waiting` puts the hint right, an admission counts before anybody reads it, and a list
+ * that has to be deleted is not there for whoever signs in next.
+ */
+export const withMarks = (store: DoorStore): DoorStore => ({
   ...store,
+  readList: async (now) => (isListToForget() ? null : store.readList(now)),
   admit: async (scan) => {
     const result = await store.admit(scan)
     if (result.admitted) hintWaiting(waitingHint() + 1)
@@ -34,14 +38,24 @@ export const withWaitingHint = (store: DoorStore): DoorStore => ({
   },
 })
 
-/** Somebody signed out: their list has to be deleted, by the next page if this one closes first. */
-export function markListToForget() {
+/**
+ * Somebody signed out: their list has to be deleted, by the next page if this one closes first. Each mark is different.
+ * Returns whether it could be written.
+ */
+export function markListToForget(): boolean {
   try {
-    localStorage.setItem(FORGET_KEY, '1')
+    localStorage.setItem(FORGET_KEY, `${Date.now()} ${Math.random()}`)
+    return true
   } catch {
-    // This page still deletes it.
+    return false
   }
 }
 
-export const isListToForget = () => localStorage.getItem(FORGET_KEY) !== null
+export const forgetMark = () => localStorage.getItem(FORGET_KEY)
+export const isListToForget = () => forgetMark() !== null
 export const listForgotten = () => localStorage.removeItem(FORGET_KEY)
+
+/** A new list took the place of the marked one. `mark` is from before asking for it: a later one is for the new list. */
+export function listReplaced(mark: string | null) {
+  if (forgetMark() === mark) listForgotten()
+}

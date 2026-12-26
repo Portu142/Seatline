@@ -3,7 +3,7 @@ import { cinemaDate, doorApi } from '../door'
 import { timeLimit } from '../timeLimit'
 import { CHECK_LIMIT_MS, checkOffline, checkOnline, whoDecides, type Decider, type DoorCheck } from './check'
 import { serverNow } from './decide'
-import { isListToForget, listForgotten, withWaitingHint } from './marks'
+import { forgetMark, isListToForget, listForgotten, listReplaced, withMarks } from './marks'
 import type { DoorStore } from './store'
 import { storeHealth } from './storeHealth'
 import { downloadList, sendWaiting, TRANSFER_LIMIT_MS } from './sync'
@@ -96,7 +96,7 @@ type DoorServer = Pick<typeof doorApi, 'screenings' | 'validate' | 'tickets' | '
 /** The door at work on this page: who decides, the list, what waits to be sent and when the server is tried again. */
 export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi): DoorSession {
   const health = storeHealth(watched)
-  const store = withWaitingHint(health.store)
+  const store = withMarks(health.store)
   const listeners = new Set<() => void>()
   let state: DoorState = {
     connected: true,
@@ -227,7 +227,10 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
       }
     }
     try {
-      return await ask(() => downloadList(store, api, signal))
+      return await ask(async () => {
+        const mark = forgetMark()
+        if (await downloadList(store, api, signal)) listReplaced(mark)
+      })
     } catch {
       // The store failed, which says nothing of the connection.
       return state.connected ? 'answered' : ask(() => api.tickets(null, timeLimit(TRANSFER_LIMIT_MS, signal)))
@@ -260,7 +263,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
 
   /** One try: finds out about the connection, sends what waits and asks for the list. Returns what `finish` publishes. */
   const work = async (signal: AbortSignal): Promise<Partial<DoorState>> => {
-    // Before it is shown to somebody else.
+    // If it cannot be deleted now, nobody sees it, and a new one can take its place.
     if (isListToForget()) await forgetList().catch(() => undefined)
     // What the phone has is shown before asking for anything: an answer can take long, or never come.
     publish(await look())
@@ -405,7 +408,7 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     void restart()
   }
 
-  const askServer = async (check: DoorCheck) => {
+  const serverVerdict = async (check: DoorCheck) => {
     try {
       const verdict = await checkOnline(store, api, check, state.list ? serverNow(state.list) : Date.now())
       findings += 1
@@ -419,12 +422,12 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
     }
   }
 
-  const decideHere = async (check: DoorCheck) => {
+  const phoneVerdict = async (check: DoorCheck) => {
     const verdict = await checkOffline(store, check)
     if (verdict) return verdict
     if (!state.connected) throw new NoListError(failure)
     // Something waits from before and today's list has not arrived. `checkOnline` knows the tickets that wait.
-    return askServer(check).catch((error: unknown) => {
+    return serverVerdict(check).catch((error: unknown) => {
       throw isNoAnswer(error) ? new NoListError(error) : error
     })
   }
@@ -435,13 +438,13 @@ export function createDoorSession(watched: DoorStore, api: DoorServer = doorApi)
       decider = await whoDecides(store, state.connected, health.failed())
       if (decider === 'server') {
         try {
-          return await askServer(one)
+          return await serverVerdict(one)
         } catch (error) {
           if (!isNoAnswer(error)) throw error
           decider = 'phone'
         }
       }
-      return await decideHere(one)
+      return await phoneVerdict(one)
     } finally {
       // The guest does not wait for the counters.
       if (decider === 'phone' || health.failing())

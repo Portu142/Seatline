@@ -38,9 +38,9 @@ export interface DoorStore {
    * Stores the list asked for in `turn`, unless one of a later turn is stored or the list was deleted since. It frees
    * what this phone admitted before that turn, which it has if the server did. What waits to be sent is never freed.
    * A list of another day is refused while the stored one is in use, except for the clock; when it takes its place, the
-   * ids of checks at screenings that it does not have are deleted.
+   * ids of checks at screenings that it does not have are deleted. Returns whether it was stored.
    */
-  saveList(list: DoorTicketList, clockOffset: number, turn: number, now?: number): Promise<void>
+  saveList(list: DoorTicketList, clockOffset: number, turn: number, now?: number): Promise<boolean>
   /**
    * Lets somebody in without the server: marks the ticket used and queues the scan to be sent. Not if this phone had let
    * somebody in with it, the list says that another scan used it, or the id is no longer the one of `scanIdFor`.
@@ -58,8 +58,8 @@ export interface DoorStore {
   noteUsed(scans: OfflineScan[]): Promise<AdmitResult[]>
   /**
    * The id for checking a code at a screening. It is stored before it is given, and is the same until the scan ends:
-   * with `admit`, `markUsed` or `forgetScanId`. There is none while an admission of the ticket to that screening waits to be sent: the server
-   * would take it for unused, and then the admission for a repeat.
+   * with `admit`, `markUsed` or `forgetScanId`. There is none while an admission of the ticket to that screening waits
+   * to be sent: the server would take it for unused, and then the admission for a repeat.
    */
   scanIdFor(code: string, screeningId: string, options?: ScanIdOptions): Promise<ScanIdResult>
   /** Notes that the server may know these ids, if they still are the stored ones. */
@@ -223,14 +223,14 @@ export function createDoorStore(run: RunTransaction): DoorStore {
 
     saveList: (list, clockOffset, turn, now = Date.now()) =>
       run('readwrite', async (tx) => {
-        if (turn <= ((await tx.get<number>('state', 'listTurn')) ?? 0)) return
+        if (turn <= ((await tx.get<number>('state', 'listTurn')) ?? 0)) return false
         const stored = await tx.get<ListRow>('state', 'list')
         if (stored && stored.list.date !== list.date) {
           // By the newer difference between the clocks: the stored one may be why the wrong day was asked for.
           const corrected: ListRow = { ...stored, clockOffset }
           if (!isOver(corrected, now)) {
             await tx.put('state', 'list', corrected)
-            return
+            return false
           }
         }
         const day = await tx.get<string>('state', 'day')
@@ -249,6 +249,7 @@ export function createDoorStore(run: RunTransaction): DoorStore {
         for (const row of await tx.getAll<AdmissionRow>('admissions')) {
           if (row.code === null && row.turn < turn) await tx.delete('admissions', row.codeHash)
         }
+        return true
       }),
 
     async admit(scan) {

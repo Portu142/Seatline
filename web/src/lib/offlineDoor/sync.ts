@@ -18,13 +18,13 @@ export const SENDER_PATIENCE_MS = 60_000
  * Downloads today's list and stores it. Its turn is taken before asking, so a list that arrives late neither replaces a
  * newer one nor frees somebody let in meanwhile. After midnight it is still the day of the list in use (see `beginList`).
  * It throws a TimeoutError if the answer took longer than the limit by the clock: the phone was suspended meanwhile, or
- * its clock was changed, and the difference with the server's could not be known.
+ * its clock was changed, and the difference with the server's could not be known. Returns whether the list was stored.
  */
 export async function downloadList(
   store: DoorStore,
   api: Pick<typeof doorApi, 'tickets'>,
   giveUp?: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   await storePending(store)
   const forgetKnown = beforeList(store)
   const { turn, date } = await store.beginList()
@@ -36,8 +36,9 @@ export async function downloadList(
   }
   // The server read its clock somewhere between the two: the middle is wrong by half of the wait at most.
   const clockOffset = Math.round(Date.parse(list.asOf) - (askedAt + answeredAt) / 2)
-  await store.saveList(list, clockOffset, turn)
+  const stored = await store.saveList(list, clockOffset, turn)
   await forgetKnown(list)
+  return stored
 }
 
 /** What a sending achieved. With an `error` it stopped there, and what has no result still waits. */

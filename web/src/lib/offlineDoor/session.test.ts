@@ -1191,15 +1191,57 @@ describe('somebody signed out and the page closed before the list was deleted', 
     expect(clearList).toHaveBeenCalledTimes(2)
   })
 
-  test('if it cannot be deleted now, it is tried again', async () => {
+  test('if it cannot be deleted, a new one takes its place and is not deleted later', async () => {
     stop()
     markListToForget()
     const clearList = vi.fn(store.clearList).mockRejectedValueOnce(new DoorStoreError('no'))
     await open({ ...store, clearList })
-    expect(isListToForget()).toBe(true)
-    await pass(LIST_EVERY_MS)
     expect(isListToForget()).toBe(false)
     expect(door.state().list).not.toBeNull()
+    api.down()
+    await pass(LIST_EVERY_MS)
+    expect(clearList).toHaveBeenCalledTimes(1)
+    expect(door.state()).toMatchObject({ connected: false })
+    expect(door.state().list).not.toBeNull()
+    expect(await result(1)).toBe('Valid')
+  })
+
+  test('while it cannot be deleted or replaced, it is neither shown nor used, and it is tried again', async () => {
+    stop()
+    markListToForget()
+    api.down()
+    const clearList = vi.fn(store.clearList).mockRejectedValueOnce(new DoorStoreError('no'))
+    await open({ ...store, clearList })
+    expect(await store.readList()).not.toBeNull()
+    expect(door.state().list).toBeNull()
+    await expect(door.check(one(1))).rejects.toThrow(NoListError)
+    expect(isListToForget()).toBe(true)
+    await pass(RETRY_EVERY_MS)
+    expect(isListToForget()).toBe(false)
+    expect(await store.readList()).toBeNull()
+  })
+
+  test('a list that the phone refuses does not take its place', async () => {
+    stop()
+    markListToForget()
+    api.tickets.mockImplementation(async () => ({ ...(await dayList()), date: '2026-12-24' }))
+    await open({ ...store, clearList: () => Promise.reject(new DoorStoreError('no')) })
+    expect(api.tickets).toHaveBeenCalledTimes(2)
+    expect(isListToForget()).toBe(true)
+    expect(door.state().list).toBeNull()
+  })
+
+  test('nor does the one on its way when somebody signs out again', async () => {
+    stop()
+    markListToForget()
+    let arrive!: () => void
+    api.tickets.mockReturnValueOnce(new Promise((resolve) => (arrive = () => void dayList().then(resolve))))
+    await open({ ...store, clearList: () => Promise.reject(new DoorStoreError('no')) })
+    markListToForget()
+    arrive()
+    await settle()
+    expect(isListToForget()).toBe(true)
+    expect(door.state().list).toBeNull()
   })
 })
 
