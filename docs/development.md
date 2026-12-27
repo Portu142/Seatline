@@ -64,7 +64,7 @@ Run the tests (they start their own PostgreSQL with Testcontainers, so Docker mu
 cd api && dotnet test
 ```
 
-Web checks: `cd web && npm run lint && npm run format:check && npm test && npm run build`.
+Web checks: `cd web && npm run lint && npm run format:check && npm test && npm run build`. The tests need Node 24 or later.
 
 The demo data assumes a fresh database. A development database that already holds real purchases from before the
 sales seeder first ran keeps those screenings sparse (a screening with any order or reservation is never filled). To
