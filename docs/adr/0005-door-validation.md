@@ -126,4 +126,4 @@ the single conditional UPDATE, but there is now a **second path that marks a tic
 - **The limit is two phones.** Without a connection they cannot warn each other, so a copied QR can get in once through
   each. It is detected when both have sent their admissions, not prevented. "Exactly one person" holds for the checks
   the server makes; a phone always catches a repeat of its own, except in the cases listed in the
-  [README](../../README.md#checking-tickets-without-a-connection).
+  [door guide](../door.md#checking-tickets-without-a-connection).
