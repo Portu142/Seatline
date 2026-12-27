@@ -9,5 +9,6 @@ import { pageHead, siteFrom } from './build/pageHead.ts'
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), pageHead(siteFrom(loadEnv(mode, import.meta.dirname, ''))), doorAssets()],
   server: { port: 5173 },
-  test: { environment: 'node' },
+  // The cinema's time zone: the tests expect its hours, whatever the zone of the machine that runs them.
+  test: { environment: 'node', env: { TZ: 'Europe/Madrid' } },
 }))
