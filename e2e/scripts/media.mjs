@@ -1,4 +1,4 @@
-// Takes the README screenshots and the purchase GIF from a running Seatline stack, into docs/media/.
+// Takes the screenshots of the README and the guides and the purchase GIF from a running Seatline stack, into docs/media/.
 //
 // Run it against a FRESH stack with the demo catalogue (the default in docker-compose.yml), so the numbers on screen
 // are the seeded ones and nothing else. The door shot admits one of today's tickets, so the door has to be open for
@@ -145,6 +145,8 @@ async function open(email, { theme = 'light', viewport = desktop, video, motion 
   // Refresh tokens are single use: hand the first one over once, then the app keeps rotating its own.
   await context.addInitScript(
     ({ theme, refreshToken }) => {
+      // Answered, so that the notice is not in the pictures and the theme is kept.
+      localStorage.setItem('seatline.storageChoice', 'all')
       localStorage.setItem('seatline-theme', theme)
       if (refreshToken && !sessionStorage.getItem('media-signed-in')) {
         sessionStorage.setItem('media-signed-in', '1')
@@ -323,7 +325,34 @@ try {
     await context.close()
   }
 
-  // 6. My tickets on a phone.
+  // 6. The overview, with the weeks of history that the API seeds in the background after it starts.
+  {
+    const context = await open('admin@seatline.dev', { viewport: { width: 1280, height: 910 } })
+    const page = await context.newPage()
+    await page.goto(`${baseUrl}/admin/overview`)
+    await settle(page)
+    await page.waitForTimeout(1200)
+    await shoot(page, 'overview.png')
+    await context.close()
+  }
+
+  // 7. The plan editor, on the hall with the most uneven plan.
+  {
+    const context = await open('admin@seatline.dev')
+    const page = await context.newPage()
+    await page.goto(`${baseUrl}/admin/halls`)
+    await settle(page)
+    await page
+      .getByRole('link', { name: /^Duplicate/ })
+      .last()
+      .click()
+    await page.locator('main input').first().waitFor()
+    await settle(page)
+    await shoot(page, 'hall-editor.png', { fullPage: true, clip: await aboveFooter(page) })
+    await context.close()
+  }
+
+  // 8. My tickets on a phone.
   {
     const context = await open('customer@seatline.dev', { viewport: phone })
     const page = await context.newPage()

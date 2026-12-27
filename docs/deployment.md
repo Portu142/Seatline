@@ -68,7 +68,7 @@ The content policy names the API, so a new `VITE_API_URL` needs a new build, not
 A deployment whose demo passwords are published should run with `Demo__Public=true`. The box office account is then
 anyone's, so the database is erased and seeded again every `Demo__ResetHours`, visitors' email addresses are hidden
 from the box office and only the site's own posters are accepted
-(details in the [README](../README.md#public-demo-mode)). The API refuses to start in this mode unless
+(details in [Public demo mode](public-demo.md)). The API refuses to start in this mode unless
 `Seed__DemoUsers` and `Seed__DemoCatalog` are `true`, `Email__Enabled` is `false` and `Stripe__SecretKey` is empty.
 
 - **Start on a new database.** The mode only starts on a database with no users, films or orders and no hall other than
